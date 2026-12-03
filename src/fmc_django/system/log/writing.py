@@ -4,6 +4,8 @@ Index:
 - log_event(): validates code and action, hides secrets, builds the summary and sends the row
   with audit_event;
 - log_created(), log_updated(), log_deleted(): reserved numbers 01-03 for one record;
+- log_m2m(), m2m_receiver(): additions, removals and clears of many-to-many fields (L15);
+- bulk_operation(): one summary row with the counts instead of one row per record (L16);
 - diff_instances(), record_snapshot(): changes of an update and copy of a deleted record;
 - record_label(), record_name(): how a record is named in the summary.
 
@@ -11,6 +13,10 @@ Personal data (gdpr_sensitive_fields of the model) and secrets become [REDACTED]
 copies: the log says which field changed, never what it contained (L10). Audit fields are left out
 of the changes, foreign keys are kept as ids and fields with choices as their readable label (L14).
 """
+
+from collections import Counter
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from django.core.exceptions import ImproperlyConfigured
 from django.db.models import FileField
@@ -44,6 +50,11 @@ AUDIT_FIELDS = frozenset({"created_by", "created_by_name", "created_at", "update
 AUTHOR_NAME_FIELDS = frozenset({"created_by_name", "updated_by_name"})
 
 SUMMARY_MAX_LENGTH = 2000
+AUTHOR_NAME_MAX_LENGTH = 150
+
+# Numeri riservati per singolo record -> chiave del conteggio di bulk_operation().
+_BULK_KEYS = {RECORD_CREATED: "created", RECORD_UPDATED: "updated", RECORD_DELETED: "deleted"}
+_bulk: ContextVar[Counter | None] = ContextVar("fmc_log_bulk", default=None)
 
 
 def actions() -> tuple[str, ...]:
@@ -184,7 +195,8 @@ def build_summary(action: str, name: str = "", entity: str = "", path: str = "",
 def _author(user):
     if user is None or not getattr(user, "is_authenticated", False):
         return None, ""
-    return user, user.get_username()
+    # Il campo created_by_name ha 150 caratteri: uno username più lungo (un'email) non deve far fallire la riga.
+    return user, str(user.get_username())[:AUTHOR_NAME_MAX_LENGTH]
 
 
 def log_event(
@@ -209,6 +221,10 @@ def log_event(
     code.validate()
     if action not in actions():
         raise ValueError(f"Unknown log action {action!r}: add it to FMC_LOG_ACTIONS")
+    counts = _bulk.get()
+    if counts is not None and code.number in _BULK_KEYS:
+        counts[_BULK_KEYS[code.number]] += 1
+        return
     if instance is not None:
         entity = entity or instance._meta.label
         object_id = instance.pk if object_id is None else object_id
@@ -218,7 +234,7 @@ def log_event(
     changes = [_redact_change(_jsonify(change)) for change in changes] if changes else None
     data = redact_secrets(_jsonify(data)) if data else None
     context = current_context()
-    user, user_name = _author(context.user)
+    user, user_name = _author(context.actor)
     row = {
         "service": code.domain,
         "subsystem": code.subsystem,
@@ -250,3 +266,89 @@ def log_updated(domain: str, instance, changes: list, info: str = "") -> None:
 def log_deleted(domain: str, instance, info: str = "") -> None:
     """Call it from post_delete, where the instance still has its pk."""
     log_event(reserved(domain, RECORD_DELETED), "delete", instance=instance, info=info, data=record_snapshot(instance))
+
+
+_M2M_ACTIONS = {"post_add": "m2m_add", "post_remove": "m2m_remove", "post_clear": "m2m_clear"}
+
+
+def log_m2m(domain: str, instance, action: str, field: str, label: str, ids) -> None:
+    """
+    One row (code 02, record updated) for an addition, removal or clear on a many-to-many field
+    (L15). Only the ids of the related records, never their names; nothing when no id changed (L07).
+    """
+    ids = list(ids or ())
+    try:
+        ids.sort()
+    except TypeError:  # tipi misti: ordine come testo
+        ids.sort(key=str)
+    if not ids:
+        return
+    if field in _sensitive(instance.__class__):
+        ids = REDACTED
+    old, new = (None, ids) if action == "m2m_add" else (ids, None)
+    change = {"field": field, "label": label, "old": old, "new": new}
+    log_event(reserved(domain, RECORD_UPDATED), action, instance=instance, changes=[change])
+
+
+def _m2m_field(instance, through):
+    """Name and label of the many-to-many field of `instance` that uses `through`, on either side."""
+    for field in instance._meta.many_to_many:
+        if field.remote_field.through is through:
+            return field.name, str(field.verbose_name)
+    for relation in instance._meta.related_objects:
+        if relation.many_to_many and relation.through is through:
+            return relation.get_accessor_name(), str(relation.related_model._meta.verbose_name_plural)
+    raise LookupError(f"{instance.__class__.__name__} has no many-to-many field through {through.__name__}")
+
+
+def m2m_receiver(domain: str):
+    """
+    Receiver for m2m_changed (L15). Connect it in the app's signals.py, with weak=False because it
+    is a closure:
+        m2m_changed.connect(m2m_receiver("CRM"), sender=Quote.tags.through, weak=False,
+                            dispatch_uid="crm.quote_tags")
+    The ids of a clear (absent in post_clear) and of a removal (Django sends also the ids that were
+    not linked) are read in pre_clear and pre_remove and kept on the instance.
+    """
+
+    def receiver(sender, instance, action, pk_set=None, **kwargs):
+        if action not in (*_M2M_ACTIONS, "pre_clear", "pre_remove"):
+            return
+        field, label = _m2m_field(instance, sender)
+        pending = instance.__dict__.setdefault("_fmc_log_m2m_pending", {})
+        linked = getattr(instance, field)
+        if action == "pre_clear":
+            pending[field] = list(linked.values_list("pk", flat=True))
+        elif action == "pre_remove":
+            pending[field] = list(linked.filter(pk__in=pk_set or ()).values_list("pk", flat=True))
+        elif action == "post_add":
+            log_m2m(domain, instance, "m2m_add", field, label, pk_set)
+        else:
+            log_m2m(domain, instance, _M2M_ACTIONS[action], field, label, pending.pop(field, ()))
+
+    return receiver
+
+
+@contextmanager
+def bulk_operation(code: LogCode, *, entity: str = "", info: str = ""):
+    """
+    Bulk operation (L16): inside the block the rows of single records (numbers 01-03) are counted,
+    not written; at the end, only if the block ended without errors, one row with action `bulk`
+    and the counts in `data`. Many-to-many changes (number 02) count as updated. Other rows (errors,
+    own operations) are written as usual. A nested block adds its counts to the outer one.
+    Wrap it in transaction.atomic(): a block that fails outside a transaction leaves the records it
+    wrote without any row, since their rows were only counted.
+    """
+    code.validate()
+    if _bulk.get() is not None:
+        yield _bulk.get()
+        return
+    counts = Counter()
+    token = _bulk.set(counts)
+    try:
+        yield counts
+    finally:
+        _bulk.reset(token)
+    totals = {key: counts[key] for key in _BULK_KEYS.values()}
+    text = ", ".join(f"{key} {value}" for key, value in totals.items())
+    log_event(code, "bulk", entity=entity, info=f"{info}: {text}" if info else text, data=totals)

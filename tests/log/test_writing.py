@@ -20,6 +20,7 @@ from fmc_django.system.log import (
     log_updated,
     record_snapshot,
 )
+from fmc_django.system.log.receivers import save_row
 from fmc_django.system.log.redaction import REDACTED
 from fmc_django.system.log.writing import SUMMARY_MAX_LENGTH, build_summary
 from tests.models import Document, Folder, Person
@@ -31,6 +32,9 @@ SENT = LogCode("TST", "ML", 4, "I")
 class WritingTestCase(TestCase):
     def setUp(self):
         self.rows = []
+        # Solo le righe inviate, senza salvarle: questi test non riguardano il modello.
+        audit_event.disconnect(dispatch_uid="fmc_log.save_row")
+        self.addCleanup(audit_event.connect, save_row, dispatch_uid="fmc_log.save_row")
 
         def receiver(sender, row, **kwargs):
             self.rows.append(row)
@@ -150,6 +154,11 @@ class LogEventTests(WritingTestCase):
 
 @override_settings(FMC_LOG_DOMAINS={"TST": "tests"})
 class NoReceiverTests(TestCase):
+    def setUp(self):
+        # Senza il receiver dell'app: come un progetto che non ha fmc_django.system.log in INSTALLED_APPS.
+        audit_event.disconnect(dispatch_uid="fmc_log.save_row")
+        self.addCleanup(audit_event.connect, save_row, dispatch_uid="fmc_log.save_row")
+
     def test_without_receiver_nothing_is_lost_silently(self):
         with self.assertRaises(ImproperlyConfigured):
             log_event(SENT, "create")

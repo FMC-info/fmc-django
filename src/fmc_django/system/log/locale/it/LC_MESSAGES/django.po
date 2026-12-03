@@ -1,0 +1,71 @@
+# Traduzione italiana di fmc_django.system.log.
+msgid ""
+msgstr ""
+"Project-Id-Version: fmc-django\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-03 15:36+0100\n"
+"Language: it\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "Audit log"
+msgstr "Log di audit"
+
+msgid "Information"
+msgstr "Informazione"
+
+msgid "Warning"
+msgstr "Avviso"
+
+msgid "Error"
+msgstr "Errore"
+
+msgid "Severe"
+msgstr "Grave"
+
+msgid "Fatal"
+msgstr "Fatale"
+
+msgid "domain"
+msgstr "dominio"
+
+msgid "subsystem"
+msgstr "sottosistema"
+
+msgid "code"
+msgstr "codice"
+
+msgid "severity"
+msgstr "severità"
+
+msgid "table"
+msgstr "tabella"
+
+msgid "record id"
+msgstr "id del record"
+
+msgid "action"
+msgstr "azione"
+
+msgid "summary"
+msgstr "sintesi"
+
+msgid "detail"
+msgstr "dettaglio"
+
+msgid "created by"
+msgstr "creato da"
+
+msgid "created by (name)"
+msgstr "creato da (nome)"
+
+msgid "created at"
+msgstr "creato il"
+
+msgid "log entry"
+msgstr "riga del log"
+
+msgid "log entries"
+msgstr "righe del log"

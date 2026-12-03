@@ -12,11 +12,14 @@ from .codes import registry_errors as registry_errors
 from .codes import reserved as reserved
 from .context import log_context as log_context
 from .signals import audit_event as audit_event
+from .writing import bulk_operation as bulk_operation
 from .writing import diff_instances as diff_instances
 from .writing import log_created as log_created
 from .writing import log_deleted as log_deleted
 from .writing import log_event as log_event
+from .writing import log_m2m as log_m2m
 from .writing import log_updated as log_updated
+from .writing import m2m_receiver as m2m_receiver
 from .writing import record_label as record_label
 from .writing import record_name as record_name
 from .writing import record_snapshot as record_snapshot

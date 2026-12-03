@@ -12,6 +12,13 @@ DEFAULTS = {
     "FMC_LOG_SUBSYSTEMS": {},
     # Verbi propri del progetto, oltre a quelli comuni di writing.ACTIONS (L18).
     "FMC_LOG_ACTIONS": (),
+    # Conservazione (L21): giorni per le righe I e per quelle W, E, S, F; il progetto li passa dal .env.
+    "FMC_LOG_RETENTION_DAYS": 365,
+    "FMC_LOG_ERROR_RETENTION_DAYS": 730,
+    # Dominio di sistema: le sue righe non si cancellano mai.
+    "FMC_LOG_SYSTEM_DOMAIN": "SYS",
+    # Codice (es. "SYSDB10I") della riga di riepilogo di cleanup_old_logs; None: nessuna riga.
+    "FMC_LOG_CLEANUP_CODE": None,
 }
 
 

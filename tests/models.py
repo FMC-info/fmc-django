@@ -20,6 +20,13 @@ class Folder(models.Model):
         return self.name
 
 
+class Tag(models.Model):
+    name = models.CharField(max_length=50)
+
+    def __str__(self):
+        return self.name
+
+
 class Document(models.Model):
     title = models.CharField("Title", max_length=100)
     status = models.CharField("Status", max_length=10, choices=Status.choices, default=Status.DRAFT)
@@ -29,6 +36,7 @@ class Document(models.Model):
     token = models.CharField(max_length=50, blank=True)
     private_notes = EncryptedTextField(blank=True)
     extra = models.JSONField(default=dict, blank=True)
+    tags = models.ManyToManyField(Tag, verbose_name="Tags", blank=True, related_name="documents")
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )
