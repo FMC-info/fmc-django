@@ -277,15 +277,25 @@ def track_model(domain: str, model, *, fields=None) -> None:
     Log create (01), update (02) and delete (03) of `model` (L17): the changes are read in pre_save
     and one row is written in post_save, so a failed save leaves no row; an update that changes
     nothing writes nothing (L07). `fields` limits the compared fields (default: all but the audit
-    ones). Call it once, from the app's signals.py; fixtures (raw saves) are not logged.
+    ones). A save with `update_fields` compares only those fields, and with none of the tracked
+    fields among them it does not even read the previous row (e.g. the last_login of a login).
+    Call it once, from the app's signals.py; fixtures (raw saves) are not logged.
     """
     uid = f"fmc_log.{model._meta.label}"
 
-    def capture(sender, instance, raw=False, **kwargs):
+    def capture(sender, instance, raw=False, update_fields=None, **kwargs):
         changes = None
         if not raw and not instance._state.adding and instance.pk is not None:
-            previous = sender._default_manager.filter(pk=instance.pk).first()
-            changes = diff_instances(previous, instance, fields) if previous is not None else None
+            compared = [field.name for field in _tracked_fields(sender, fields)]
+            if update_fields is not None:
+                saved_names = set()
+                for name in update_fields:
+                    field = sender._meta.get_field(name)
+                    saved_names |= {field.name, field.attname}
+                compared = [name for name in compared if name in saved_names]
+            if compared:
+                previous = sender._default_manager.filter(pk=instance.pk).first()
+                changes = diff_instances(previous, instance, compared) if previous is not None else None
         instance.__dict__["_fmc_log_changes"] = changes
 
     def saved(sender, instance, created, raw=False, **kwargs):

@@ -104,6 +104,39 @@ class TrackModelTests(TestCase):
         self.assertEqual(Log.objects.get().code, "TSTDB01I")
 
 
+@override_settings(FMC_LOG_DOMAINS=DOMAINS)
+class TrackModelUpdateFieldsTests(TestCase):
+    """save(update_fields=...) compares only the saved fields; none tracked = no read, no row."""
+
+    def setUp(self):
+        track_model("TST", Document, fields=["title", "folder_id"])
+        for signal, name in ((pre_save, "pre_save"), (post_save, "post_save"), (post_delete, "post_delete")):
+            self.addCleanup(signal.disconnect, sender=Document, dispatch_uid=f"fmc_log.tests.Document.{name}")
+        self.document = Document.objects.create(title="Offer")
+        Log.objects.all().delete()
+
+    def test_untracked_update_fields_read_nothing_and_write_nothing(self):
+        self.document.status = "sent"
+        self.document.title = "Changed but not saved"
+        # Una sola query: l'UPDATE, senza leggere la riga precedente.
+        with self.assertNumQueries(1):
+            self.document.save(update_fields=["status"])
+        self.assertFalse(Log.objects.exists())
+
+    def test_only_the_saved_fields_are_compared(self):
+        self.document.title = "Renamed"
+        self.document.folder = Folder.objects.create(name="Clients")
+        Log.objects.all().delete()
+        self.document.save(update_fields=["title"])
+        self.assertEqual([change["field"] for change in Log.objects.get().detail["changes"]], ["title"])
+
+    def test_update_fields_by_attname(self):
+        self.document.folder = Folder.objects.create(name="Clients")
+        Log.objects.all().delete()
+        self.document.save(update_fields=["folder_id"])
+        self.assertEqual([change["field"] for change in Log.objects.get().detail["changes"]], ["folder"])
+
+
 class AtomicTests(TransactionTestCase):
     @override_settings(FMC_LOG_DOMAINS=DOMAINS)
     def test_row_rolls_back_with_the_transaction(self):
