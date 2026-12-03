@@ -4,6 +4,7 @@ import datetime
 import json
 import uuid
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ImproperlyConfigured
@@ -81,6 +82,14 @@ class LogEventTests(WritingTestCase):
         person = Person.objects.create(name="Mario Rossi", email="mario@example.com")
         log_event(SENT, "create", instance=person)
         self.assertEqual(self.row["summary"], f"CREATE | 'Person #{person.pk}' | Person")
+        self.assertNotIn("Mario", str(self.row))
+
+    def test_str_with_personal_data_of_another_record_is_named_by_id(self):
+        # Folder non ha campi personali, ma il suo str() può mostrare il nome di un cliente (L10).
+        folder = Folder.objects.create(name="Mario Rossi S.n.c.")
+        with patch.object(Folder, "gdpr_str_is_personal", True, create=True):
+            log_event(SENT, "create", instance=folder)
+        self.assertEqual(self.row["summary"], f"CREATE | 'Folder #{folder.pk}' | Folder")
         self.assertNotIn("Mario", str(self.row))
 
     def test_author_comes_from_the_context(self):
