@@ -1,0 +1,13 @@
+# Configurazione di ruff per il pacchetto fmc-django: stesse regole dei progetti (D35).
+# target-version è la versione di Python più vecchia dichiarata in pyproject.toml (K09).
+# Le regole di spaziatura E1xx/E2xx non servono: le gestisce `ruff format`.
+
+line-length = 120
+target-version = "py313"
+
+extend-exclude = ["migrations", "*/migrations/*"]
+
+[lint]
+# E4 import, E7 istruzioni, E9 errori di sintassi, F pyflakes, B bugbear, UP pyupgrade,
+# DJ flake8-django, C4 comprehension, I ordine degli import.
+select = ["E4", "E7", "E9", "F", "B", "UP", "DJ", "C4", "I"]

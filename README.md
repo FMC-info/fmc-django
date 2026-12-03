@@ -1,0 +1,43 @@
+# fmc-django
+
+Codice comune dei progetti Django di FMC-info (regole K03-K09 di fmc-standards). Pubblico: dentro solo codice generico, mai dati dei clienti, segreti o indirizzi.
+
+## Installazione in un progetto
+
+Dalla release, a versione fissata (K04), in `requirements.txt`:
+
+```
+fmc-django @ https://github.com/FMC-info/fmc-django/releases/download/v0.1.0/fmc_django-0.1.0-py3-none-any.whl
+```
+
+Senza `--hash`: una sola riga con l'hash obbliga pip a volerlo su tutte le dipendenze. Una release pubblicata non si sostituisce mai: una correzione è una versione nuova.
+
+In sviluppo, dalla cartella accanto al progetto (K08): `pip install -e ../fmc-django`. Prima del commit il progetto torna alla riga della release.
+
+## Compatibilità (K09)
+
+| fmc-django | Python | Django | Django REST framework |
+|---|---|---|---|
+| 0.x | 3.13 - 3.14 | 6.0 | 3.17 |
+
+## Sviluppo
+
+```
+pip install -e . "ruff==0.14.5"
+python runtests.py
+ruff check . && ruff format --check .
+```
+
+## Rilascio
+
+1. Versione in `pyproject.toml` e sezione `## X.Y.Z (data)` in `CHANGELOG.md`, sul ramo `main`.
+2. Tag `vX.Y.Z` su `main` e push del tag: `release.yml` prova, costruisce e pubblica wheel, sorgente e `SHA256SUMS` nella release.
+3. Nei progetti la versione si cambia con `/fmc:aggiorna-standard` (K07).
+
+Versioni `MAJOR.MINOR.PATCH`: MAJOR quando un progetto deve cambiare il suo codice (compreso alzare la versione minima di Django o Python), MINOR per funzioni nuove, PATCH per correzioni.
+
+Una release già pubblicata non si sostituisce: `release.yml` si ferma se esiste già. Il classificatore `Private :: Do Not Upload` impedisce di caricare il pacchetto su PyPI per errore.
+
+## Licenza
+
+Tutti i diritti riservati (vedi `LICENSE`): il repository è pubblico solo perché le build non abbiano bisogno di credenziali.
