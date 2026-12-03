@@ -231,6 +231,8 @@ def log_event(
         entity = entity or instance._meta.label
         object_id = instance.pk if object_id is None else object_id
         name = name or record_name(instance)
+    # Senza info il dettaglio dice comunque di quale record si tratta (L08: "Contract 'Rossi 2026'").
+    info = info or name
     # Ultimo filtro (L10): anche un chiamante che dimentica di oscurare non scrive segreti.
     info = redact_text(str(info) if info else "")
     changes = [_redact_change(_jsonify(change)) for change in changes] if changes else None

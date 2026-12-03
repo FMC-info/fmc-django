@@ -75,6 +75,7 @@ class LogEventTests(WritingTestCase):
         self.assertEqual(self.row["entity"], "tests.Document")
         self.assertEqual(self.row["object_id"], str(document.pk))
         self.assertEqual(self.row["summary"], "CREATE | 'Offer 2026' | Document | /api/manage/documents/")
+        self.assertEqual(self.row["detail"]["info"], "Offer 2026")
 
     def test_record_with_personal_data_is_named_by_id(self):
         person = Person.objects.create(name="Mario Rossi", email="mario@example.com")
