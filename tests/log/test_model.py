@@ -7,19 +7,27 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.core.management import call_command
 from django.db import transaction
-from django.db.models.signals import m2m_changed
+from django.db.models.signals import m2m_changed, post_delete, post_save, pre_save
 from django.http import HttpResponse
 from django.test import RequestFactory, TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
-from fmc_django.system.log import LogCode, audit_event, log_context, log_created, log_event, log_updated
+from fmc_django.system.log import (
+    LogCode,
+    audit_event,
+    log_context,
+    log_created,
+    log_event,
+    log_updated,
+    track_model,
+)
 from fmc_django.system.log.codes import SEVERITIES
 from fmc_django.system.log.context import current_context
 from fmc_django.system.log.middleware import LogContextMiddleware
 from fmc_django.system.log.models import Log, Severity
 from fmc_django.system.log.redaction import REDACTED
 from fmc_django.system.log.writing import _author, bulk_operation, log_m2m, m2m_receiver
-from tests.models import Document, Person, Tag
+from tests.models import Document, Folder, Person, Tag
 
 SENT = LogCode("TST", "ML", 4, "I")
 DOMAINS = {"TST": "tests", "SYS": "system"}
@@ -58,6 +66,42 @@ class ReceiverTests(TestCase):
         log_event(SENT, "create", info="new")
         Log.objects.filter(detail__info="old").update(created_at=timezone.now() - timedelta(days=1))
         self.assertEqual([log.detail["info"] for log in Log.objects.all()], ["new", "old"])
+
+
+@override_settings(FMC_LOG_DOMAINS=DOMAINS)
+class TrackModelTests(TestCase):
+    def setUp(self):
+        track_model("TST", Folder)
+        for signal, name in ((pre_save, "pre_save"), (post_save, "post_save"), (post_delete, "post_delete")):
+            self.addCleanup(signal.disconnect, sender=Folder, dispatch_uid=f"fmc_log.tests.Folder.{name}")
+
+    def test_create_update_delete(self):
+        folder = Folder.objects.create(name="Clients")
+        folder.name = "Customers"
+        folder.save()
+        folder.save()  # nessuna modifica: nessuna riga (L07)
+        pk = folder.pk
+        folder.delete()
+        rows = list(Log.objects.order_by("id"))
+        self.assertEqual([row.code for row in rows], ["TSTDB01I", "TSTDB02I", "TSTDB03I"])
+        self.assertEqual(
+            rows[1].detail["changes"], [{"field": "name", "label": "name", "old": "Clients", "new": "Customers"}]
+        )
+        self.assertEqual(rows[2].detail["data"], {"id": pk, "name": "Customers"})
+        self.assertEqual(rows[2].object_id, str(pk))
+
+    def test_failed_save_leaves_no_row(self):
+        folder = Folder.objects.create(name="Clients")
+        Log.objects.all().delete()
+        folder.name = "Customers"
+        with self.assertRaises(RuntimeError), transaction.atomic():
+            folder.save()
+            raise RuntimeError("the save failed")
+        self.assertFalse(Log.objects.exists())
+
+    def test_explicit_pk_on_create(self):
+        Folder.objects.create(pk=99, name="Fixed")
+        self.assertEqual(Log.objects.get().code, "TSTDB01I")
 
 
 class AtomicTests(TransactionTestCase):

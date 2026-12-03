@@ -23,3 +23,4 @@ from .writing import m2m_receiver as m2m_receiver
 from .writing import record_label as record_label
 from .writing import record_name as record_name
 from .writing import record_snapshot as record_snapshot
+from .writing import track_model as track_model

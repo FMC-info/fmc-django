@@ -4,6 +4,7 @@ Index:
 - log_event(): validates code and action, hides secrets, builds the summary and sends the row
   with audit_event;
 - log_created(), log_updated(), log_deleted(): reserved numbers 01-03 for one record;
+- track_model(): create, update and delete of a model from its signals (L17);
 - log_m2m(), m2m_receiver(): additions, removals and clears of many-to-many fields (L15);
 - bulk_operation(): one summary row with the counts instead of one row per record (L16);
 - diff_instances(), record_snapshot(): changes of an update and copy of a deleted record;
@@ -21,6 +22,7 @@ from contextvars import ContextVar
 from django.core.exceptions import ImproperlyConfigured
 from django.db.models import FileField
 from django.db.models.fields.files import FieldFile
+from django.db.models.signals import post_delete, post_save, pre_save
 
 from fmc_django.common.settings import fmc_setting
 
@@ -266,6 +268,39 @@ def log_updated(domain: str, instance, changes: list, info: str = "") -> None:
 def log_deleted(domain: str, instance, info: str = "") -> None:
     """Call it from post_delete, where the instance still has its pk."""
     log_event(reserved(domain, RECORD_DELETED), "delete", instance=instance, info=info, data=record_snapshot(instance))
+
+
+def track_model(domain: str, model, *, fields=None) -> None:
+    """
+    Log create (01), update (02) and delete (03) of `model` (L17): the changes are read in pre_save
+    and one row is written in post_save, so a failed save leaves no row; an update that changes
+    nothing writes nothing (L07). `fields` limits the compared fields (default: all but the audit
+    ones). Call it once, from the app's signals.py; fixtures (raw saves) are not logged.
+    """
+    uid = f"fmc_log.{model._meta.label}"
+
+    def capture(sender, instance, raw=False, **kwargs):
+        changes = None
+        if not raw and not instance._state.adding and instance.pk is not None:
+            previous = sender._default_manager.filter(pk=instance.pk).first()
+            changes = diff_instances(previous, instance, fields) if previous is not None else None
+        instance.__dict__["_fmc_log_changes"] = changes
+
+    def saved(sender, instance, created, raw=False, **kwargs):
+        changes = instance.__dict__.pop("_fmc_log_changes", None)
+        if raw:
+            return
+        if created:
+            log_created(domain, instance)
+        else:
+            log_updated(domain, instance, changes or [])
+
+    def deleted(sender, instance, **kwargs):
+        log_deleted(domain, instance)
+
+    pre_save.connect(capture, sender=model, weak=False, dispatch_uid=f"{uid}.pre_save")
+    post_save.connect(saved, sender=model, weak=False, dispatch_uid=f"{uid}.post_save")
+    post_delete.connect(deleted, sender=model, weak=False, dispatch_uid=f"{uid}.post_delete")
 
 
 _M2M_ACTIONS = {"post_add": "m2m_add", "post_remove": "m2m_remove", "post_clear": "m2m_clear"}
