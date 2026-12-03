@@ -9,5 +9,6 @@ INSTALLED_APPS = [
     "django.contrib.contenttypes",
     "rest_framework",
     "fmc_django",
+    "tests",
 ]
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"

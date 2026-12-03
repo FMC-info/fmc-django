@@ -1,0 +1,261 @@
+"""Writing of the log without the model: the rows that log_event() sends (L01, L07-L10, L14, L18)."""
+
+import datetime
+import json
+import uuid
+from decimal import Decimal
+
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ImproperlyConfigured
+from django.test import TestCase, override_settings
+
+from fmc_django.system.log import (
+    LogCode,
+    audit_event,
+    diff_instances,
+    log_context,
+    log_created,
+    log_deleted,
+    log_event,
+    log_updated,
+    record_snapshot,
+)
+from fmc_django.system.log.redaction import REDACTED
+from fmc_django.system.log.writing import SUMMARY_MAX_LENGTH, build_summary
+from tests.models import Document, Folder, Person
+
+SENT = LogCode("TST", "ML", 4, "I")
+
+
+@override_settings(FMC_LOG_DOMAINS={"TST": "tests"})
+class WritingTestCase(TestCase):
+    def setUp(self):
+        self.rows = []
+
+        def receiver(sender, row, **kwargs):
+            self.rows.append(row)
+
+        audit_event.connect(receiver, weak=False, dispatch_uid="tests-receiver")
+        self.addCleanup(audit_event.disconnect, dispatch_uid="tests-receiver")
+
+    @property
+    def row(self):
+        self.assertEqual(len(self.rows), 1)
+        return self.rows[0]
+
+
+class LogEventTests(WritingTestCase):
+    def test_row_of_an_own_operation(self):
+        log_event(SENT, "create", info="summary sent")
+        self.assertEqual(
+            self.row,
+            {
+                "service": "TST",
+                "subsystem": "ML",
+                "code": "TSTML04I",
+                "type": "I",
+                "entity": "",
+                "object_id": "",
+                "action": "create",
+                "summary": "CREATE | 'summary sent'",
+                "detail": {"action": "create", "info": "summary sent", "changes": None, "data": None},
+                "created_by": None,
+                "created_by_name": "",
+            },
+        )
+
+    def test_record_gives_table_id_and_name(self):
+        document = Document.objects.create(title="Offer 2026")
+        with log_context(path="/api/manage/documents/"):
+            log_event(SENT, "create", instance=document)
+        self.assertEqual(self.row["entity"], "tests.Document")
+        self.assertEqual(self.row["object_id"], str(document.pk))
+        self.assertEqual(self.row["summary"], "CREATE | 'Offer 2026' | Document | /api/manage/documents/")
+
+    def test_record_with_personal_data_is_named_by_id(self):
+        person = Person.objects.create(name="Mario Rossi", email="mario@example.com")
+        log_event(SENT, "create", instance=person)
+        self.assertEqual(self.row["summary"], f"CREATE | 'Person #{person.pk}' | Person")
+        self.assertNotIn("Mario", str(self.row))
+
+    def test_author_comes_from_the_context(self):
+        user = get_user_model().objects.create_user(username="staff1", password="x-long-password")
+        with log_context(user=user):
+            log_event(SENT, "login")
+        self.assertEqual((self.row["created_by"], self.row["created_by_name"]), (user, "staff1"))
+
+    def test_unknown_action_or_code_is_refused(self):
+        with self.assertRaises(ValueError):
+            log_event(SENT, "explode")
+        with self.assertRaises(ValueError):
+            log_event(LogCode("ZZZ", "ML", 4, "I"), "create")
+        self.assertEqual(self.rows, [])
+
+    @override_settings(FMC_LOG_ACTIONS=("recalculate",))
+    def test_project_actions(self):
+        log_event(SENT, "recalculate")
+        self.assertEqual(self.row["action"], "recalculate")
+
+    def test_secrets_never_reach_the_row(self):
+        log_event(
+            SENT,
+            "update",
+            info="password=abc123",
+            changes=[{"field": "token", "old": "t1", "new": "t2"}, {"field": "note", "old": "x", "new": "api_key=K"}],
+            data={"secret": "s", "nested": {"note": "token=zzz"}},
+        )
+        self.assertNotIn("abc123", str(self.row))
+        self.assertNotIn("t1", str(self.row["detail"]["changes"]))
+        self.assertNotIn("zzz", str(self.row))
+        self.assertEqual(self.row["detail"]["changes"][1]["new"], f"api_key={REDACTED}")
+
+    def test_summary_is_cut_at_the_limit(self):
+        changes = [{"field": f"f{i}", "old": "a" * 50, "new": "b" * 50} for i in range(50)]
+        summary = build_summary("update", "x", "app.Model", "/p/", changes)
+        self.assertEqual(len(summary), SUMMARY_MAX_LENGTH)
+        self.assertTrue(summary.endswith("…"))
+
+    def test_summary_stays_within_the_limit_after_hiding_secrets(self):
+        changes = [{"field": "note", "old": "k=1", "new": "key=2"} for _ in range(200)]
+        log_event(SENT, "update", name="x", changes=changes)
+        self.assertLessEqual(len(self.row["summary"]), SUMMARY_MAX_LENGTH)
+        self.assertNotIn("key=2", self.row["summary"])
+
+    def test_values_that_json_cannot_store(self):
+        error = ValueError("password=abc")
+        log_event(
+            SENT,
+            "error",
+            info=error,
+            changes=["password=abc", {"field": "amount", "old": Decimal("1.50"), "new": {"a", "b"}}],
+            data={"when": datetime.date(2026, 1, 2), "blob": b"\x00\x01", "id": uuid.UUID(int=1)},
+        )
+        detail = self.row["detail"]
+        self.assertEqual(detail["info"], f"password={REDACTED}")
+        self.assertEqual(detail["changes"][0], f"password={REDACTED}")
+        self.assertEqual(detail["changes"][1]["old"], "1.50")
+        self.assertEqual(sorted(detail["changes"][1]["new"]), ["a", "b"])
+        self.assertEqual(detail["data"], {"when": "2026-01-02", "blob": "<2 bytes>", "id": str(uuid.UUID(int=1))})
+        json.dumps(self.row["detail"])
+
+    def test_receiver_errors_go_up(self):
+        def broken(sender, row, **kwargs):
+            raise RuntimeError("cannot save")
+
+        audit_event.connect(broken, weak=False, dispatch_uid="tests-broken")
+        self.addCleanup(audit_event.disconnect, dispatch_uid="tests-broken")
+        with self.assertRaises(RuntimeError):
+            log_event(SENT, "create")
+
+
+@override_settings(FMC_LOG_DOMAINS={"TST": "tests"})
+class NoReceiverTests(TestCase):
+    def test_without_receiver_nothing_is_lost_silently(self):
+        with self.assertRaises(ImproperlyConfigured):
+            log_event(SENT, "create")
+
+
+class RecordHelpersTests(WritingTestCase):
+    def test_created_and_deleted(self):
+        document = Document.objects.create(title="Offer", api_key="k-1", created_by_name="staff@example.com")
+        log_created("TST", document)
+        log_deleted("TST", document)
+        created, deleted = self.rows
+        self.assertEqual((created["code"], created["action"]), ("TSTDB01I", "create"))
+        self.assertEqual((deleted["code"], deleted["type"], deleted["action"]), ("TSTDB03I", "I", "delete"))
+        self.assertEqual(deleted["detail"]["data"]["title"], "Offer")
+
+    def test_update_without_changes_writes_nothing(self):
+        document = Document.objects.create(title="Offer")
+        log_updated("TST", document, [])
+        self.assertEqual(self.rows, [])
+        log_updated("TST", document, [{"field": "title", "label": "Title", "old": "a", "new": "b"}])
+        self.assertEqual(self.row["code"], "TSTDB02I")
+        self.assertEqual(self.row["summary"], "UPDATE | 'Offer' | Document\nTitle: a → b")
+
+
+class DiffTests(TestCase):
+    def test_changes_with_labels_ids_and_hidden_values(self):
+        folder = Folder.objects.create(name="Clients")
+        previous = Document.objects.create(title="Offer", api_key="old-key")
+        current = Document.objects.get(pk=previous.pk)
+        current.title = "Offer v2"
+        current.status = "sent"
+        current.folder = folder
+        current.api_key = "new-key"
+        current.attachment.name = "docs/offer.pdf"
+        current.created_by_name = "someone@example.com"
+        self.assertEqual(
+            diff_instances(previous, current),
+            [
+                {"field": "title", "label": "Title", "old": "Offer", "new": "Offer v2"},
+                {"field": "status", "label": "Status", "old": "Draft", "new": "Sent"},
+                {"field": "folder", "label": "folder", "old": None, "new": folder.pk},
+                {"field": "attachment", "label": "attachment", "old": "", "new": "docs/offer.pdf"},
+                {"field": "api_key", "label": "api key", "old": REDACTED, "new": REDACTED},
+            ],
+        )
+
+    def test_no_change_and_empty_file(self):
+        previous = Document(title="Offer")
+        current = Document(title="Offer")
+        current.attachment = None
+        self.assertEqual(diff_instances(previous, current), [])
+
+    def test_personal_data_says_which_field_changed(self):
+        previous = Person(name="Mario", email="a@example.com")
+        current = Person(name="Mario", email="b@example.com")
+        self.assertEqual(
+            diff_instances(previous, current), [{"field": "email", "label": "email", "old": REDACTED, "new": REDACTED}]
+        )
+
+    def test_secrets_by_name_and_by_type_and_authors(self):
+        previous = Document(title="a", token="t1", private_notes="n1", created_by_name="a@example.com")
+        current = Document(title="a", token="t2", private_notes="n2", created_by_name="b@example.com")
+        changes = diff_instances(previous, current, ["token", "private_notes", "created_by_name"])
+        self.assertEqual([change["field"] for change in changes], ["token", "private_notes", "created_by_name"])
+        self.assertTrue(all(change["old"] == change["new"] == REDACTED for change in changes))
+
+    def test_json_field_stays_structured(self):
+        previous = Document(title="a", extra={"n": 1})
+        current = Document(title="a", extra={"n": 2, "tags": ["x"]})
+        self.assertEqual(
+            diff_instances(previous, current),
+            [{"field": "extra", "label": "extra", "old": {"n": 1}, "new": {"n": 2, "tags": ["x"]}}],
+        )
+
+    def test_user_password_never_appears(self):
+        user = get_user_model().objects.create_user(username="u1", password="first-long-password")
+        previous = get_user_model().objects.get(pk=user.pk)
+        user.set_password("second-long-password")
+        changes = diff_instances(previous, user)
+        self.assertEqual(changes, [{"field": "password", "label": "password", "old": REDACTED, "new": REDACTED}])
+        snapshot = record_snapshot(user)
+        self.assertEqual(snapshot["password"], REDACTED)
+        self.assertNotIn("pbkdf2", str(snapshot))
+
+    def test_only_the_requested_fields(self):
+        previous = Document(title="a", status="draft")
+        current = Document(title="b", status="sent")
+        self.assertEqual([change["field"] for change in diff_instances(previous, current, ["status"])], ["status"])
+
+
+class SnapshotTests(TestCase):
+    def test_copy_of_a_deleted_record(self):
+        folder = Folder.objects.create(name="Clients")
+        document = Document.objects.create(
+            title="Offer", folder=folder, api_key="k", attachment="docs/a.pdf", created_by_name="staff@example.com"
+        )
+        data = record_snapshot(document)
+        self.assertEqual(data["title"], "Offer")
+        self.assertEqual(data["status"], "draft")
+        self.assertEqual(data["folder"], folder.pk)
+        self.assertEqual(data["attachment"], "docs/a.pdf")
+        self.assertEqual(data["api_key"], REDACTED)
+        self.assertEqual(data["extra"], {})
+        self.assertEqual(data["created_by_name"], REDACTED)
+        self.assertEqual(data["id"], document.pk)
+
+    def test_personal_data_in_the_copy(self):
+        person = Person.objects.create(name="Mario", email="m@example.com")
+        self.assertEqual(record_snapshot(person), {"id": person.pk, "name": REDACTED, "email": REDACTED})

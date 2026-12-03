@@ -6,8 +6,12 @@ Unico punto in cui il pacchetto legge i settings del progetto: così i default s
 from django.conf import settings
 
 DEFAULTS = {
-    # Esempio: domini del log dichiarati dal progetto (K06, L02).
+    # Domini del log del progetto, {sigla di 3 lettere: descrizione} (K06, L02).
     "FMC_LOG_DOMAINS": {},
+    # Sottosistemi propri del progetto, oltre a quelli comuni di codes.SUBSYSTEMS: {sigla di 2 lettere: descrizione}.
+    "FMC_LOG_SUBSYSTEMS": {},
+    # Verbi propri del progetto, oltre a quelli comuni di writing.ACTIONS (L18).
+    "FMC_LOG_ACTIONS": (),
 }
 
 

@@ -1,0 +1,51 @@
+"""Models used only by the package tests: one record with every kind of field the log handles."""
+
+from django.conf import settings
+from django.db import models
+
+
+class EncryptedTextField(models.TextField):
+    """Stand-in with the same class name as the EncryptedTextField of the projects."""
+
+
+class Status(models.TextChoices):
+    DRAFT = "draft", "Draft"
+    SENT = "sent", "Sent"
+
+
+class Folder(models.Model):
+    name = models.CharField(max_length=50)
+
+    def __str__(self):
+        return self.name
+
+
+class Document(models.Model):
+    title = models.CharField("Title", max_length=100)
+    status = models.CharField("Status", max_length=10, choices=Status.choices, default=Status.DRAFT)
+    folder = models.ForeignKey(Folder, null=True, blank=True, on_delete=models.SET_NULL)
+    attachment = models.FileField(upload_to="docs/", blank=True)
+    api_key = models.CharField(max_length=50, blank=True)
+    token = models.CharField(max_length=50, blank=True)
+    private_notes = EncryptedTextField(blank=True)
+    extra = models.JSONField(default=dict, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    created_by_name = models.CharField(max_length=150, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return self.title
+
+
+class Person(models.Model):
+    """A record with personal data: named `Person #id` in the summary."""
+
+    name = models.CharField(max_length=100)
+    email = models.EmailField(blank=True)
+
+    gdpr_sensitive_fields = ["name", "email"]
+
+    def __str__(self):
+        return self.name
