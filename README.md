@@ -7,7 +7,7 @@ Codice comune dei progetti Django di FMC-info (regole K03-K09 di fmc-standards).
 Dalla release, a versione fissata (K04), in `requirements.txt`:
 
 ```
-fmc-django @ https://github.com/FMC-info/fmc-django/releases/download/v0.1.0/fmc_django-0.1.0-py3-none-any.whl
+fmc-django @ https://github.com/FMC-info/fmc-django/releases/download/v0.2.0/fmc_django-0.2.0-py3-none-any.whl
 ```
 
 Senza `--hash`: una sola riga con l'hash obbliga pip a volerlo su tutte le dipendenze. Una release pubblicata non si sostituisce mai: una correzione è una versione nuova.
@@ -16,7 +16,7 @@ In sviluppo, dalla cartella accanto al progetto (K08): `pip install -e ../fmc-dj
 
 ## Log di audit
 
-In `INSTALLED_APPS` `"fmc_django.system.log"`; in `MIDDLEWARE`, dopo `AuthenticationMiddleware`, `"fmc_django.system.log.middleware.LogContextMiddleware"`. Nei settings i domini (`FMC_LOG_DOMAINS = {"ACC": "account", ...}`) e, dal `.env`, le durate di conservazione. Le app scrivono solo con `from fmc_django.system.log import log_event` (e gli aiuti `log_created`, `log_updated`, `log_deleted`, `m2m_receiver`, `bulk_operation`); `cleanup_old_logs` va schedulato.
+In `INSTALLED_APPS` `"fmc_django.system.log"`; in `MIDDLEWARE`, dopo `AuthenticationMiddleware`, `"fmc_django.system.log.middleware.LogContextMiddleware"`. Nei settings i domini (`FMC_LOG_DOMAINS = {"ACC": "account", ...}`) e, dal `.env`, le durate di conservazione. Le app scrivono solo con `from fmc_django.system.log import log_event` (e gli aiuti `log_created`, `log_updated`, `log_deleted`, `m2m_receiver`, `bulk_operation`); `cleanup_old_logs` va schedulato. L'API di sola lettura (staff e superuser) si monta sotto il prefisso di gestione: `path("api/manage/system/", include("fmc_django.system.log.urls"))`.
 
 ## Compatibilità (K09)
 
