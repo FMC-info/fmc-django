@@ -1,0 +1,40 @@
+# Traduzione italiana di fmc_django.auth.
+msgid ""
+msgstr ""
+"Project-Id-Version: fmc-django\n"
+"Report-Msgid-Bugs-To: \n"
+"Language: it\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "Authentication"
+msgstr "Autenticazione"
+
+msgid "The Email field must be set"
+msgstr "Il campo Email è obbligatorio."
+
+msgid "Email"
+msgstr "Email"
+
+msgid "Email address used for login. Must be unique."
+msgstr "Indirizzo email per l'accesso. Deve essere univoco."
+
+msgid "Staff"
+msgstr "Staff"
+
+msgid "Grants access to the admin interface."
+msgstr "Permette l'accesso all'interfaccia di amministrazione."
+
+msgid "Active"
+msgstr "Attivo"
+
+msgid "Inactive users cannot log in."
+msgstr "Gli utenti inattivi non possono accedere."
+
+msgid "User"
+msgstr "Utente"
+
+msgid "Users"
+msgstr "Utenti"

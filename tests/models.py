@@ -1,7 +1,10 @@
 """Models used only by the package tests: one record with every kind of field the log handles."""
 
 from django.conf import settings
+from django.contrib.auth.models import Group, Permission
 from django.db import models
+
+from fmc_django.auth.models import AbstractEmailUser
 
 
 class EncryptedTextField(models.TextField):
@@ -57,3 +60,14 @@ class Person(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class EmailUser(AbstractEmailUser):
+    """Concrete user on the package base, beside auth.User (the log tests log in with a username)."""
+
+    # Senza related_name propri i due molti-a-molti si scontrerebbero con quelli di auth.User.
+    groups = models.ManyToManyField(Group, blank=True, related_name="+")
+    user_permissions = models.ManyToManyField(Permission, blank=True, related_name="+")
+
+    class Meta(AbstractEmailUser.Meta):
+        pass

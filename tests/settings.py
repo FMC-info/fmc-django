@@ -10,6 +10,7 @@ INSTALLED_APPS = [
     "rest_framework",
     "fmc_django",
     "fmc_django.system.log",
+    "fmc_django.auth",
     "tests",
 ]
 ROOT_URLCONF = "tests.urls"
