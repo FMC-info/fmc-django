@@ -21,7 +21,7 @@ from rest_framework.views import APIView
 
 from fmc_django.common.permissions import IsClient, PublicReadOnly
 
-from . import signals
+from . import mfa, signals
 from .serializers import (
     LoginSerializer,
     ResetPasswordConfirmSerializer,
@@ -67,7 +67,11 @@ class CsrfCookieView(APIView):
 
 
 class LoginView(SequentialThrottlesMixin, APIView):
-    """POST email + password: create the Django session (HttpOnly cookie)."""
+    """
+    POST email + password: create the Django session (HttpOnly cookie), answering 204.
+    With a second factor to ask or to set up it answers 200 with `mfa_required`, `setup_required`,
+    `methods` and `ticket`, and the session opens in `mfa_views`.
+    """
 
     authentication_classes = [CsrfEnforcedSessionAuthentication]
     permission_classes = [AllowAny]
@@ -85,6 +89,18 @@ class LoginView(SequentialThrottlesMixin, APIView):
         if user is None:
             signals.login_failed.send(type(self), request=request, email=email)
             return Response({"detail": _("Invalid email or password.")}, status=status.HTTP_400_BAD_REQUEST)
+        # Doppia chiave (AU02, AU03): password giusta ma niente sessione, solo un ticket per il passo dopo.
+        step = mfa.login_step(user)
+        if step is not None:
+            methods = mfa.registered_methods(user) if step == mfa.VERIFY else mfa.allowed_methods(user)
+            return Response(
+                {
+                    "mfa_required": True,
+                    "setup_required": step == mfa.SETUP,
+                    "methods": methods,
+                    "ticket": mfa.issue_ticket(user, step),
+                }
+            )
         # login() ruota la chiave di sessione e il token CSRF (anti session fixation).
         login(request, user)
         signals.login_succeeded.send(type(self), request=request, user=user)

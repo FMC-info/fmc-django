@@ -1,0 +1,252 @@
+"""Gestione della doppia chiave dell'utente (AU02, AU03): stato, codice da app, passkey, codici di riserva.
+
+Indice:
+- `MfaStatusView` (GET `mfa/`), `BackupCodesView`, `TotpDeleteView`, `PasskeyDeleteView`: solo
+  l'utente collegato, sui propri metodi;
+- `TotpSetupView`, `TotpConfirmView`, `PasskeyRegisterOptionsView`, `PasskeyRegisterView`: l'utente
+  collegato, oppure chi ha il ticket di configurazione del login (obbligo senza metodi). Con il
+  ticket la conferma del primo metodo apre la sessione, come il secondo passo.
+
+Lo sblocco da parte dello staff lo monta il progetto sulla sua gestione utenti (`mfa.remove_all()`
+e il segnale `mfa_reset`). Il log lo scrive il progetto dai segnali.
+"""
+
+from django.contrib.auth import get_user_model, login
+from django.db import transaction
+from django.shortcuts import get_object_or_404
+from django.utils.translation import gettext_lazy as _
+from rest_framework import serializers, status
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from fmc_django.common.permissions import IsClient
+
+from . import mfa, signals
+from .mfa_views import CODE_ERROR, expired, ticket_user
+from .models import TotpDevice, WebAuthnCredential
+from .throttling import MfaVerifyThrottle
+from .views import CsrfEnforcedSessionAuthentication
+
+NOT_ALLOWED = _("This method is not available for your account.")
+ALREADY_ACTIVE = _("The authenticator app is already active: remove it first.")
+LAST_METHOD = _("Your account requires a second factor: add another method before removing this one.")
+NO_METHOD = _("Set up an authenticator app or a passkey first.")
+PASSKEY_ERROR = _("The passkey could not be registered.")
+TOO_MANY = _("You have reached the maximum number of passkeys.")
+
+
+def bad(message):
+    return Response({"detail": message}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class OptionalTicketSerializer(serializers.Serializer):
+    ticket = serializers.CharField(max_length=100, required=False)
+
+
+class TotpConfirmSerializer(OptionalTicketSerializer):
+    code = serializers.CharField(max_length=32)
+
+
+class PasskeyRegisterSerializer(OptionalTicketSerializer):
+    credential = serializers.JSONField()
+    name = serializers.CharField(max_length=100, required=False, allow_blank=True, default="")
+
+
+class _SetupView(APIView):
+    """Logged user, or the setup ticket of the login when nobody is logged in."""
+
+    authentication_classes = [CsrfEnforcedSessionAuthentication]
+    permission_classes = [AllowAny]
+    throttle_classes = [MfaVerifyThrottle]
+    serializer_class = OptionalTicketSerializer
+    ticket_data = None  # dati del ticket letti da locked(), per il backend di login()
+
+    def values(self, request):
+        serializer = self.serializer_class(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return serializer.validated_data
+
+    def who(self, request, values):
+        """(user, ticket): ticket is None for a logged user; user is None when neither is valid."""
+        if request.user.is_authenticated:
+            return request.user, None
+        ticket = values.get("ticket")
+        return ticket_user(ticket, mfa.SETUP), ticket
+
+    @staticmethod
+    def first_codes(user):
+        """Backup codes for the first method (inside the method's transaction, D39)."""
+        return [] if mfa.backup_codes_left(user) else mfa.new_backup_codes(user)
+
+    def finish(self, request, user, ticket, method, backup_codes, codes_status=status.HTTP_200_OK):
+        """After a new confirmed method: the backup codes, and the session when by ticket."""
+        signals.mfa_method_added.send(type(self), request=request, user=user, method=method)
+        if ticket is not None:
+            login(request, user, backend=self.ticket_data["backend"])
+            signals.login_succeeded.send(type(self), request=request, user=user, method=method)
+        return Response({"backup_codes": backup_codes}, status=codes_status)
+
+    def locked(self, request, values):
+        """Like who(), with the ticket user's row locked (call inside transaction.atomic())."""
+        if request.user.is_authenticated:
+            return request.user, None
+        ticket = values.get("ticket")
+        user, self.ticket_data = mfa.locked_ticket_user(ticket, mfa.SETUP)
+        return user, ticket
+
+    def close_ticket(self, ticket, ok):
+        """Inside the lock: a wrong answer counts; a right one uses the ticket (False if already used)."""
+        if ticket is None:
+            return True
+        if not ok:
+            mfa.count_failure(ticket)
+            return True
+        return mfa.consume_ticket(ticket)
+
+
+class TotpSetupView(_SetupView):
+    """POST [ticket]: new secret, shown as a QR code (`uri`) and as text (`secret`)."""
+
+    def post(self, request):
+        user, _ticket = self.who(request, self.values(request))
+        if user is None:
+            return expired()
+        if mfa.TOTP not in mfa.allowed_methods(user):
+            return bad(NOT_ALLOWED)
+        device = mfa.start_totp(user)
+        if device is None:
+            return bad(ALREADY_ACTIVE)
+        return Response({"secret": mfa.totp_secret(device), "uri": mfa.totp_uri(device)})
+
+
+class TotpConfirmView(_SetupView):
+    """POST code [+ ticket]: confirm the app with its first code."""
+
+    serializer_class = TotpConfirmSerializer
+
+    def post(self, request):
+        values = self.values(request)
+        with transaction.atomic():
+            user, ticket = self.locked(request, values)
+            if user is None:
+                return expired()
+            ok = mfa.TOTP in mfa.allowed_methods(user) and mfa.verify_totp(user, values["code"], confirmed=False)
+            if not self.close_ticket(ticket, ok):
+                return expired()
+            # Metodo e codici insieme: se i codici falliscono, il metodo non resta senza recupero.
+            codes = self.first_codes(user) if ok else []
+        if not ok:
+            return bad(CODE_ERROR)
+        return self.finish(request, user, ticket, mfa.TOTP, codes)
+
+
+class PasskeyRegisterOptionsView(_SetupView):
+    """POST [ticket]: options for navigator.credentials.create()."""
+
+    def post(self, request):
+        values = self.values(request)
+        user, ticket = self.who(request, values)
+        if user is None:
+            return expired()
+        if mfa.PASSKEY not in mfa.allowed_methods(user):
+            return bad(NOT_ALLOWED)
+        if WebAuthnCredential.objects.filter(user=user).count() >= mfa.MAX_PASSKEYS:
+            return bad(TOO_MANY)
+        return Response(mfa.passkey_register_options(user, mfa.register_ident(user, ticket)))
+
+
+class PasskeyRegisterView(_SetupView):
+    """POST credential + name [+ ticket]: save the new passkey (only its public key)."""
+
+    serializer_class = PasskeyRegisterSerializer
+
+    def post(self, request):
+        values = self.values(request)
+        with transaction.atomic():
+            user, ticket = self.locked(request, values)
+            if user is None:
+                return expired()
+            row = None
+            if mfa.PASSKEY in mfa.allowed_methods(user):
+                row = mfa.register_passkey(user, values["credential"], values["name"], mfa.register_ident(user, ticket))
+            if not self.close_ticket(ticket, row is not None):
+                return expired()
+            codes = self.first_codes(user) if row is not None else []
+        if row is None:
+            return bad(PASSKEY_ERROR)
+        return self.finish(request, user, ticket, mfa.PASSKEY, codes, codes_status=status.HTTP_201_CREATED)
+
+
+class MfaStatusView(APIView):
+    """GET: rules of the account, methods set up, passkeys and backup codes left."""
+
+    permission_classes = [IsClient]
+
+    def get(self, request):
+        user = request.user
+        passkeys = WebAuthnCredential.objects.filter(user=user).order_by("created_at", "pk")
+        return Response(
+            {
+                "required": mfa.is_required(user),
+                "allowed": mfa.allowed_methods(user),
+                "registered": mfa.registered_methods(user),
+                "passkeys": [
+                    {"id": p.pk, "name": p.name, "created_at": p.created_at, "last_used_at": p.last_used_at}
+                    for p in passkeys
+                ],
+                "backup_codes_left": mfa.backup_codes_left(user),
+            }
+        )
+
+
+class BackupCodesView(APIView):
+    """POST: new backup codes, shown once; the old ones stop working."""
+
+    permission_classes = [IsClient]
+
+    def post(self, request):
+        # Bloccata come nella rimozione: niente codici nuovi mentre si toglie l'ultimo metodo.
+        with transaction.atomic():
+            get_user_model().objects.select_for_update().filter(pk=request.user.pk).first()
+            if not mfa.registered_methods(request.user):
+                return bad(NO_METHOD)
+            codes = mfa.new_backup_codes(request.user)
+        signals.mfa_backup_codes_renewed.send(type(self), request=request, user=request.user)
+        return Response({"backup_codes": codes})
+
+
+class _RemoveView(APIView):
+    permission_classes = [IsClient]
+    method = None
+
+    def remove(self, request, queryset):
+        user = request.user
+        # Riga dell'utente bloccata (D39): due rimozioni insieme non tolgono anche l'ultimo metodo.
+        with transaction.atomic():
+            get_user_model().objects.select_for_update().filter(pk=user.pk).first()
+            row = get_object_or_404(queryset.filter(user=user))
+            if not mfa.can_remove(user, self.method):
+                return bad(LAST_METHOD)
+            row.delete()
+            mfa.drop_backup_codes_if_unused(user)
+        signals.mfa_method_removed.send(type(self), request=request, user=user, method=self.method)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class TotpDeleteView(_RemoveView):
+    """DELETE: remove the authenticator app."""
+
+    method = mfa.TOTP
+
+    def delete(self, request):
+        return self.remove(request, TotpDevice.objects.filter(confirmed=True))
+
+
+class PasskeyDeleteView(_RemoveView):
+    """DELETE: remove one of the user's passkeys."""
+
+    method = mfa.PASSKEY
+
+    def delete(self, request, pk):
+        return self.remove(request, WebAuthnCredential.objects.filter(pk=pk))

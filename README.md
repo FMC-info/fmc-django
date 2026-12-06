@@ -7,7 +7,7 @@ Codice comune dei progetti Django di FMC-info (regole K03-K09 di fmc-standards).
 Dalla release, a versione fissata (K04), in `requirements.txt`:
 
 ```
-fmc-django @ https://github.com/FMC-info/fmc-django/releases/download/v0.2.0/fmc_django-0.2.0-py3-none-any.whl
+fmc-django @ https://github.com/FMC-info/fmc-django/releases/download/v0.3.0/fmc_django-0.3.0-py3-none-any.whl
 ```
 
 Senza `--hash`: una sola riga con l'hash obbliga pip a volerlo su tutte le dipendenze. Una release pubblicata non si sostituisce mai: una correzione è una versione nuova.
@@ -17,6 +17,12 @@ In sviluppo, dalla cartella accanto al progetto (K08): `pip install -e ../fmc-dj
 ## Log di audit
 
 In `INSTALLED_APPS` `"fmc_django.system.log"`; in `MIDDLEWARE`, dopo `AuthenticationMiddleware`, `"fmc_django.system.log.middleware.LogContextMiddleware"`. Nei settings i domini (`FMC_LOG_DOMAINS = {"ACC": "account", ...}`) e, dal `.env`, le durate di conservazione. Le app scrivono solo con `from fmc_django.system.log import log_event` (e gli aiuti `log_created`, `log_updated`, `log_deleted`, `m2m_receiver`, `bulk_operation`); `cleanup_old_logs` va schedulato. L'API di sola lettura (staff e superuser) si monta sotto il prefisso di gestione: `path("api/manage/system/", include("fmc_django.system.log.urls"))`.
+
+## Accesso e doppia chiave
+
+In `INSTALLED_APPS` `"fmc_django.auth"`; il modello Utente del progetto eredita dalla base astratta di `fmc_django.auth.models`. Gli URL si includono sotto `/api/auth/`: `path("api/auth/", include("fmc_django.auth.urls"))`. Nei `DEFAULT_THROTTLE_RATES` servono gli scope `login_ip`, `login_user`, `password_reset_ip`, `password_reset_email`, `password_reset_confirm`, `password_change` e `mfa_verify`. Log ed email li collega il progetto ai segnali di `fmc_django.auth.signals`.
+
+La doppia chiave è spenta finché il `.env` non accende `MFA_TOTP_ACT` (serve anche `SETTINGS_ENCRYPTION_KEY`) o `MFA_PASSKEY_ACT` (servono `MFA_PASSKEY_RP_ID` e `MFA_PASSKEY_ORIGINS`); obbligo e metodi per gruppo con `MFA_REQUIRED_*` e `MFA_METHODS_*`. Lo sblocco dello staff si monta sulla gestione utenti del progetto con `mfa.remove_all(user)` e il segnale `mfa_reset`.
 
 ## Compatibilità (K09)
 

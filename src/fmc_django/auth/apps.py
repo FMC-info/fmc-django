@@ -9,3 +9,6 @@ class FmcAuthConfig(AppConfig):
     label = "fmc_auth"
     verbose_name = _("Authentication")
     default_auto_field = "django.db.models.BigAutoField"
+
+    def ready(self):
+        from . import checks  # noqa: F401  (registra i controlli MFA_*)

@@ -29,6 +29,7 @@ REST_FRAMEWORK = {
             "password_reset_email",
             "password_reset_confirm",
             "password_change",
+            "mfa_verify",
         ),
         "1000/min",
     ),

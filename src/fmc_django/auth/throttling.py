@@ -1,7 +1,7 @@
 """Throttles of login and password flows: per client IP, per submitted email, per user (D22).
 
 Gli scope (`login_ip`, `login_user`, `password_reset_ip`, `password_reset_email`,
-`password_change`, `password_reset_confirm`) hanno il rate nei settings del progetto.
+`password_change`, `password_reset_confirm`, `mfa_verify`) hanno il rate nei settings del progetto.
 """
 # Il limite per IP ferma chi prova molte richieste da un computer solo; quello per email ferma chi
 # prova un account da tanti indirizzi (botnet) o riempie di link di reset la casella di un altro.
@@ -57,6 +57,12 @@ class PasswordResetIpThrottle(_IpThrottle):
 
 class PasswordResetEmailThrottle(_EmailThrottle):
     scope = "password_reset_email"
+
+
+class MfaVerifyThrottle(_IpThrottle):
+    """Second step of the login and setup through the ticket, per IP."""
+
+    scope = "mfa_verify"
 
 
 class PasswordChangeThrottle(SimpleRateThrottle):

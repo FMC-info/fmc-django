@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.0 (non ancora pubblicata)
+- `fmc_django.auth` (etichetta `fmc_auth`): base astratta dell'Utente con login per email, email unica senza distinguere maiuscole (AU07, AU08), aiuti della gerarchia `can_manage()`, `can_grant_superuser()`, `is_self()` (AU06).
+- Viste di accesso a sessione + CSRF sotto `/api/auth/` (`csrf/`, `login/`, `logout/`, cambio e recupero password), con limiti per IP, per email e per utente (D22) e segnali `login_succeeded`, `login_failed`, `logged_out`, `password_reset_requested`, `password_changed`: log ed email li collega il progetto.
+- Doppia chiave (AU02, AU03), spenta di default:
+  - codice da app (TOTP) con segreto cifrato in `TotpDevice` (di django-otp solo il calcolo del codice) e passkey (WebAuthn, libreria `webauthn`) in `WebAuthnCredential`, solo chiave pubblica;
+  - codici di riserva monouso salvati solo come hash (`BackupCode`);
+  - regole per gruppo da `MFA_TOTP_ACT`, `MFA_PASSKEY_ACT`, `MFA_REQUIRED_{SUPERUSER,STAFF,USERS}`, `MFA_METHODS_*`, `MFA_PASSKEY_RP_ID`, `MFA_PASSKEY_RP_NAME`, `MFA_PASSKEY_ORIGINS`, `MFA_TOTP_ISSUER`; controlli `fmc_auth.E001`-`E003` e `W001`;
+  - il login risponde con un ticket (3 minuti, una volta sola, 5 errori) quando serve il secondo passo (`mfa/verify/`, `mfa/passkey/login-options/`) o la prima configurazione; scope di throttling `mfa_verify`;
+  - gestione dell'utente sotto `/api/auth/mfa/`: stato, codice da app, passkey, codici di riserva; l'ultimo metodo di chi è obbligato non si toglie;
+  - `mfa.remove_all()` per lo sblocco dello staff, che il progetto monta sulla sua gestione utenti; comando `reset_mfa <login>` per il superuser unico, che nessuno può sbloccare dall'API (AU06);
+  - segnali `mfa_failed`, `mfa_method_added`, `mfa_method_removed`, `mfa_backup_codes_renewed`, `mfa_reset`; `login_succeeded` riceve `method` dopo il secondo passo.
+- `fmc_django.common`: permessi `PublicReadOnly`, `IsClient`, `IsStaff`, IP del client, `EncryptedTextField` con `SETTINGS_ENCRYPTION_KEY` (D38).
+- `fmc_django.system.settings` (etichetta `fmc_settings`): Impostazioni dal gestionale in una riga sola, segreti solo in scrittura, comando `rotate_encryption_key`, posta dell'applicazione `app_mail()` (D37).
+- `fmc_django.system.health`: `/api/health/` (P10).
+- Nuove dipendenze: `django-otp`, `webauthn`.
+
 ## 0.2.0 (2026-12-03)
 - `fmc_django.system.log`: codici (`LogCode`, `reserved()`, `registry_errors()`), oscuramento dei segreti, `log_event()` con sintesi, `log_created/updated/deleted`, `diff_instances()`, `record_snapshot()`, contesto della richiesta e segnale `audit_event`.
 - Impostazioni `FMC_LOG_SUBSYSTEMS` e `FMC_LOG_ACTIONS`.

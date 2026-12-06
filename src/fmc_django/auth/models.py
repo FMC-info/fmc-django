@@ -1,15 +1,22 @@
-"""Base astratta dell'Utente con login per email (AU07, AU08).
+"""Base astratta dell'Utente con login per email (AU07, AU08) e tabelle della doppia chiave (AU02).
 
-Il progetto la eredita con `class Meta(AbstractEmailUser.Meta)`: senza, perde il vincolo
+Il progetto eredita la base con `class Meta(AbstractEmailUser.Meta)`: senza, perde il vincolo
 sull'email in minuscolo. Il nome del vincolo usa i segnaposto, quindi un progetto che lo aveva
 già con lo stesso nome non genera migrazioni.
+
+Doppia chiave: nel database nessun segreto leggibile (D38). Il segreto del codice da app è
+cifrato (`EncryptedTextField`), i codici di riserva sono solo hash, delle passkey restano le
+chiavi pubbliche.
 """
 
+from django.conf import settings
 from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
 from django.contrib.auth.models import PermissionsMixin
 from django.db import models, transaction
 from django.db.models.functions import Lower
 from django.utils.translation import gettext_lazy as _
+
+from fmc_django.common.fields import EncryptedTextField
 
 
 def normalize_email(email):
@@ -79,3 +86,66 @@ class AbstractEmailUser(AbstractBaseUser, PermissionsMixin):
 
     def __str__(self):
         return self.email
+
+
+class TotpDevice(models.Model):
+    """Authenticator app of a user (TOTP, RFC 6238): one per user, usable once confirmed."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, verbose_name=_("user"), on_delete=models.CASCADE, related_name="fmc_totp"
+    )
+    key = EncryptedTextField(_("secret key"))
+    confirmed = models.BooleanField(_("confirmed"), default=False)
+    # Ultimo passo di 30 secondi accettato: lo stesso codice non vale due volte.
+    last_t = models.BigIntegerField(_("last time step"), default=-1)
+    created_at = models.DateTimeField(_("created at"), auto_now_add=True)
+
+    class Meta:
+        verbose_name = _("authenticator app")
+        verbose_name_plural = _("authenticator apps")
+
+    def __str__(self):
+        return f"TotpDevice #{self.pk}"
+
+
+class BackupCode(models.Model):
+    """Single-use recovery code; only its SHA-256 is stored (the code has 60 random bits)."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, verbose_name=_("user"), on_delete=models.CASCADE, related_name="fmc_backup_codes"
+    )
+    code_hash = models.CharField(_("code hash"), max_length=64, unique=True)
+    used_at = models.DateTimeField(_("used at"), null=True, blank=True)
+    created_at = models.DateTimeField(_("created at"), auto_now_add=True)
+
+    class Meta:
+        verbose_name = _("backup code")
+        verbose_name_plural = _("backup codes")
+        ordering = ["pk"]
+
+    def __str__(self):
+        return f"BackupCode #{self.pk}"
+
+
+class WebAuthnCredential(models.Model):
+    """Passkey of a user (WebAuthn): public key and signature counter, never a secret."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, verbose_name=_("user"), on_delete=models.CASCADE, related_name="fmc_passkeys"
+    )
+    name = models.CharField(_("name"), max_length=100, blank=True, default="")
+    # Id e chiave pubblica in base64url: testo semplice, uguale su SQLite e PostgreSQL.
+    credential_id = models.CharField(_("credential id"), max_length=1400, unique=True)
+    public_key = models.TextField(_("public key"))
+    sign_count = models.BigIntegerField(_("signature counter"), default=0)
+    transports = models.JSONField(_("transports"), default=list, blank=True)
+    created_at = models.DateTimeField(_("created at"), auto_now_add=True)
+    last_used_at = models.DateTimeField(_("last used at"), null=True, blank=True)
+
+    class Meta:
+        verbose_name = _("passkey")
+        verbose_name_plural = _("passkeys")
+        ordering = ["pk"]
+
+    def __str__(self):
+        return f"WebAuthnCredential #{self.pk}"

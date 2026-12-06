@@ -1,0 +1,272 @@
+"""Second factor of the user (AU02, AU03): status, app code, passkeys, backup codes, setup by ticket."""
+
+from io import StringIO
+from unittest import mock
+
+from cryptography.fernet import Fernet
+from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.db import DatabaseError
+from django.test import TestCase, override_settings
+from rest_framework.test import APIClient
+
+from fmc_django.auth import mfa, signals
+from fmc_django.auth.mfa_manage_views import TOO_MANY
+from fmc_django.auth.models import BackupCode, TotpDevice, WebAuthnCredential
+
+from .fake_passkey import FakePasskey
+from .test_mfa import current_code
+from .test_views import Recorder
+
+PASSWORD = "x-long-password-1"
+SETTINGS = {
+    "MFA_TOTP_ACT": True,
+    "MFA_PASSKEY_ACT": True,
+    "MFA_PASSKEY_RP_ID": "example.it",
+    "MFA_PASSKEY_ORIGINS": "https://example.it",
+    "SETTINGS_ENCRYPTION_KEY": Fernet.generate_key().decode(),
+}
+BASE = "/api/auth/mfa/"
+
+
+@override_settings(**SETTINGS)
+class MfaTestCase(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.user = get_user_model().objects.create_user(username="a@example.it", password=PASSWORD)
+        self.client = APIClient(enforce_csrf_checks=True)
+        self.client.get("/api/auth/csrf/")
+
+    def csrf(self):
+        return {"HTTP_X_CSRFTOKEN": self.client.cookies["csrftoken"].value}
+
+    def post(self, path, data=None):
+        return self.client.post(BASE + path, data or {}, format="json", **self.csrf())
+
+    def delete(self, path):
+        return self.client.delete(BASE + path, **self.csrf())
+
+    def sign_in(self):
+        response = self.client.post(
+            "/api/auth/login/", {"email": "a@example.it", "password": PASSWORD}, format="json", **self.csrf()
+        )
+        self.client.get("/api/auth/csrf/")  # login() ruota il token CSRF
+        return response
+
+    def setup_totp(self, ticket=None):
+        data = {"ticket": ticket} if ticket else {}
+        body = self.post("totp/setup/", data).json()
+        secret = TotpDevice.objects.get(user=self.user).key
+        code = current_code(TotpDevice(key=secret))
+        return body, self.post("totp/confirm/", {**data, "code": code})
+
+    def register_passkey(self, key=None, ticket=None, name="Phone"):
+        key = key or FakePasskey()
+        data = {"ticket": ticket} if ticket else {}
+        options = self.post("passkey/register-options/", data).json()
+        return key, options, self.post("passkey/register/", {**data, "credential": key.register(options), "name": name})
+
+
+class MfaStatusAndSetupTests(MfaTestCase):
+    def test_anonymous_without_ticket_is_refused(self):
+        self.assertIn(self.client.get(BASE).status_code, (401, 403))
+        self.assertEqual(self.post("totp/setup/").status_code, 400)
+
+    def test_status(self):
+        self.sign_in()
+        body = self.client.get(BASE).json()
+        self.assertEqual(
+            body,
+            {
+                "required": False,
+                "allowed": ["totp", "passkey"],
+                "registered": [],
+                "passkeys": [],
+                "backup_codes_left": 0,
+            },
+        )
+
+    def test_totp_setup_gives_backup_codes_the_first_time(self):
+        self.sign_in()
+        added = Recorder(self, signals.mfa_method_added)
+        body, confirm = self.setup_totp()
+        self.assertTrue(body["uri"].startswith("otpauth://totp/"))
+        self.assertEqual(confirm.status_code, 200)
+        self.assertEqual(len(confirm.json()["backup_codes"]), mfa.BACKUP_CODES)
+        self.assertEqual(added.calls[0]["method"], "totp")
+        self.assertEqual(self.client.get(BASE).json()["registered"], ["totp"])
+        # Già attivo: una nuova configurazione non lo sostituisce.
+        self.assertEqual(self.post("totp/setup/").status_code, 400)
+
+    def test_wrong_confirmation_code(self):
+        self.sign_in()
+        self.post("totp/setup/")
+        self.assertEqual(self.post("totp/confirm/", {"code": "000000"}).status_code, 400)
+        self.assertEqual(mfa.registered_methods(self.user), [])
+
+    def test_method_not_allowed_for_the_group(self):
+        self.sign_in()
+        with override_settings(MFA_METHODS_USERS="passkey"):
+            self.assertEqual(self.post("totp/setup/").status_code, 400)
+        with override_settings(MFA_PASSKEY_ACT=False):
+            self.assertEqual(self.post("passkey/register-options/").status_code, 400)
+
+    def test_passkey_registration_and_list(self):
+        self.sign_in()
+        key, _options, response = self.register_passkey()
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(len(response.json()["backup_codes"]), mfa.BACKUP_CODES)
+        stored = WebAuthnCredential.objects.get()
+        self.assertEqual((stored.credential_id, stored.name, stored.transports), (key.id, "Phone", ["internal"]))
+        passkeys = self.client.get(BASE).json()["passkeys"]
+        self.assertEqual([(p["id"], p["name"]) for p in passkeys], [(stored.pk, "Phone")])
+        self.assertNotIn("public_key", passkeys[0])
+        # Seconda passkey: niente codici nuovi, quelli di prima restano validi.
+        _key, _options, second = self.register_passkey(name="PC")
+        self.assertEqual(second.json()["backup_codes"], [])
+
+    def test_passkey_registration_from_another_site_or_reused_challenge(self):
+        self.sign_in()
+        key = FakePasskey()
+        options = self.post("passkey/register-options/").json()
+        bad = self.post("passkey/register/", {"credential": key.register(options, origin="https://evil.example")})
+        self.assertEqual(bad.status_code, 400)
+        again = self.post("passkey/register/", {"credential": key.register(options)})
+        self.assertEqual(again.status_code, 400)  # sfida già usata
+        self.assertFalse(WebAuthnCredential.objects.exists())
+
+    def test_same_passkey_twice_is_refused(self):
+        self.sign_in()
+        key, _options, _response = self.register_passkey()
+        _key, _options, again = self.register_passkey(key=key)
+        self.assertEqual(again.status_code, 400)
+        self.assertEqual(WebAuthnCredential.objects.count(), 1)
+
+    def test_backup_codes_need_a_method_and_replace_the_old_ones(self):
+        self.sign_in()
+        self.assertEqual(self.post("backup-codes/").status_code, 400)
+        _body, confirm = self.setup_totp()
+        old = confirm.json()["backup_codes"]
+        renewed = Recorder(self, signals.mfa_backup_codes_renewed)
+        new = self.post("backup-codes/").json()["backup_codes"]
+        self.assertEqual(len(new), mfa.BACKUP_CODES)
+        self.assertFalse(mfa.use_backup_code(self.user, old[0]))
+        self.assertEqual(len(renewed.calls), 1)
+
+
+class MfaLimitsAndFailuresTests(MfaTestCase):
+    def test_passkeys_have_a_maximum(self):
+        self.sign_in()
+        WebAuthnCredential.objects.bulk_create(
+            WebAuthnCredential(user=self.user, credential_id=f"k{n}", public_key="k") for n in range(mfa.MAX_PASSKEYS)
+        )
+        response = self.post("passkey/register-options/")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["detail"], str(TOO_MANY))
+
+    def test_backup_codes_failing_leave_no_method(self):
+        self.sign_in()
+        self.post("totp/setup/")
+        code = current_code(TotpDevice.objects.get())
+        with mock.patch.object(mfa, "new_backup_codes", side_effect=DatabaseError("boom")):
+            with self.assertRaises(DatabaseError):
+                self.post("totp/confirm/", {"code": code})
+        self.assertEqual(mfa.registered_methods(self.user), [])
+        with mock.patch.object(mfa, "new_backup_codes", side_effect=DatabaseError("boom")):
+            with self.assertRaises(DatabaseError):
+                self.register_passkey()
+        self.assertFalse(WebAuthnCredential.objects.exists())
+
+    def test_reset_command(self):
+        self.sign_in()
+        self.setup_totp()
+        reset = Recorder(self, signals.mfa_reset)
+        out = StringIO()
+        call_command("reset_mfa", "A@example.it", stdout=out)
+        self.assertEqual(mfa.registered_methods(self.user), [])
+        self.assertIn(f"{1 + mfa.BACKUP_CODES} rows", out.getvalue())
+        self.assertEqual((reset.calls[0]["actor"], reset.calls[0]["user"]), (None, self.user))
+        with self.assertRaises(CommandError):
+            call_command("reset_mfa", "nobody@example.it", stdout=out)
+
+
+class MfaRemovalTests(MfaTestCase):
+    def test_optional_methods_are_removed_with_their_codes(self):
+        self.sign_in()
+        self.setup_totp()
+        removed = Recorder(self, signals.mfa_method_removed)
+        self.assertEqual(self.delete("totp/").status_code, 204)
+        self.assertEqual(removed.calls[0]["method"], "totp")
+        # Nessun metodo rimasto: i codici di riserva non servono più.
+        self.assertFalse(BackupCode.objects.exists())
+        self.assertEqual(self.delete("totp/").status_code, 404)
+
+    def test_the_last_method_of_a_required_user_stays(self):
+        self.sign_in()
+        self.setup_totp()
+        _key, _options, _response = self.register_passkey()
+        passkey = WebAuthnCredential.objects.get()
+        with override_settings(MFA_REQUIRED_USERS=True):
+            self.assertEqual(self.delete("totp/").status_code, 204)
+            response = self.delete(f"passkeys/{passkey.pk}/")
+            self.assertEqual(response.status_code, 400)
+        self.assertTrue(WebAuthnCredential.objects.exists())
+
+    def test_passkey_of_another_user_is_not_found(self):
+        other = get_user_model().objects.create_user(username="o@example.it", password=PASSWORD)
+        row = WebAuthnCredential.objects.create(user=other, credential_id="x", public_key="k")
+        self.sign_in()
+        self.assertEqual(self.delete(f"passkeys/{row.pk}/").status_code, 404)
+        self.assertTrue(WebAuthnCredential.objects.filter(pk=row.pk).exists())
+
+
+@override_settings(MFA_REQUIRED_USERS=True)
+class MfaSetupByTicketTests(MfaTestCase):
+    def ticket(self):
+        body = self.sign_in().json()
+        self.assertTrue(body["setup_required"])
+        return body["ticket"]
+
+    def logged_in(self):
+        return "_auth_user_id" in self.client.session
+
+    def test_first_totp_through_the_ticket_opens_the_session(self):
+        ticket = self.ticket()
+        self.assertFalse(self.logged_in())
+        succeeded = Recorder(self, signals.login_succeeded)
+        _body, confirm = self.setup_totp(ticket=ticket)
+        self.assertEqual(confirm.status_code, 200)
+        self.assertEqual(len(confirm.json()["backup_codes"]), mfa.BACKUP_CODES)
+        self.assertTrue(self.logged_in())
+        self.assertEqual(succeeded.calls[0]["method"], "totp")
+        self.assertIsNone(mfa.read_ticket(ticket))
+
+    def test_first_passkey_through_the_ticket_opens_the_session(self):
+        ticket = self.ticket()
+        _key, _options, response = self.register_passkey(ticket=ticket)
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(self.logged_in())
+
+    def test_ticket_of_the_second_step_cannot_add_methods(self):
+        mfa.start_totp(self.user)
+        device = TotpDevice.objects.get()
+        mfa.verify_totp(self.user, current_code(device), confirmed=False)
+        body = self.sign_in().json()
+        self.assertFalse(body["setup_required"])
+        self.assertEqual(self.post("passkey/register-options/", {"ticket": body["ticket"]}).status_code, 400)
+
+    def test_wrong_codes_end_the_setup_ticket(self):
+        ticket = self.ticket()
+        self.post("totp/setup/", {"ticket": ticket})
+        for _ in range(mfa.TICKET_MAX_FAILURES):
+            self.post("totp/confirm/", {"ticket": ticket, "code": "000000"})
+        self.assertIsNone(mfa.read_ticket(ticket))
+        self.assertFalse(self.logged_in())
+
+    def test_ticket_cannot_read_or_remove(self):
+        ticket = self.ticket()
+        self.assertEqual(self.client.get(BASE, {"ticket": ticket}).status_code, 403)
+        self.assertEqual(self.delete("totp/").status_code, 403)
+        self.assertEqual(self.post("backup-codes/", {"ticket": ticket}).status_code, 403)

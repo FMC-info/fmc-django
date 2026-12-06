@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fmc-django"
-version = "0.2.0"
+version = "0.3.0"
 description = "Codice comune dei progetti Django di FMC-info: basi, permessi, log di audit, autenticazione, impostazioni."
 readme = "README.md"
 # Tutti i diritti riservati: pubblico solo perché le build non abbiano bisogno di credenziali (K04).
@@ -17,6 +17,9 @@ dependencies = [
     "djangorestframework>=3.17,<3.18",
     # Segreti cifrati nel database (D38, fmc_django.common.fields).
     "cryptography>=46",
+    # Doppia chiave (AU02): di django-otp solo il calcolo del codice, passkey con webauthn.
+    "django-otp>=1.7,<2",
+    "webauthn>=3,<4",
 ]
 # Si installa solo dal wheel della release, mai da PyPI: questo classificatore fa rifiutare l'upload.
 classifiers = ["Private :: Do Not Upload"]

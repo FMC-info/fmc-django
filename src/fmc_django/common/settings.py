@@ -1,4 +1,4 @@
-"""Lettura delle impostazioni FMC_* con il loro default.
+"""Lettura delle impostazioni del pacchetto (FMC_* e MFA_* di auth.md) con il loro default.
 
 Unico punto in cui il pacchetto legge i settings del progetto: così i default stanno in un posto solo.
 """
@@ -25,11 +25,27 @@ DEFAULTS = {
     "FMC_SETTINGS_ROTATE_CODE": None,
     # Backend della casella delle Impostazioni; i test lo cambiano per non aprire connessioni SMTP.
     "FMC_APP_EMAIL_BACKEND": "django.core.mail.backends.smtp.EmailBackend",
+    # Doppia chiave (AU02, AU03): interruttori dei metodi, spenti di default (E05).
+    "MFA_TOTP_ACT": False,
+    "MFA_PASSKEY_ACT": False,
+    # Per gruppo: obbligatoria o no, e metodi ammessi ("totp", "passkey" o tutti e due).
+    "MFA_REQUIRED_SUPERUSER": False,
+    "MFA_REQUIRED_STAFF": False,
+    "MFA_REQUIRED_USERS": False,
+    "MFA_METHODS_SUPERUSER": ("totp", "passkey"),
+    "MFA_METHODS_STAFF": ("totp", "passkey"),
+    "MFA_METHODS_USERS": ("totp", "passkey"),
+    # Passkey: dominio (senza porta) e indirizzi completi da cui arrivano le richieste.
+    "MFA_PASSKEY_RP_ID": "",
+    "MFA_PASSKEY_RP_NAME": "",
+    "MFA_PASSKEY_ORIGINS": (),
+    # Nome mostrato nell'app del codice (issuer dell'URI otpauth://).
+    "MFA_TOTP_ISSUER": "",
 }
 
 
 def fmc_setting(name):
-    """Valore di un'impostazione FMC_*: quello del progetto se c'è, altrimenti il default."""
+    """Value of a package setting: the project's one if set, otherwise the default."""
     if name not in DEFAULTS:
         raise KeyError(f"Unknown fmc-django setting: {name}")
     return getattr(settings, name, DEFAULTS[name])

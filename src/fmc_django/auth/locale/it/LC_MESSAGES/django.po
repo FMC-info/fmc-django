@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: fmc-django\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-06 15:35+0100\n"
+"POT-Creation-Date: 2026-12-06 17:02+0100\n"
 "Language: it\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -12,6 +12,34 @@ msgstr ""
 
 msgid "Authentication"
 msgstr "Autenticazione"
+
+msgid "This method is not available for your account."
+msgstr "Questo metodo non è disponibile per il tuo account."
+
+msgid "The authenticator app is already active: remove it first."
+msgstr "L'app di autenticazione è già attiva: toglila prima."
+
+msgid ""
+"Your account requires a second factor: add another method before removing "
+"this one."
+msgstr ""
+"Il tuo account richiede un secondo fattore: aggiungi un altro metodo prima "
+"di togliere questo."
+
+msgid "Set up an authenticator app or a passkey first."
+msgstr "Configura prima un'app di autenticazione o una passkey."
+
+msgid "The passkey could not be registered."
+msgstr "Non è stato possibile registrare la passkey."
+
+msgid "You have reached the maximum number of passkeys."
+msgstr "Hai raggiunto il numero massimo di passkey."
+
+msgid "The sign-in has expired: enter email and password again."
+msgstr "L'accesso è scaduto: inserisci di nuovo email e password."
+
+msgid "Invalid code."
+msgstr "Codice non valido."
 
 msgid "The Email field must be set"
 msgstr "Il campo Email è obbligatorio."
@@ -39,6 +67,63 @@ msgstr "Utente"
 
 msgid "Users"
 msgstr "Utenti"
+
+msgid "user"
+msgstr "utente"
+
+msgid "secret key"
+msgstr "chiave segreta"
+
+msgid "confirmed"
+msgstr "confermato"
+
+msgid "last time step"
+msgstr "ultimo intervallo usato"
+
+msgid "created at"
+msgstr "creato il"
+
+msgid "authenticator app"
+msgstr "app di autenticazione"
+
+msgid "authenticator apps"
+msgstr "app di autenticazione"
+
+msgid "code hash"
+msgstr "hash del codice"
+
+msgid "used at"
+msgstr "usato il"
+
+msgid "backup code"
+msgstr "codice di riserva"
+
+msgid "backup codes"
+msgstr "codici di riserva"
+
+msgid "name"
+msgstr "nome"
+
+msgid "credential id"
+msgstr "id della credenziale"
+
+msgid "public key"
+msgstr "chiave pubblica"
+
+msgid "signature counter"
+msgstr "contatore delle firme"
+
+msgid "transports"
+msgstr "canali"
+
+msgid "last used at"
+msgstr "ultimo uso"
+
+msgid "passkey"
+msgstr "passkey"
+
+msgid "passkeys"
+msgstr "passkey"
 
 msgid "Invalid password."
 msgstr "Password non corretta."
