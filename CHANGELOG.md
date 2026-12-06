@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (non ancora pubblicata)
+## 0.3.0 (2026-12-06)
 - `fmc_django.auth` (etichetta `fmc_auth`): base astratta dell'Utente con login per email, email unica senza distinguere maiuscole (AU07, AU08), aiuti della gerarchia `can_manage()`, `can_grant_superuser()`, `is_self()` (AU06).
 - Viste di accesso a sessione + CSRF sotto `/api/auth/` (`csrf/`, `login/`, `logout/`, cambio e recupero password), con limiti per IP, per email e per utente (D22) e segnali `login_succeeded`, `login_failed`, `logged_out`, `password_reset_requested`, `password_changed`: log ed email li collega il progetto.
 - Doppia chiave (AU02, AU03), spenta di default:
