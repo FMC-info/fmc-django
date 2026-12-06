@@ -19,6 +19,12 @@ DEFAULTS = {
     "FMC_LOG_SYSTEM_DOMAIN": "SYS",
     # Codice (es. "SYSDB10I") della riga di riepilogo di cleanup_old_logs; None: nessuna riga.
     "FMC_LOG_CLEANUP_CODE": None,
+    # Dominio del log delle modifiche alle Impostazioni (fmc_django.system.settings).
+    "FMC_SETTINGS_LOG_DOMAIN": "SYS",
+    # Codice (es. "SYSDB11I") della riga di riepilogo di rotate_encryption_key; None: nessuna riga.
+    "FMC_SETTINGS_ROTATE_CODE": None,
+    # Backend della casella delle Impostazioni; i test lo cambiano per non aprire connessioni SMTP.
+    "FMC_APP_EMAIL_BACKEND": "django.core.mail.backends.smtp.EmailBackend",
 }
 
 

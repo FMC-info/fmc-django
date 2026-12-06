@@ -1,0 +1,171 @@
+"""Settings edited by the staff (D38): single row, write-only secrets, log without values, key rotation."""
+
+from io import StringIO
+
+from cryptography.fernet import Fernet
+from django.contrib.auth import get_user_model
+from django.core.management import call_command
+from django.db import connection
+from django.test import TestCase, override_settings
+from rest_framework.test import APIClient
+
+from fmc_django.system.log.models import Log
+from fmc_django.system.settings.checks import check_encryption_key
+from fmc_django.system.settings.models import AppSettings, get_settings
+
+KEY_A = Fernet.generate_key().decode()
+KEY_B = Fernet.generate_key().decode()
+URL = "/api/manage/system/settings/"
+
+
+def raw_password():
+    with connection.cursor() as cursor:
+        cursor.execute(f"SELECT mail_password FROM {AppSettings._meta.db_table} WHERE id = 1")
+        return cursor.fetchone()[0]
+
+
+DOMAINS = {"SYS": "system"}
+
+
+@override_settings(SETTINGS_ENCRYPTION_KEY=KEY_A, FMC_LOG_DOMAINS=DOMAINS)
+class AppSettingsApiTests(TestCase):
+    def setUp(self):
+        users = get_user_model().objects
+        self.staff = users.create_user(username="staff", password="x-long-password-1", is_staff=True)
+        self.client = APIClient()
+        self.client.force_authenticate(self.staff)
+
+    def test_the_migration_creates_the_single_row(self):
+        self.assertEqual(AppSettings.objects.count(), 1)
+        self.assertFalse(get_settings().mail_configured)
+
+    def test_only_staff_reads_and_writes(self):
+        user = get_user_model().objects.create_user(username="client", password="x-long-password-1")
+        client = APIClient()
+        self.assertEqual(client.get(URL).status_code, 403)
+        client.force_authenticate(user)
+        self.assertEqual(client.get(URL).status_code, 403)
+        self.assertEqual(client.patch(URL, {"mail_host": "x"}, format="json").status_code, 403)
+
+    def test_secret_is_write_only_and_stored_encrypted(self):
+        response = self.client.patch(URL, {"mail_password": "s3cret-pass"}, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("mail_password", response.json())
+        self.assertTrue(response.json()["mail_password_set"])
+        self.assertNotIn("s3cret-pass", raw_password())
+        self.assertEqual(get_settings().mail_password, "s3cret-pass")
+
+    def test_empty_secret_keeps_the_saved_one(self):
+        self.client.patch(URL, {"mail_password": "s3cret-pass"}, format="json")
+        self.client.patch(URL, {"mail_password": "", "mail_host": "smtp.example.it"}, format="json")
+        self.assertEqual(get_settings().mail_password, "s3cret-pass")
+        self.assertEqual(get_settings().mail_host, "smtp.example.it")
+
+    def test_log_names_the_secret_field_without_its_value(self):
+        self.client.patch(URL, {"mail_password": "s3cret-pass", "mail_host": "smtp.example.it"}, format="json")
+        row = Log.objects.filter(entity=AppSettings._meta.label).latest("pk")
+        self.assertEqual(row.service, "SYS")
+        self.assertNotIn("s3cret-pass", str(row.detail) + row.summary)
+        self.assertIn("mail_password", str(row.detail))
+
+    def test_without_key_a_secret_gives_400(self):
+        with override_settings(SETTINGS_ENCRYPTION_KEY=""):
+            response = self.client.patch(URL, {"mail_password": "s3cret-pass"}, format="json")
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("mail_password", response.json())
+            # Gli altri campi si salvano anche senza chiave.
+            ok = self.client.patch(URL, {"mail_host": "smtp.example.it"}, format="json")
+            self.assertEqual(ok.status_code, 200)
+
+    def test_saving_without_the_right_key_keeps_the_stored_secret(self):
+        self.client.patch(URL, {"mail_password": "s3cret-pass"}, format="json")
+        token = raw_password()
+        for key in ("", KEY_B):
+            with self.subTest(key=key or "missing"), override_settings(SETTINGS_ENCRYPTION_KEY=key):
+                response = self.client.patch(URL, {"mail_host": f"smtp{len(key)}.example.it"}, format="json")
+                self.assertEqual(response.status_code, 200)
+                self.assertFalse(response.json()["mail_password_set"])
+                self.assertEqual(raw_password(), token)
+        self.assertEqual(get_settings().mail_password, "s3cret-pass")
+
+    def test_people_data_are_redacted_in_the_log(self):
+        self.client.patch(URL, {"mail_from_email": "office@example.it", "mail_username": "mario"}, format="json")
+        row = Log.objects.filter(entity=AppSettings._meta.label).latest("pk")
+        text = str(row.detail) + row.summary
+        self.assertNotIn("office@example.it", text)
+        self.assertNotIn("mario", text)
+
+    def test_a_change_that_changes_nothing_writes_no_row(self):
+        self.client.patch(URL, {"mail_host": "smtp.example.it"}, format="json")
+        before = Log.objects.count()
+        self.client.patch(URL, {"mail_host": "smtp.example.it"}, format="json")
+        self.assertEqual(Log.objects.count(), before)
+
+    def test_ssl_is_refused_when_tls_is_already_saved(self):
+        self.client.patch(URL, {"mail_use_tls": True}, format="json")
+        self.assertEqual(self.client.patch(URL, {"mail_use_ssl": True}, format="json").status_code, 400)
+
+    def test_port_must_be_a_real_port(self):
+        self.assertEqual(self.client.patch(URL, {"mail_port": 70000}, format="json").status_code, 400)
+
+    def test_recipients_must_be_emails(self):
+        bad = self.client.patch(URL, {"notify_recipients": "a@example.it\nnot-an-email"}, format="json")
+        self.assertEqual(bad.status_code, 400)
+        ok = self.client.patch(URL, {"notify_recipients": "a@example.it\n\nb@example.it"}, format="json")
+        self.assertEqual(ok.status_code, 200)
+        self.assertEqual(get_settings().recipients, ["a@example.it", "b@example.it"])
+
+    def test_tls_and_ssl_together_are_refused(self):
+        response = self.client.patch(URL, {"mail_use_tls": True, "mail_use_ssl": True}, format="json")
+        self.assertEqual(response.status_code, 400)
+
+    def test_put_and_delete_are_not_allowed(self):
+        self.assertEqual(self.client.put(URL, {}, format="json").status_code, 405)
+        self.assertEqual(self.client.delete(URL).status_code, 405)
+
+
+class EncryptionKeyCheckTests(TestCase):
+    def test_a_malformed_key_stops_the_start(self):
+        with override_settings(SETTINGS_ENCRYPTION_KEY="not-a-key"):
+            self.assertEqual([e.id for e in check_encryption_key()], ["fmc_settings.E001"])
+        for key in ("", KEY_A, f"{KEY_A},{KEY_B}"):
+            with override_settings(SETTINGS_ENCRYPTION_KEY=key):
+                self.assertEqual(check_encryption_key(), [])
+
+
+@override_settings(FMC_LOG_DOMAINS=DOMAINS)
+class RotateKeyCommandTests(TestCase):
+    def test_summary_row_with_counts_only(self):
+        with override_settings(SETTINGS_ENCRYPTION_KEY=KEY_A):
+            settings_row = get_settings()
+            settings_row.mail_password = "s3cret-pass"
+            settings_row.save()
+        with override_settings(SETTINGS_ENCRYPTION_KEY=f"{KEY_B},{KEY_A}", FMC_SETTINGS_ROTATE_CODE="SYSDB11I"):
+            call_command("rotate_encryption_key", stdout=StringIO())
+        row = Log.objects.get(code="SYSDB11I")
+        self.assertEqual(row.detail.get("data"), {"rotated": 1, "unreadable": 0})
+        self.assertNotIn("s3cret-pass", str(row.detail))
+
+    def test_rotation_moves_the_secrets_to_the_new_key(self):
+        with override_settings(SETTINGS_ENCRYPTION_KEY=KEY_A):
+            settings_row = get_settings()
+            settings_row.mail_password = "s3cret-pass"
+            settings_row.save()
+        out = StringIO()
+        with override_settings(SETTINGS_ENCRYPTION_KEY=f"{KEY_B},{KEY_A}"):
+            call_command("rotate_encryption_key", stdout=out)
+        self.assertIn("Rotated: 1.", out.getvalue())
+        with override_settings(SETTINGS_ENCRYPTION_KEY=KEY_B):
+            self.assertEqual(get_settings().mail_password, "s3cret-pass")
+
+    def test_unreadable_secret_is_counted_and_left_alone(self):
+        with override_settings(SETTINGS_ENCRYPTION_KEY=KEY_A):
+            settings_row = get_settings()
+            settings_row.mail_password = "s3cret-pass"
+            settings_row.save()
+        before = raw_password()
+        out = StringIO()
+        with override_settings(SETTINGS_ENCRYPTION_KEY=KEY_B):
+            call_command("rotate_encryption_key", stdout=out)
+        self.assertIn("Unreadable (to be entered again): 1.", out.getvalue())
+        self.assertEqual(raw_password(), before)

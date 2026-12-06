@@ -5,6 +5,7 @@ from django.contrib.auth.models import Group, Permission
 from django.db import models
 
 from fmc_django.auth.models import AbstractEmailUser
+from fmc_django.common.fields import EncryptedTextField as RealEncryptedTextField
 
 
 class EncryptedTextField(models.TextField):
@@ -57,6 +58,16 @@ class Person(models.Model):
     email = models.EmailField(blank=True)
 
     gdpr_sensitive_fields = ["name", "email"]
+
+    def __str__(self):
+        return self.name
+
+
+class Credential(models.Model):
+    """A record with a real encrypted secret (fmc_django.common.fields)."""
+
+    name = models.CharField(max_length=50)
+    secret = RealEncryptedTextField(blank=True)
 
     def __str__(self):
         return self.name

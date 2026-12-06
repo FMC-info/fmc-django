@@ -1,0 +1,70 @@
+# Traduzione italiana di fmc_django.system.settings.
+msgid ""
+msgstr ""
+"Project-Id-Version: fmc-django\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-06 15:42+0100\n"
+"Language: it\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid ""
+"The encryption key of the site is not configured: secrets cannot be saved."
+msgstr ""
+"La chiave di cifratura del sito non è configurata: i segreti non si possono "
+"salvare."
+
+msgid "Enter one valid email address per line."
+msgstr "Inserisci un indirizzo email valido per riga."
+
+msgid "Use either STARTTLS or SSL, not both."
+msgstr "Usa STARTTLS oppure SSL, non entrambi."
+
+msgid "Settings"
+msgstr "Impostazioni"
+
+msgid "SMTP host"
+msgstr "Server SMTP"
+
+msgid "SMTP port"
+msgstr "Porta SMTP"
+
+msgid "SMTP user"
+msgstr "Utente SMTP"
+
+msgid "SMTP password"
+msgstr "Password SMTP"
+
+msgid "Use STARTTLS"
+msgstr "Usa STARTTLS"
+
+msgid "Use SSL"
+msgstr "Usa SSL"
+
+msgid "Sender"
+msgstr "Mittente"
+
+msgid ""
+"Sender of the application emails. Empty: the system mailbox of the site."
+msgstr ""
+"Mittente delle email dell'applicazione. Vuoto: la casella di sistema del "
+"sito."
+
+msgid "Notification recipients"
+msgstr "Destinatari delle notifiche"
+
+msgid "One email address per line. Empty: the system mailbox of the site."
+msgstr "Un indirizzo email per riga. Vuoto: la casella di sistema del sito."
+
+msgid "Simulate sending"
+msgstr "Simula invio"
+
+msgid ""
+"The emails are really sent, but to the sender instead of the recipients."
+msgstr ""
+"Le email partono davvero, ma arrivano al mittente invece che ai destinatari."
+
+msgid "updated at"
+msgstr "modificato il"
