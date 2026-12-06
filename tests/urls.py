@@ -4,4 +4,5 @@ from django.urls import include, path
 
 urlpatterns = [
     path("api/manage/system/", include("fmc_django.system.log.urls")),
+    path("api/auth/", include("fmc_django.auth.urls")),
 ]

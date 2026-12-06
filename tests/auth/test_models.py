@@ -53,6 +53,7 @@ class TranslationTests(TestCase):
             self.assertEqual(help_text, "Permette l'accesso all'interfaccia di amministrazione.")
             self.assertEqual(str(EmailUser._meta.verbose_name_plural), "Utenti")
             self.assertEqual(str(_("Authentication")), "Autenticazione")
+            self.assertEqual(str(_("Invalid email or password.")), "Email o password non corretti.")
 
 
 class HierarchyTests(TestCase):

@@ -3,6 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: fmc-django\n"
 "Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-06 15:35+0100\n"
 "Language: it\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -38,3 +39,12 @@ msgstr "Utente"
 
 msgid "Users"
 msgstr "Utenti"
+
+msgid "Invalid password."
+msgstr "Password non corretta."
+
+msgid "Invalid or expired link."
+msgstr "Link non valido o scaduto. Richiedine uno nuovo."
+
+msgid "Invalid email or password."
+msgstr "Email o password non corretti."

@@ -1,0 +1,179 @@
+"""Viste di accesso e password a sessione Django + CSRF (D21, AU01), con gli URL di `urls.py`.
+
+Il profilo dell'utente (`users/me/`) resta nel progetto: espone i suoi campi (società...).
+Email e log li collega il progetto ai segnali di `signals.py`.
+"""
+
+from django.contrib.auth import authenticate, get_user_model, login, logout
+from django.contrib.auth.tokens import default_token_generator
+from django.db import transaction
+from django.utils import timezone
+from django.utils.decorators import method_decorator
+from django.utils.translation import get_language
+from django.utils.translation import gettext_lazy as _
+from django.views.decorators.csrf import ensure_csrf_cookie
+from rest_framework import serializers, status
+from rest_framework.authentication import SessionAuthentication
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
+from rest_framework.views import APIView
+
+from fmc_django.common.permissions import IsClient, PublicReadOnly
+
+from . import signals
+from .serializers import (
+    LoginSerializer,
+    ResetPasswordConfirmSerializer,
+    ResetPasswordSerializer,
+    SetPasswordSerializer,
+)
+from .throttling import (
+    LoginIpThrottle,
+    LoginUserThrottle,
+    PasswordChangeThrottle,
+    PasswordResetEmailThrottle,
+    PasswordResetIpThrottle,
+    SequentialThrottlesMixin,
+)
+
+
+def email_context(request):
+    """Language and protocol of the request: the email is rendered later, without the request."""
+    return {"lang": get_language(), "protocol": "https" if request.is_secure() else "http"}
+
+
+class CsrfEnforcedSessionAuthentication(SessionAuthentication):
+    """
+    SessionAuthentication that enforces CSRF on anonymous requests too.
+    DRF only checks it for already authenticated users: the (anonymous) login would stay
+    unprotected (login CSRF). The error stays JSON (403 `detail`) like in the rest of the API.
+    """
+
+    def authenticate(self, request):
+        self.enforce_csrf(request)
+        return super().authenticate(request)
+
+
+@method_decorator(ensure_csrf_cookie, name="dispatch")
+class CsrfCookieView(APIView):
+    """GET: set the XSRF-TOKEN cookie read by the frontend (to call before the login)."""
+
+    authentication_classes = []
+    permission_classes = [PublicReadOnly]
+
+    def get(self, request):
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class LoginView(SequentialThrottlesMixin, APIView):
+    """POST email + password: create the Django session (HttpOnly cookie)."""
+
+    authentication_classes = [CsrfEnforcedSessionAuthentication]
+    permission_classes = [AllowAny]
+    # Due limiti (D22): per IP e per email inviata, contro brute-force e botnet.
+    throttle_classes = [LoginIpThrottle, LoginUserThrottle]
+
+    def post(self, request):
+        serializer = LoginSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        email = serializer.validated_data["email"]
+        # authenticate() restituisce None per utente inesistente, password errata o
+        # utente disattivato: un unico messaggio generico che non distingue i casi.
+        # `username` è il nome generico: il backend lo cerca nel USERNAME_FIELD del modello (email).
+        user = authenticate(request, username=email, password=serializer.validated_data["password"])
+        if user is None:
+            signals.login_failed.send(type(self), request=request, email=email)
+            return Response({"detail": _("Invalid email or password.")}, status=status.HTTP_400_BAD_REQUEST)
+        # login() ruota la chiave di sessione e il token CSRF (anti session fixation).
+        login(request, user)
+        signals.login_succeeded.send(type(self), request=request, user=user)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class LogoutView(APIView):
+    """POST: delete the current session (CSRF checked by SessionAuthentication)."""
+
+    permission_classes = [IsClient]
+
+    def post(self, request):
+        signals.logged_out.send(type(self), request=request, user=request.user)
+        logout(request)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class SetPasswordView(APIView):
+    """
+    POST current_password + new_password. After the change: confirmation email and logout.
+    The current session is deleted; the other sessions of the user expire because the
+    password hash has changed (Django checks it on every request).
+    """
+
+    permission_classes = [IsClient]
+    # Chi ha rubato una sessione non prova la password attuale all'infinito (D22).
+    throttle_classes = [PasswordChangeThrottle]
+
+    def post(self, request):
+        serializer = SetPasswordSerializer(data=request.data, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        # Riga dell'utente bloccata e password attuale ricontrollata (D39): di due cambi contemporanei
+        # con la stessa password attuale passa solo il primo.
+        with transaction.atomic():
+            user = get_user_model().objects.select_for_update().get(pk=request.user.pk)
+            if not user.check_password(serializer.validated_data["current_password"]):
+                # Sollevata e non restituita: il gestore delle eccezioni la scrive nel log (D20).
+                raise serializers.ValidationError({"current_password": [_("Invalid password.")]})
+            user.set_password(serializer.validated_data["new_password"])
+            user.save()
+        # Log ed email fuori dalla transazione, da send_robust: un loro errore non annulla il cambio.
+        # Prima il logout: nessun problema di posta deve lasciare aperta la sessione.
+        logout(request)
+        signals.password_changed.send_robust(type(self), user=user, **email_context(request))
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ResetPasswordView(SequentialThrottlesMixin, APIView):
+    """
+    POST email: send the reset link. Always answers 204, even if the email does not exist
+    (no user enumeration). Only active users with a usable password.
+    """
+
+    authentication_classes = [CsrfEnforcedSessionAuthentication]
+    permission_classes = [AllowAny]
+    # Due limiti (D22): per IP e per email inviata, che conta anche le email inesistenti.
+    throttle_classes = [PasswordResetIpThrottle, PasswordResetEmailThrottle]
+
+    def post(self, request):
+        serializer = ResetPasswordSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        # Stesso lavoro per ogni email: la ricerca dell'utente la fa il progetto dopo la risposta.
+        signals.password_reset_requested.send(
+            type(self), email=serializer.validated_data["email"], **email_context(request)
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ResetPasswordConfirmView(APIView):
+    """POST uid + token + new_password: set the new password from the link received by email."""
+
+    authentication_classes = [CsrfEnforcedSessionAuthentication]
+    permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "password_reset_confirm"
+
+    def post(self, request):
+        serializer = ResetPasswordConfirmSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        # Riga bloccata e token ricontrollato (D39): due richieste contemporanee con lo stesso link
+        # non cambiano la password due volte.
+        with transaction.atomic():
+            user = get_user_model().objects.select_for_update().filter(pk=serializer.validated_data["user"].pk).first()
+            # Utente eliminato nel frattempo o link già usato: lo stesso errore del link non valido.
+            if user is None or not default_token_generator.check_token(user, serializer.validated_data["token"]):
+                raise serializers.ValidationError({"token": [_("Invalid or expired link.")]})
+            user.set_password(serializer.validated_data["new_password"])
+            # Anche last_login entra nel token: il link diventa inutilizzabile una seconda volta.
+            user.last_login = timezone.now()
+            user.save()
+        signals.password_changed.send_robust(type(self), user=user, **email_context(request))
+        return Response(status=status.HTTP_204_NO_CONTENT)
