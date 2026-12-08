@@ -23,6 +23,7 @@ from fmc_django.auth.throttling import (
     PasswordChangeThrottle,
     PasswordResetIpThrottle,
 )
+from fmc_django.system.log.context import current_context
 
 PASSWORD = "x-long-password-1"
 NEW_PASSWORD = "Another-long-Password-2!"
@@ -113,6 +114,89 @@ class AccessViewTests(TestCase):
         ok = self.post("/api/auth/users/set_password/", {"current_password": PASSWORD, "new_password": NEW_PASSWORD})
         self.assertEqual(ok.status_code, 204)
         self.assertEqual(len(recorder.calls), 1)
+        self.assertEqual(self.post("/api/auth/logout/", {}).status_code, 403)
+
+
+def fail(**kwargs):
+    raise RuntimeError("receiver down")
+
+
+class FailingReceiverTests(TestCase):
+    """L01 for the password, and its wanted exception for the logout."""
+
+    setUp = AccessViewTests.setUp
+    post = AccessViewTests.post
+
+    def failing(self, signal):
+        signal.connect(fail, dispatch_uid="failing-receiver")
+        self.addCleanup(signal.disconnect, dispatch_uid="failing-receiver")
+
+    def sign_in(self):
+        self.post("/api/auth/login/", {"email": "a@example.it", "password": PASSWORD})
+        self.csrf = {"HTTP_X_CSRFTOKEN": self.client.cookies["csrftoken"].value}
+
+    def reset_data(self):
+        return {
+            "uid": urlsafe_base64_encode(force_bytes(self.user.pk)),
+            "token": default_token_generator.make_token(self.user),
+            "new_password": NEW_PASSWORD,
+        }
+
+    def assert_password(self, password):
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(password))
+
+    def test_password_change_is_undone_when_the_log_fails(self):
+        self.failing(signals.password_changed_log)
+        self.sign_in()
+        email = Recorder(self, signals.password_changed)
+        with self.assertRaises(RuntimeError):
+            self.post("/api/auth/users/set_password/", {"current_password": PASSWORD, "new_password": NEW_PASSWORD})
+        self.assert_password(PASSWORD)
+        self.assertEqual(email.calls, [])
+
+    def test_password_reset_is_undone_when_the_log_fails(self):
+        self.failing(signals.password_changed_log)
+        with self.assertRaises(RuntimeError):
+            self.post("/api/auth/users/reset_password_confirm/", self.reset_data())
+        self.assert_password(PASSWORD)
+
+    def test_failing_email_does_not_undo_the_change(self):
+        self.failing(signals.password_changed)
+        log = Recorder(self, signals.password_changed_log)
+        self.sign_in()
+        with self.assertLogs("django.dispatch", "ERROR"):
+            ok = self.post(
+                "/api/auth/users/set_password/", {"current_password": PASSWORD, "new_password": NEW_PASSWORD}
+            )
+        self.assertEqual(ok.status_code, 204)
+        self.assert_password(NEW_PASSWORD)
+        self.assertEqual([call["user"] for call in log.calls], [self.user])
+        with self.assertLogs("django.dispatch", "ERROR"):
+            self.assertEqual(self.post("/api/auth/users/reset_password_confirm/", self.reset_data()).status_code, 204)
+
+    def test_logout_rows_keep_who_left_as_author(self):
+        # Il segnale parte dopo logout(): senza log_context l'autore delle righe sarebbe anonimo.
+        seen = []
+
+        def capture(**kwargs):
+            context = current_context()
+            seen.append((context.actor, context.path))
+
+        signals.logged_out.connect(capture, dispatch_uid="capture-context")
+        self.addCleanup(signals.logged_out.disconnect, dispatch_uid="capture-context")
+        self.sign_in()
+        self.assertEqual(self.post("/api/auth/logout/", {}).status_code, 204)
+        self.assertEqual(seen, [(self.user, "/api/auth/logout/")])
+
+    def test_logout_closes_the_session_even_when_the_log_fails(self):
+        self.failing(signals.logged_out)
+        recorder = Recorder(self, signals.logged_out)
+        self.sign_in()
+        with self.assertLogs("django.dispatch", "ERROR"):
+            self.assertEqual(self.post("/api/auth/logout/", {}).status_code, 204)
+        self.assertEqual(recorder.calls[0]["user"], self.user)
+        self.assertNotIn("_auth_user_id", self.client.session)
         self.assertEqual(self.post("/api/auth/logout/", {}).status_code, 403)
 
 

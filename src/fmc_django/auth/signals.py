@@ -13,8 +13,15 @@ Argomenti:
   `request` e `actor` valgono None dal comando `reset_mfa`;
 - `login_failed`: `request`, `email` (quella inviata: va cercata, mai scritta nel log);
 - `password_reset_requested`: `email`, `lang`, `protocol`;
-- `password_changed`: `user`, `lang`, `protocol`.
+- `password_changed_log`: `user`; per il log del cambio o del reset della password. Parte con
+  `send()` dentro la transazione del cambio (L01): se il receiver fallisce, la password non cambia;
+- `password_changed`: `user`, `lang`, `protocol`; per l'email di conferma. Parte dopo il commit,
+  con `send_robust()`: un errore della posta non annulla il cambio. Il log non va collegato qui.
 `lang` e `protocol` servono ai link delle email, che si scrivono più tardi, senza la richiesta.
+
+`logged_out` parte dopo il logout, con `send_robust()`: se il log fallisce la sessione è comunque
+chiusa (eccezione voluta a L01). `request.user` è già anonimo: la vista invia il segnale dentro
+`log_context(user=user)`, così le righe del log hanno come autore chi è uscito.
 """
 
 from django.dispatch import Signal
@@ -24,6 +31,7 @@ login_failed = Signal()
 logged_out = Signal()
 password_reset_requested = Signal()
 password_changed = Signal()
+password_changed_log = Signal()
 mfa_failed = Signal()
 mfa_method_added = Signal()
 mfa_method_removed = Signal()

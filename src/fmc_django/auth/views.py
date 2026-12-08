@@ -20,6 +20,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from fmc_django.common.permissions import IsClient, PublicReadOnly
+from fmc_django.system.log.context import log_context
 
 from . import mfa, signals
 from .serializers import (
@@ -113,8 +114,14 @@ class LogoutView(APIView):
     permission_classes = [IsClient]
 
     def post(self, request):
-        signals.logged_out.send(type(self), request=request, user=request.user)
+        # Eccezione a L01, voluta: chiudere la sessione conta più della riga di log. Prima il logout,
+        # sempre; poi il log con send_robust, che scrive in console l'errore di un receiver
+        # (logger django.dispatch) senza riaprire niente. Dopo il logout request.user è anonimo:
+        # le righe scritte dai receiver prendono come autore chi è uscito (L08).
+        user = request.user
         logout(request)
+        with log_context(user=user, path=request.path):
+            signals.logged_out.send_robust(type(self), request=request, user=user)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -141,7 +148,9 @@ class SetPasswordView(APIView):
                 raise serializers.ValidationError({"current_password": [_("Invalid password.")]})
             user.set_password(serializer.validated_data["new_password"])
             user.save()
-        # Log ed email fuori dalla transazione, da send_robust: un loro errore non annulla il cambio.
+            # Il log nella stessa transazione (L01): se non si scrive, la password non cambia.
+            signals.password_changed_log.send(type(self), user=user)
+        # L'email dopo il commit, da send_robust: un suo errore non annulla il cambio.
         # Prima il logout: nessun problema di posta deve lasciare aperta la sessione.
         logout(request)
         signals.password_changed.send_robust(type(self), user=user, **email_context(request))
@@ -191,5 +200,7 @@ class ResetPasswordConfirmView(APIView):
             # Anche last_login entra nel token: il link diventa inutilizzabile una seconda volta.
             user.last_login = timezone.now()
             user.save()
+            # Come nel cambio: log nella transazione (L01), email dopo il commit.
+            signals.password_changed_log.send(type(self), user=user)
         signals.password_changed.send_robust(type(self), user=user, **email_context(request))
         return Response(status=status.HTTP_204_NO_CONTENT)

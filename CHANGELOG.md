@@ -1,7 +1,9 @@
 # Changelog
 
 ## 0.3.1 (2026-12-08)
-- Doppia chiave: i segnali del log (`mfa_method_added`, `mfa_method_removed`, `mfa_backup_codes_renewed`, `mfa_reset` del comando `reset_mfa`) partono dentro la transazione della modifica (L01). Se il receiver del progetto che scrive il log fallisce, metodo, codici di riserva o sblocco tornano come prima, invece di restare senza la loro riga. Nessun cambio per i progetti: chi monta lo sblocco dello staff con `mfa.remove_all()` mette anche il segnale `mfa_reset` nella stessa `transaction.atomic()`.
+- Doppia chiave: i segnali del log (`mfa_method_added`, `mfa_method_removed`, `mfa_backup_codes_renewed`, `mfa_reset` del comando `reset_mfa`) partono dentro la transazione della modifica (L01). Se il receiver del progetto che scrive il log fallisce, metodo, codici di riserva o sblocco tornano come prima, invece di restare senza la loro riga. Chi monta lo sblocco dello staff con `mfa.remove_all()` mette anche il segnale `mfa_reset` nella stessa `transaction.atomic()`.
+- Password: nuovo segnale `password_changed_log` (`user`), inviato con `send()` dentro la transazione del cambio e del reset (L01): se il log fallisce, la password non cambia. `password_changed` resta per l'email, dopo il commit con `send_robust()`. Compatibile: un progetto che non cambia continua a loggare da `password_changed`, fuori dalla transazione come prima; per avere L01 sposta il receiver del log su `password_changed_log`.
+- Logout: prima `logout()`, poi `logged_out` con `send_robust()`. Se il log fallisce la sessione è comunque chiusa e l'errore va in console (eccezione voluta a L01). Il segnale parte dentro `log_context(user=user, path=...)`: le righe hanno ancora come autore chi è uscito, senza cambi nei progetti.
 
 ## 0.3.0 (2026-12-06)
 - `fmc_django.auth` (etichetta `fmc_auth`): base astratta dell'Utente con login per email, email unica senza distinguere maiuscole (AU07, AU08), aiuti della gerarchia `can_manage()`, `can_grant_superuser()`, `is_self()` (AU06).
