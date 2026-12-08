@@ -7,6 +7,7 @@ It sends the `mfa_reset` signal with `actor=None`, so the project writes its log
 
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
 
 from fmc_django.auth import mfa, signals
 
@@ -23,6 +24,8 @@ class Command(BaseCommand):
         user = user_model.objects.filter(**lookup).first()
         if user is None:
             raise CommandError("No user with that login.")
-        removed = mfa.remove_all(user)
-        signals.mfa_reset.send(type(self), request=None, actor=None, user=user, removed=removed)
+        # Sblocco e riga del log insieme (L01): se il log fallisce, i metodi restano.
+        with transaction.atomic():
+            removed = mfa.remove_all(user)
+            signals.mfa_reset.send(type(self), request=None, actor=None, user=user, removed=removed)
         self.stdout.write(f"Second factor removed: {removed} rows.")

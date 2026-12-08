@@ -1,5 +1,6 @@
 """Second factor of the user (AU02, AU03): status, app code, passkeys, backup codes, setup by ticket."""
 
+from contextlib import contextmanager
 from io import StringIO
 from unittest import mock
 
@@ -222,6 +223,67 @@ class MfaRemovalTests(MfaTestCase):
         self.assertTrue(WebAuthnCredential.objects.filter(pk=row.pk).exists())
 
 
+@contextmanager
+def failing_log(signal):
+    """A receiver that fails like a log row that cannot be written."""
+
+    def write_log(**kwargs):
+        raise RuntimeError("log down")
+
+    signal.connect(write_log, weak=False, dispatch_uid="failing-log")
+    try:
+        yield
+    finally:
+        signal.disconnect(dispatch_uid="failing-log")
+
+
+class MfaLogInTheSameTransactionTests(MfaTestCase):
+    """L01: the project writes the log from the signals; when it fails, the change does not stay."""
+
+    def codes(self):
+        return sorted(BackupCode.objects.filter(user=self.user).values_list("code_hash", flat=True))
+
+    def test_new_app_is_undone_when_the_log_fails(self):
+        self.sign_in()
+        with failing_log(signals.mfa_method_added), self.assertRaises(RuntimeError):
+            self.setup_totp()
+        self.assertEqual(mfa.registered_methods(self.user), [])
+        self.assertEqual(self.codes(), [])
+
+    def test_new_passkey_is_undone_when_the_log_fails(self):
+        self.sign_in()
+        with failing_log(signals.mfa_method_added), self.assertRaises(RuntimeError):
+            self.register_passkey()
+        self.assertFalse(WebAuthnCredential.objects.exists())
+        self.assertEqual(self.codes(), [])
+
+    def test_renewed_codes_are_undone_when_the_log_fails(self):
+        self.sign_in()
+        self.setup_totp()
+        before = self.codes()
+        with failing_log(signals.mfa_backup_codes_renewed), self.assertRaises(RuntimeError):
+            self.post("backup-codes/")
+        self.assertEqual(self.codes(), before)
+
+    def test_removal_is_undone_when_the_log_fails(self):
+        self.sign_in()
+        self.setup_totp()
+        before = self.codes()
+        with failing_log(signals.mfa_method_removed), self.assertRaises(RuntimeError):
+            self.delete("totp/")
+        self.assertEqual(mfa.registered_methods(self.user), ["totp"])
+        self.assertEqual(self.codes(), before)
+
+    def test_reset_command_is_undone_when_the_log_fails(self):
+        self.sign_in()
+        self.setup_totp()
+        before = self.codes()
+        with failing_log(signals.mfa_reset), self.assertRaises(RuntimeError):
+            call_command("reset_mfa", "a@example.it", stdout=StringIO())
+        self.assertEqual(mfa.registered_methods(self.user), ["totp"])
+        self.assertEqual(self.codes(), before)
+
+
 @override_settings(MFA_REQUIRED_USERS=True)
 class MfaSetupByTicketTests(MfaTestCase):
     def ticket(self):
@@ -256,6 +318,17 @@ class MfaSetupByTicketTests(MfaTestCase):
         body = self.sign_in().json()
         self.assertFalse(body["setup_required"])
         self.assertEqual(self.post("passkey/register-options/", {"ticket": body["ticket"]}).status_code, 400)
+
+    def test_first_method_by_ticket_is_undone_when_the_log_fails(self):
+        # Il metodo torna indietro e la sessione non si apre; il ticket (in cache) resta consumato.
+        ticket = self.ticket()
+        succeeded = Recorder(self, signals.login_succeeded)
+        with failing_log(signals.mfa_method_added), self.assertRaises(RuntimeError):
+            self.setup_totp(ticket=ticket)
+        self.assertEqual(mfa.registered_methods(self.user), [])
+        self.assertFalse(BackupCode.objects.exists())
+        self.assertFalse(self.logged_in())
+        self.assertEqual(succeeded.calls, [])
 
     def test_wrong_codes_end_the_setup_ticket(self):
         ticket = self.ticket()

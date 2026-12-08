@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.1 (2026-12-08)
+- Doppia chiave: i segnali del log (`mfa_method_added`, `mfa_method_removed`, `mfa_backup_codes_renewed`, `mfa_reset` del comando `reset_mfa`) partono dentro la transazione della modifica (L01). Se il receiver del progetto che scrive il log fallisce, metodo, codici di riserva o sblocco tornano come prima, invece di restare senza la loro riga. Nessun cambio per i progetti: chi monta lo sblocco dello staff con `mfa.remove_all()` mette anche il segnale `mfa_reset` nella stessa `transaction.atomic()`.
+
 ## 0.3.0 (2026-12-06)
 - `fmc_django.auth` (etichetta `fmc_auth`): base astratta dell'Utente con login per email, email unica senza distinguere maiuscole (AU07, AU08), aiuti della gerarchia `can_manage()`, `can_grant_superuser()`, `is_self()` (AU06).
 - Viste di accesso a sessione + CSRF sotto `/api/auth/` (`csrf/`, `login/`, `logout/`, cambio e recupero password), con limiti per IP, per email e per utente (D22) e segnali `login_succeeded`, `login_failed`, `logged_out`, `password_reset_requested`, `password_changed`: log ed email li collega il progetto.

@@ -8,7 +8,9 @@ Indice:
   ticket la conferma del primo metodo apre la sessione, come il secondo passo.
 
 Lo sblocco da parte dello staff lo monta il progetto sulla sua gestione utenti (`mfa.remove_all()`
-e il segnale `mfa_reset`). Il log lo scrive il progetto dai segnali.
+e il segnale `mfa_reset`, nella stessa transazione). Il log lo scrive il progetto dai segnali: per
+questo i segnali di una modifica partono dentro la sua transazione (L01), e se il log fallisce la
+modifica non resta senza la sua riga.
 """
 
 from django.contrib.auth import get_user_model, login
@@ -79,9 +81,12 @@ class _SetupView(APIView):
         """Backup codes for the first method (inside the method's transaction, D39)."""
         return [] if mfa.backup_codes_left(user) else mfa.new_backup_codes(user)
 
+    def added(self, request, user, method):
+        """The new method and its backup codes: send inside their transaction (L01)."""
+        signals.mfa_method_added.send(type(self), request=request, user=user, method=method)
+
     def finish(self, request, user, ticket, method, backup_codes, codes_status=status.HTTP_200_OK):
         """After a new confirmed method: the backup codes, and the session when by ticket."""
-        signals.mfa_method_added.send(type(self), request=request, user=user, method=method)
         if ticket is not None:
             login(request, user, backend=self.ticket_data["backend"])
             signals.login_succeeded.send(type(self), request=request, user=user, method=method)
@@ -136,6 +141,8 @@ class TotpConfirmView(_SetupView):
                 return expired()
             # Metodo e codici insieme: se i codici falliscono, il metodo non resta senza recupero.
             codes = self.first_codes(user) if ok else []
+            if ok:
+                self.added(request, user, mfa.TOTP)
         if not ok:
             return bad(CODE_ERROR)
         return self.finish(request, user, ticket, mfa.TOTP, codes)
@@ -173,6 +180,8 @@ class PasskeyRegisterView(_SetupView):
             if not self.close_ticket(ticket, row is not None):
                 return expired()
             codes = self.first_codes(user) if row is not None else []
+            if row is not None:
+                self.added(request, user, mfa.PASSKEY)
         if row is None:
             return bad(PASSKEY_ERROR)
         return self.finish(request, user, ticket, mfa.PASSKEY, codes, codes_status=status.HTTP_201_CREATED)
@@ -212,7 +221,7 @@ class BackupCodesView(APIView):
             if not mfa.registered_methods(request.user):
                 return bad(NO_METHOD)
             codes = mfa.new_backup_codes(request.user)
-        signals.mfa_backup_codes_renewed.send(type(self), request=request, user=request.user)
+            signals.mfa_backup_codes_renewed.send(type(self), request=request, user=request.user)
         return Response({"backup_codes": codes})
 
 
@@ -230,7 +239,7 @@ class _RemoveView(APIView):
                 return bad(LAST_METHOD)
             row.delete()
             mfa.drop_backup_codes_if_unused(user)
-        signals.mfa_method_removed.send(type(self), request=request, user=user, method=self.method)
+            signals.mfa_method_removed.send(type(self), request=request, user=user, method=self.method)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

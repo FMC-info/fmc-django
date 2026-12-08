@@ -7,7 +7,7 @@ Codice comune dei progetti Django di FMC-info (regole K03-K09 di fmc-standards).
 Dalla release, a versione fissata (K04), in `requirements.txt`:
 
 ```
-fmc-django @ https://github.com/FMC-info/fmc-django/releases/download/v0.3.0/fmc_django-0.3.0-py3-none-any.whl
+fmc-django @ https://github.com/FMC-info/fmc-django/releases/download/v0.3.1/fmc_django-0.3.1-py3-none-any.whl
 ```
 
 Senza `--hash`: una sola riga con l'hash obbliga pip a volerlo su tutte le dipendenze. Una release pubblicata non si sostituisce mai: una correzione è una versione nuova.
