@@ -151,8 +151,24 @@ class MfaLoginTests(TestCase):
         ticket = mfa.issue_ticket(self.user, mfa.VERIFY)
         self.post("/api/auth/mfa/verify/", {"ticket": ticket, "method": "totp", "code": "000000"})
         self.assertEqual(len(recorder.calls), 1)
+        # Nella finestra dopo (orologio finto solo nel modulo) il limite raggiunto di nuovo lo rimanda.
+        later = mock.Mock(time=lambda: time.time() + USER_FAILURE_SECONDS + 1)
+        cache.delete(mfa.user_failures_key(self.user))  # la cache vera non vede l'orologio finto
+        with mock.patch("fmc_django.auth.mfa.time", later):
+            self.wrong_on_new_tickets(USER_MAX_FAILURES)
+        self.assertEqual(len(recorder.calls), 2)
 
-    def test_mfa_user_locked_is_inside_the_transaction(self):
+    def test_count_failure_reports_the_limit_even_without_the_ticket(self):
+        # Il ticket può essere già sparito (scaduto o usato): l'errore conta lo stesso per l'utente.
+        cache.set(
+            mfa.user_failures_key(self.user),
+            {"count": USER_MAX_FAILURES - 1, "expires": time.time() + USER_FAILURE_SECONDS},
+            USER_FAILURE_SECONDS,
+        )
+        self.assertTrue(mfa.count_failure("no-such-ticket", self.user))
+        self.assertFalse(mfa.count_failure("no-such-ticket", self.user))
+
+    def test_mfa_user_locked_propagates_the_receiver_error(self):
         # L01: il segnale parte con send() dentro la transazione, come gli altri della doppia chiave:
         # un errore del receiver del log arriva alla vista e non passa in silenzio.
         self.with_totp()
@@ -367,6 +383,7 @@ class MfaUserLimitConcurrencyTests(TransactionTestCase):
         )
         tickets = [mfa.issue_ticket(self.user, mfa.VERIFY) for _ in range(2)]
         barrier = threading.Barrier(2)
+        recorder = Recorder(self, signals.mfa_user_locked)
         codes = []
 
         def attempt(ticket):
@@ -395,4 +412,6 @@ class MfaUserLimitConcurrencyTests(TransactionTestCase):
             for thread in threads:
                 thread.join()
         self.assertEqual(sorted(codes), [400, 429])
+        # Solo il thread che conta il decimo errore manda il segnale: né due volte né nessuna.
+        self.assertEqual(len(recorder.calls), 1)
         self.assertEqual(cache.get(mfa.user_failures_key(self.user))["count"], USER_MAX_FAILURES)
