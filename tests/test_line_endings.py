@@ -8,8 +8,8 @@ from rest_framework.response import Response
 from rest_framework.test import APIRequestFactory
 from rest_framework.views import APIView
 
-from fmc_django.common.fields import EncryptedTextField
-from tests.models import Credential, Document
+from fmc_django.common.serializers import NormalizedCharField
+from tests.models import Credential, Document, Person
 
 
 class DocumentSerializer(serializers.ModelSerializer):
@@ -24,6 +24,18 @@ class CredentialSerializer(serializers.ModelSerializer):
     class Meta:
         model = Credential
         fields = ("name", "secret")
+
+
+class PersonSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Person
+        fields = ("name", "email")
+
+
+class DocumentStatusSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Document
+        fields = ("status",)
 
 
 class EchoView(APIView):
@@ -54,8 +66,16 @@ class LineEndingTests(TestCase):
         serializer = DocumentSerializer(data={"title": "a\r\n" * 40 + "b"})
         self.assertTrue(serializer.is_valid(), serializer.errors)
 
+    def test_other_text_fields_keep_their_own_drf_field(self):
+        # La mappatura segue la classe del modello: email e scelte non diventano testi semplici.
+        fields = PersonSerializer().fields
+        self.assertIsInstance(fields["email"], serializers.EmailField)
+        self.assertFalse(PersonSerializer(data={"name": "a", "email": "not-an-email"}).is_valid())
+        self.assertIsInstance(DocumentStatusSerializer().fields["status"], serializers.ChoiceField)
+        self.assertIsInstance(CredentialSerializer().fields["secret"], serializers.CharField)
+        self.assertNotIsInstance(CredentialSerializer().fields["secret"], NormalizedCharField)
+
     def test_encrypted_secrets_are_kept_as_sent(self):
-        self.assertTrue(issubclass(EncryptedTextField, type(Credential._meta.get_field("secret"))))
         serializer = CredentialSerializer(data={"name": "a", "secret": "x\r\ny"})
         self.assertTrue(serializer.is_valid(), serializer.errors)
         self.assertEqual(serializer.validated_data["secret"], "x\r\ny")
