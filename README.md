@@ -22,7 +22,7 @@ In `INSTALLED_APPS` `"fmc_django.system.log"`; in `MIDDLEWARE`, dopo `Authentica
 
 In `INSTALLED_APPS` `"fmc_django.auth"`; il modello Utente del progetto eredita dalla base astratta di `fmc_django.auth.models`. Gli URL si includono sotto `/api/auth/`: `path("api/auth/", include("fmc_django.auth.urls"))`. Nei `DEFAULT_THROTTLE_RATES` servono gli scope `login_ip`, `login_user`, `password_reset_ip`, `password_reset_email`, `password_reset_confirm`, `password_change` e `mfa_verify`. Log ed email li collega il progetto ai segnali di `fmc_django.auth.signals`.
 
-La doppia chiave è spenta finché il `.env` non accende `MFA_TOTP_ACT` (serve anche `SETTINGS_ENCRYPTION_KEY`) o `MFA_PASSKEY_ACT` (servono `MFA_PASSKEY_RP_ID` e `MFA_PASSKEY_ORIGINS`); obbligo e metodi per gruppo con `MFA_REQUIRED_*` e `MFA_METHODS_*`. I codici sbagliati hanno un limite per ticket (5) e uno per utente su tutti i ticket: `MFA_USER_MAX_FAILURES` errori (default 10) in `MFA_USER_FAILURE_SECONDS` secondi (default 3600), poi 429 fino alla fine della finestra. Spegnere un metodo (`MFA_TOTP_ACT` o `MFA_PASSKEY_ACT`) fa entrare con la sola password chi aveva solo quel metodo: è voluto, e il controllo `fmc_auth.W002` (tag `database`, quindi con `check --database default` o all'avvio dei test e di `migrate`) lo segnala con il numero di utenti coinvolti. Lo sblocco dello staff si monta sulla gestione utenti del progetto con `mfa.remove_all(user)` e il segnale `mfa_reset`.
+La doppia chiave è spenta finché il `.env` non accende `MFA_TOTP_ACT` (serve anche `SETTINGS_ENCRYPTION_KEY`) o `MFA_PASSKEY_ACT` (servono `MFA_PASSKEY_RP_ID` e `MFA_PASSKEY_ORIGINS`); obbligo e metodi per gruppo con `MFA_REQUIRED_*` e `MFA_METHODS_*`. I codici sbagliati hanno un limite per ticket (5) e uno per utente su tutti i ticket: `MFA_USER_MAX_FAILURES` errori (default 10) in `MFA_USER_FAILURE_SECONDS` secondi (default 3600), poi 429 fino alla fine della finestra; valori minori di 1 fermano l'avvio con `fmc_auth.E004`. Spegnere un metodo (`MFA_TOTP_ACT` o `MFA_PASSKEY_ACT`) fa entrare con la sola password chi aveva solo quel metodo: è voluto, e il controllo `fmc_auth.W002` (tag `database`, quindi con `check --database default` o all'avvio dei test e di `migrate`) lo segnala con il numero di utenti coinvolti. Lo sblocco dello staff si monta sulla gestione utenti del progetto con `mfa.remove_all(user)` e il segnale `mfa_reset`.
 
 ## Compatibilità (K09)
 
@@ -37,6 +37,8 @@ pip install -e . "ruff==0.14.5"
 python runtests.py
 ruff check . && ruff format --check .
 ```
+
+Per i test su PostgreSQL (come il job `test-postgres` della CI, l'unico dove girano i test di concorrenza): `FMC_TEST_DB=postgres` con `FMC_TEST_DB_NAME`, `FMC_TEST_DB_USER`, `FMC_TEST_DB_PASSWORD`, `FMC_TEST_DB_HOST`, `FMC_TEST_DB_PORT` (default `fmc_django`, `postgres`, vuota, `localhost`, `5432`) e `psycopg` installato.
 
 I comandi sono uguali su Windows e su Linux. Cambia solo l'attivazione del virtualenv: `.venv\Scripts\activate` (cmd), `.venv\Scripts\Activate.ps1` (PowerShell) o `source .venv/bin/activate` (Linux, Git Bash: `source .venv/Scripts/activate`). Le migrazioni delle app del pacchetto si generano con `DJANGO_SETTINGS_MODULE=tests.settings python -m django makemigrations <etichetta>` (su cmd: `set DJANGO_SETTINGS_MODULE=tests.settings` prima).
 

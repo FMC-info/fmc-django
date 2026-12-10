@@ -351,10 +351,18 @@ class MfaUserLimitConcurrencyTests(TransactionTestCase):
             finally:
                 connection.close()  # ogni thread ha la sua connessione
 
+        def slow_wrong_code(*args, **kwargs):
+            # La verifica dura mezzo secondo dentro la sezione critica: senza il blocco della riga
+            # i due thread ci stanno insieme e contano tutti e due (400, 400); con il blocco il
+            # secondo aspetta il primo e trova l'utente già al limite (429).
+            time.sleep(0.5)
+            return False
+
         threads = [threading.Thread(target=attempt, args=(ticket,)) for ticket in tickets]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join()
+        with mock.patch.object(mfa, "verify_totp", side_effect=slow_wrong_code):
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
         self.assertEqual(sorted(codes), [400, 429])
         self.assertEqual(cache.get(mfa.user_failures_key(self.user))["count"], USER_MAX_FAILURES)
