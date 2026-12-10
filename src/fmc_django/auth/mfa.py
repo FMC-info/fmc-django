@@ -231,6 +231,8 @@ def remove_all(user):
         removed = TotpDevice.objects.filter(user=user).delete()[0]
         removed += WebAuthnCredential.objects.filter(user=user).delete()[0]
         removed += BackupCode.objects.filter(user=user).delete()[0]
+        # Dopo lo sblocco lo staff non lascia l'utente bloccato un'ora dal limite dei codici sbagliati.
+        clear_user_failures(user)
     return removed
 
 

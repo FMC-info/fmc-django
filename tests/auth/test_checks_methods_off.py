@@ -1,5 +1,7 @@
 """W002: a method switched off while users have it configured (they enter with the password only)."""
 
+from unittest import mock
+
 from cryptography.fernet import Fernet
 from django.contrib.auth import get_user_model
 from django.core.checks import run_checks
@@ -52,3 +54,26 @@ class MethodSwitchedOffTests(TestCase):
     def test_method_on_no_warning(self):
         TotpDevice.objects.create(user=self.first, key="k", confirmed=True)
         self.assertEqual(self.warnings(), [])
+
+    def test_missing_tables_are_skipped_not_queried(self):
+        # migrate lancia i check prima di creare le tabelle: nessuna eccezione.
+        # La riga esiste davvero: senza il salto il controllo la conterebbe e avviserebbe.
+        TotpDevice.objects.create(user=self.first, key="k", confirmed=True)
+        with mock.patch("django.db.backends.base.introspection.BaseDatabaseIntrospection.table_names", return_value=[]):
+            self.assertEqual(self.warnings(), [])
+
+
+class UserFailureLimitSettingsTests(TestCase):
+    def ids(self):
+        return {m.id for m in run_checks() if m.id.startswith("fmc_auth")}
+
+    def test_defaults_pass(self):
+        self.assertNotIn("fmc_auth.E004", self.ids())
+
+    @override_settings(MFA_USER_MAX_FAILURES=0)
+    def test_zero_max_failures_is_an_error(self):
+        self.assertIn("fmc_auth.E004", self.ids())
+
+    @override_settings(MFA_USER_FAILURE_SECONDS=0)
+    def test_zero_window_is_an_error(self):
+        self.assertIn("fmc_auth.E004", self.ids())

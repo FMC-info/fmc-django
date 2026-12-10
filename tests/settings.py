@@ -1,9 +1,27 @@
-"""Progetto Django minimo per i test del pacchetto: nessun .env, database in memoria."""
+"""Progetto Django minimo per i test del pacchetto: nessun .env, database in memoria.
+
+Con FMC_TEST_DB=postgres i test girano su PostgreSQL (job della CI): solo lì `select_for_update`
+blocca davvero e girano i test di concorrenza, che su SQLite si saltano.
+"""
+
+import os
 
 SECRET_KEY = "test-only-not-a-secret"
 DEBUG = False
 USE_TZ = True
-DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}}
+if os.environ.get("FMC_TEST_DB") == "postgres":
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": os.environ.get("FMC_TEST_DB_NAME", "fmc_django"),
+            "USER": os.environ.get("FMC_TEST_DB_USER", "postgres"),
+            "PASSWORD": os.environ.get("FMC_TEST_DB_PASSWORD", ""),
+            "HOST": os.environ.get("FMC_TEST_DB_HOST", "localhost"),
+            "PORT": os.environ.get("FMC_TEST_DB_PORT", "5432"),
+        }
+    }
+else:
+    DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}}
 INSTALLED_APPS = [
     "django.contrib.auth",
     "django.contrib.contenttypes",

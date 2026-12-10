@@ -48,6 +48,16 @@ def check_mfa_settings(app_configs, **kwargs):
                     id="fmc_auth.W001",
                 )
             )
+    # Con 0 il limite per utente si spegne in silenzio (mai raggiunto, o finestra già scaduta).
+    for name in ("MFA_USER_MAX_FAILURES", "MFA_USER_FAILURE_SECONDS"):
+        if fmc_setting(name) < 1:
+            errors.append(
+                Error(
+                    f"{name} must be at least 1.",
+                    hint="A value below 1 switches the per-user limit on wrong codes off.",
+                    id="fmc_auth.E004",
+                )
+            )
     if fmc_setting("MFA_TOTP_ACT") and not _key_set():
         errors.append(
             Error(
@@ -75,23 +85,28 @@ def check_methods_switched_off(app_configs, databases=None, **kwargs):
     # Gira solo con il tag database: interroga le tabelle, che all'avvio possono non esserci ancora.
     if not databases:
         return []
+    from django.db import connections
+
     from .models import TotpDevice, WebAuthnCredential
 
-    off = []
-    if not fmc_setting("MFA_TOTP_ACT"):
-        off.append(("MFA_TOTP_ACT", "authenticator app", TotpDevice.objects.filter(confirmed=True)))
-    if not fmc_setting("MFA_PASSKEY_ACT"):
-        off.append(("MFA_PASSKEY_ACT", "passkey", WebAuthnCredential.objects.all()))
     warnings = []
-    for setting, label, queryset in off:
-        users = queryset.values("user").distinct().count()
-        if users:
-            warnings.append(
-                Warning(
-                    f"{setting} is off but {users} user(s) have configured the {label}: "
-                    "those who have only that method enter with the password alone.",
-                    hint=f"Switch {setting} on again, or accept that they enter without the second factor.",
-                    id="fmc_auth.W002",
+    for alias in databases:
+        # migrate lancia i check prima di creare le tabelle: se mancano non c'è niente da contare.
+        tables = set(connections[alias].introspection.table_names())
+        off = []
+        if not fmc_setting("MFA_TOTP_ACT") and TotpDevice._meta.db_table in tables:
+            off.append(("MFA_TOTP_ACT", "authenticator app", TotpDevice.objects.using(alias).filter(confirmed=True)))
+        if not fmc_setting("MFA_PASSKEY_ACT") and WebAuthnCredential._meta.db_table in tables:
+            off.append(("MFA_PASSKEY_ACT", "passkey", WebAuthnCredential.objects.using(alias)))
+        for setting, label, queryset in off:
+            users = queryset.values("user").distinct().count()
+            if users:
+                warnings.append(
+                    Warning(
+                        f"{setting} is off but {users} user(s) have configured the {label}: "
+                        "those who have only that method enter with the password alone.",
+                        hint=f"Switch {setting} on again, or accept that they enter without the second factor.",
+                        id="fmc_auth.W002",
+                    )
                 )
-            )
     return warnings

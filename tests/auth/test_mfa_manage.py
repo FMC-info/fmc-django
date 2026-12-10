@@ -377,6 +377,18 @@ class MfaSetupByTicketTests(MfaTestCase):
         code = current_code(TotpDevice.objects.get(user=self.user))
         self.assertEqual(self.post("totp/confirm/", {"code": code}).status_code, 200)
 
+    def test_staff_unlock_clears_the_user_counter(self):
+        self.wrong_on_new_setup_tickets(10)
+        mfa.remove_all(self.user)
+        _body, confirm = self.setup_totp(ticket=self.ticket())
+        self.assertEqual(confirm.status_code, 200)
+
+    def test_reset_command_clears_the_user_counter(self):
+        self.wrong_on_new_setup_tickets(10)
+        call_command("reset_mfa", "a@example.it", stdout=StringIO())
+        _body, confirm = self.setup_totp(ticket=self.ticket())
+        self.assertEqual(confirm.status_code, 200)
+
     def test_success_by_ticket_resets_the_user_counter(self):
         self.wrong_on_new_setup_tickets(3)
         _body, confirm = self.setup_totp(ticket=self.ticket())

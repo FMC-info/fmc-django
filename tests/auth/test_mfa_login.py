@@ -1,12 +1,14 @@
 """Second step of the login (AU02, AU03): ticket from the password, then code, backup code or passkey."""
 
+import threading
 import time
 from unittest import mock
 
 from cryptography.fernet import Fernet
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.test import TestCase, override_settings
+from django.db import connection
+from django.test import TestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
 from rest_framework.test import APIClient
 from webauthn.helpers import bytes_to_base64url
 
@@ -132,6 +134,8 @@ class MfaLoginTests(TestCase):
         self.assertEqual(mfa.read_ticket(ticket)["failures"], 0)
         self.assertEqual(recorder.calls, [])
         self.assertEqual(self.post("/api/auth/mfa/verify/", data).status_code, 429)
+        # I rifiuti per limite non contano: il contatore resta fermo.
+        self.assertEqual(cache.get(mfa.user_failures_key(self.user))["count"], USER_MAX_FAILURES)
 
     def test_user_limit_ends_with_its_fixed_window(self):
         self.with_totp()
@@ -311,3 +315,46 @@ class MfaLoginTests(TestCase):
             "/api/auth/mfa/verify/", {"ticket": "x", "method": "totp", "code": "123456"}, format="json"
         )
         self.assertEqual(response.status_code, 403)
+
+
+@override_settings(**SETTINGS)
+class MfaUserLimitConcurrencyTests(TransactionTestCase):
+    """D39: two requests at the last useful error must not pass the limit nor lose a count."""
+
+    def setUp(self):
+        cache.clear()
+        self.user = get_user_model().objects.create_user(username="a@example.it", password=PASSWORD)
+
+    @skipUnlessDBFeature("has_select_for_update")
+    def test_two_wrong_codes_together_at_the_last_slot(self):
+        device = mfa.start_totp(self.user)
+        mfa.verify_totp(self.user, current_code(device), confirmed=False)
+        # Un solo errore ancora disponibile; due ticket diversi dello stesso utente.
+        cache.set(
+            mfa.user_failures_key(self.user),
+            {"count": USER_MAX_FAILURES - 1, "expires": time.time() + USER_FAILURE_SECONDS},
+            USER_FAILURE_SECONDS,
+        )
+        tickets = [mfa.issue_ticket(self.user, mfa.VERIFY) for _ in range(2)]
+        barrier = threading.Barrier(2)
+        codes = []
+
+        def attempt(ticket):
+            try:
+                client = APIClient(enforce_csrf_checks=True)
+                client.get("/api/auth/csrf/")
+                csrf = client.cookies["csrftoken"].value
+                barrier.wait(timeout=10)
+                data = {"ticket": ticket, "method": "totp", "code": "000000"}
+                response = client.post("/api/auth/mfa/verify/", data, format="json", HTTP_X_CSRFTOKEN=csrf)
+                codes.append(response.status_code)
+            finally:
+                connection.close()  # ogni thread ha la sua connessione
+
+        threads = [threading.Thread(target=attempt, args=(ticket,)) for ticket in tickets]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(sorted(codes), [400, 429])
+        self.assertEqual(cache.get(mfa.user_failures_key(self.user))["count"], USER_MAX_FAILURES)
