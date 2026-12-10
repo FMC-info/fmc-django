@@ -152,8 +152,9 @@ class MfaLoginTests(TestCase):
         self.post("/api/auth/mfa/verify/", {"ticket": ticket, "method": "totp", "code": "000000"})
         self.assertEqual(len(recorder.calls), 1)
         # Nella finestra dopo (orologio finto solo nel modulo) il limite raggiunto di nuovo lo rimanda.
+        # La voce di prima resta nella cache con il contatore a 10: deve valere come scaduta e
+        # ripartire da zero, non arrivare a 11 senza segnale.
         later = mock.Mock(time=lambda: time.time() + USER_FAILURE_SECONDS + 1)
-        cache.delete(mfa.user_failures_key(self.user))  # la cache vera non vede l'orologio finto
         with mock.patch("fmc_django.auth.mfa.time", later):
             self.wrong_on_new_tickets(USER_MAX_FAILURES)
         self.assertEqual(len(recorder.calls), 2)
