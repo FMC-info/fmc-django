@@ -39,6 +39,7 @@ class Document(models.Model):
     api_key = models.CharField(max_length=50, blank=True)
     token = models.CharField(max_length=50, blank=True)
     private_notes = EncryptedTextField(blank=True)
+    notes = models.TextField(blank=True)
     extra = models.JSONField(default=dict, blank=True)
     tags = models.ManyToManyField(Tag, verbose_name="Tags", blank=True, related_name="documents")
     created_by = models.ForeignKey(

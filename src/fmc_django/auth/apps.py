@@ -11,4 +11,8 @@ class FmcAuthConfig(AppConfig):
     default_auto_field = "django.db.models.BigAutoField"
 
     def ready(self):
+        from fmc_django.common.serializers import install_text_normalization
+
         from . import checks  # noqa: F401  (registra i controlli MFA_*)
+
+        install_text_normalization()  # anche per chi usa solo l'autenticazione

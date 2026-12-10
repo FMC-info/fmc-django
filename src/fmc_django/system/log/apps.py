@@ -11,7 +11,11 @@ class FmcLogConfig(AppConfig):
     default_auto_field = "django.db.models.BigAutoField"
 
     def ready(self):
+        from fmc_django.common.serializers import install_text_normalization
+
         from .receivers import save_row
+
+        install_text_normalization()  # a capo uniformi nei testi dell'API (anche da auth e settings)
         from .signals import audit_event
 
         # dispatch_uid: un secondo ready() (test, ricarica) non collega il receiver due volte.
