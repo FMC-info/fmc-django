@@ -7,6 +7,9 @@ Argomenti:
 - `login_succeeded`, `logged_out`: `request`, `user` (`login_succeeded` anche `method` quando
   il login ha chiesto il secondo fattore: `totp`, `backup`, `passkey`);
 - `mfa_failed`: `request`, `user`, `method` (codice o passkey sbagliati al secondo passo);
+- `mfa_user_locked`: `request`, `user`; l'errore appena contato ha raggiunto il limite per utente
+  (`MFA_USER_MAX_FAILURES`): parte una volta per finestra, con `send()` dentro la transazione
+  (L01), per il log e per avvisare l'utente che qualcuno ha la sua password;
 - `mfa_method_added`, `mfa_method_removed`: `request`, `user`, `method` (`totp` o `passkey`);
 - `mfa_backup_codes_renewed`: `request`, `user`;
 - `mfa_reset`: `request`, `actor` (lo staff che sblocca), `user`, `removed` (righe tolte);
@@ -33,6 +36,7 @@ password_reset_requested = Signal()
 password_changed = Signal()
 password_changed_log = Signal()
 mfa_failed = Signal()
+mfa_user_locked = Signal()
 mfa_method_added = Signal()
 mfa_method_removed = Signal()
 mfa_backup_codes_renewed = Signal()

@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.3.3 (non pubblicata)
+- Doppia chiave: nuovo segnale `mfa_user_locked` (`request`, `user`), inviato con `send()` dentro la transazione (L01) quando l'errore appena contato raggiunge il limite per utente, una volta per finestra, dal secondo passo e dalla conferma con il ticket. Serve al progetto per scrivere il log e avvisare l'utente. `count_failure` ora restituisce `True` in quel caso.
+
 ## 0.3.2 (2026-12-10)
 - Sicurezza, doppia chiave: limite per utente sui codici sbagliati, che somma gli errori di tutti i ticket (prima il limite era solo per ticket, e chi aveva la password poteva provare circa 50 codici all'ora). Contatore nella cache con l'id dell'utente (mai l'email), finestra fissa dal primo errore: `MFA_USER_MAX_FAILURES` (default 10) e `MFA_USER_FAILURE_SECONDS` (default 3600). Oltre il limite il secondo passo e la conferma della configurazione con il ticket rispondono 429 «Too many attempts: try again later.» anche con il codice giusto, senza consumare il ticket; un accesso riuscito, lo sblocco dello staff e `reset_mfa` (`mfa.remove_all`) azzerano il contatore. Un errore di configurazione (`fmc_auth.E004`) se una delle due impostazioni è minore di 1. Il contatore è letto e riscritto sotto il blocco della riga dell'utente: serve un database con `select_for_update` reale (PostgreSQL).
 - **Incompatibile** per chi chiama a mano `mfa.count_failure`: ora è `count_failure(token, user)`, perché conta anche l'errore dell'utente. Le viste del pacchetto sono già aggiornate; nessun progetto noto la chiama.

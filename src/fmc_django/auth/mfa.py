@@ -303,30 +303,37 @@ def clear_user_failures(user):
 
 
 def _count_user_failure(user):
+    """Count a wrong code on the user; True when this error has just reached the limit."""
     count, expires = _user_failures(user)
     if not count:
         expires = time.time() + fmc_setting("MFA_USER_FAILURE_SECONDS")
     left = int(expires - time.time())
-    if left >= 1:
-        # La scadenza resta quella del primo errore: gli errori non allungano la finestra.
-        cache.set(user_failures_key(user), {"count": count + 1, "expires": expires}, left)
+    if left < 1:
+        return False
+    # La scadenza resta quella del primo errore: gli errori non allungano la finestra.
+    cache.set(user_failures_key(user), {"count": count + 1, "expires": expires}, left)
+    return count + 1 == fmc_setting("MFA_USER_MAX_FAILURES")
 
 
 def count_failure(token, user):
-    """Count a wrong code on the ticket and on the user; after TICKET_MAX_FAILURES the ticket is gone."""
+    """Count a wrong code on the ticket and on the user; after TICKET_MAX_FAILURES the ticket is gone.
+
+    Returns True when the error has just reached the per-user limit: the caller sends
+    `mfa_user_locked`, inside its transaction."""
     # Leggi e riscrivi non è atomico: chi chiama tiene bloccata la riga dell'utente del ticket
     # (`locked_ticket_user`), così due richieste insieme non contano un errore solo.
-    _count_user_failure(user)
+    locked = _count_user_failure(user)
     key = _ticket_key(token)
     data = cache.get(key)
     if data is None:
-        return
+        return locked
     data["failures"] += 1
     left = int(data["expires"] - time.time())
     if data["failures"] >= TICKET_MAX_FAILURES or left < 1:
         cache.delete(key)
     else:
         cache.set(key, data, left)  # gli errori non allungano la vita del ticket
+    return locked
 
 
 def locked_ticket_user(token, purpose):

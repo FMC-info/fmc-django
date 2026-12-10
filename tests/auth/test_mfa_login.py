@@ -137,6 +137,36 @@ class MfaLoginTests(TestCase):
         # I rifiuti per limite non contano: il contatore resta fermo.
         self.assertEqual(cache.get(mfa.user_failures_key(self.user))["count"], USER_MAX_FAILURES)
 
+    def test_reaching_the_user_limit_sends_mfa_user_locked_once(self):
+        self.with_totp()
+        recorder = Recorder(self, signals.mfa_user_locked)
+        self.wrong_on_new_tickets(USER_MAX_FAILURES - 1)
+        self.assertEqual(recorder.calls, [])
+        # L'errore che raggiunge il limite manda il segnale, con la richiesta e l'utente.
+        self.wrong_on_new_tickets(1)
+        self.assertEqual(len(recorder.calls), 1)
+        self.assertEqual(recorder.calls[0]["user"], self.user)
+        self.assertIsNotNone(recorder.calls[0]["request"])
+        # I tentativi rifiutati con 429 non lo ripetono.
+        ticket = mfa.issue_ticket(self.user, mfa.VERIFY)
+        self.post("/api/auth/mfa/verify/", {"ticket": ticket, "method": "totp", "code": "000000"})
+        self.assertEqual(len(recorder.calls), 1)
+
+    def test_mfa_user_locked_is_inside_the_transaction(self):
+        # L01: il segnale parte con send() dentro la transazione, come gli altri della doppia chiave:
+        # un errore del receiver del log arriva alla vista e non passa in silenzio.
+        self.with_totp()
+        self.wrong_on_new_tickets(USER_MAX_FAILURES - 1)
+
+        def broken(sender, **kwargs):
+            raise RuntimeError("log down")
+
+        signals.mfa_user_locked.connect(broken)
+        self.addCleanup(signals.mfa_user_locked.disconnect, broken)
+        ticket = mfa.issue_ticket(self.user, mfa.VERIFY)
+        with self.assertRaises(RuntimeError):
+            self.post("/api/auth/mfa/verify/", {"ticket": ticket, "method": "totp", "code": "000000"})
+
     def test_user_limit_ends_with_its_fixed_window(self):
         self.with_totp()
         codes = mfa.new_backup_codes(self.user)

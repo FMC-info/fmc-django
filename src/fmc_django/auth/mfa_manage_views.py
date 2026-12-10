@@ -100,12 +100,13 @@ class _SetupView(APIView):
         user, self.ticket_data = mfa.locked_ticket_user(ticket, mfa.SETUP)
         return user, ticket
 
-    def close_ticket(self, user, ticket, ok):
+    def close_ticket(self, request, user, ticket, ok):
         """Inside the lock: a wrong answer counts; a right one uses the ticket (False if already used)."""
         if ticket is None:
             return True
         if not ok:
-            mfa.count_failure(ticket, user)
+            if mfa.count_failure(ticket, user):
+                signals.mfa_user_locked.send(type(self), request=request, user=user)
             return True
         if not mfa.consume_ticket(ticket):
             return False
@@ -142,7 +143,7 @@ class TotpConfirmView(_SetupView):
             if ticket is not None and mfa.user_blocked(user):
                 return too_many()
             ok = mfa.TOTP in mfa.allowed_methods(user) and mfa.verify_totp(user, values["code"], confirmed=False)
-            if not self.close_ticket(user, ticket, ok):
+            if not self.close_ticket(request, user, ticket, ok):
                 return expired()
             # Metodo e codici insieme: se i codici falliscono, il metodo non resta senza recupero.
             codes = self.first_codes(user) if ok else []
@@ -184,7 +185,7 @@ class PasskeyRegisterView(_SetupView):
             row = None
             if mfa.PASSKEY in mfa.allowed_methods(user):
                 row = mfa.register_passkey(user, values["credential"], values["name"], mfa.register_ident(user, ticket))
-            if not self.close_ticket(user, ticket, row is not None):
+            if not self.close_ticket(request, user, ticket, row is not None):
                 return expired()
             codes = self.first_codes(user) if row is not None else []
             if row is not None:

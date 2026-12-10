@@ -92,8 +92,8 @@ class MfaVerifyView(_TicketView):
                 return expired()
             if ok:
                 mfa.clear_user_failures(user)
-            else:
-                mfa.count_failure(ticket, user)
+            elif mfa.count_failure(ticket, user):
+                signals.mfa_user_locked.send(type(self), request=request, user=user)
         if not ok:
             signals.mfa_failed.send(type(self), request=request, user=user, method=method)
             return Response({"detail": CODE_ERROR}, status=status.HTTP_400_BAD_REQUEST)

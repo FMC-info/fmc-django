@@ -361,6 +361,14 @@ class MfaSetupByTicketTests(MfaTestCase):
         with mock.patch("fmc_django.auth.mfa.time", later):
             self.assertFalse(mfa.user_blocked(self.user))
 
+    def test_reaching_the_limit_on_setup_tickets_sends_mfa_user_locked(self):
+        recorder = Recorder(self, signals.mfa_user_locked)
+        self.wrong_on_new_setup_tickets(9)
+        self.assertEqual(recorder.calls, [])
+        self.wrong_on_new_setup_tickets(1)
+        self.assertEqual(len(recorder.calls), 1)
+        self.assertEqual(recorder.calls[0]["user"], self.user)
+
     def test_user_limit_blocks_the_passkey_registration_with_ticket(self):
         self.wrong_on_new_setup_tickets(10)
         ticket = mfa.issue_ticket(self.user, mfa.SETUP)
