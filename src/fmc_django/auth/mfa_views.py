@@ -44,6 +44,11 @@ def expired():
     return Response({"detail": TICKET_ERROR}, status=status.HTTP_400_BAD_REQUEST)
 
 
+def too_many():
+    """The per-user limit of wrong codes is reached (429: the frontend shows `detail` for any error)."""
+    return Response({"detail": mfa.TOO_MANY_ATTEMPTS}, status=status.HTTP_429_TOO_MANY_REQUESTS)
+
+
 class _TicketView(APIView):
     authentication_classes = [CsrfEnforcedSessionAuthentication]
     permission_classes = [AllowAny]
@@ -78,11 +83,17 @@ class MfaVerifyView(_TicketView):
             user, data = mfa.locked_ticket_user(ticket, mfa.VERIFY)
             if user is None:
                 return expired()
+            # Oltre il limite per utente anche il codice giusto si rifiuta, senza consumare il ticket
+            # né contare un errore in più.
+            if mfa.user_blocked(user):
+                return too_many()
             ok = self.check(user, method, values, ticket)
             if ok and not mfa.consume_ticket(ticket):
                 return expired()
-            if not ok:
-                mfa.count_failure(ticket)
+            if ok:
+                mfa.clear_user_failures(user)
+            else:
+                mfa.count_failure(ticket, user)
         if not ok:
             signals.mfa_failed.send(type(self), request=request, user=user, method=method)
             return Response({"detail": CODE_ERROR}, status=status.HTTP_400_BAD_REQUEST)

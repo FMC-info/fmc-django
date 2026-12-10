@@ -1,5 +1,6 @@
 """Second factor of the user (AU02, AU03): status, app code, passkeys, backup codes, setup by ticket."""
 
+import time
 from contextlib import contextmanager
 from io import StringIO
 from unittest import mock
@@ -337,6 +338,50 @@ class MfaSetupByTicketTests(MfaTestCase):
             self.post("totp/confirm/", {"ticket": ticket, "code": "000000"})
         self.assertIsNone(mfa.read_ticket(ticket))
         self.assertFalse(self.logged_in())
+
+    def wrong_on_new_setup_tickets(self, count):
+        for _ in range(count):
+            ticket = mfa.issue_ticket(self.user, mfa.SETUP)
+            self.post("totp/setup/", {"ticket": ticket})
+            self.assertEqual(self.post("totp/confirm/", {"ticket": ticket, "code": "000000"}).status_code, 400)
+
+    def test_user_limit_blocks_the_totp_confirmation_across_tickets(self):
+        self.wrong_on_new_setup_tickets(10)
+        ticket = mfa.issue_ticket(self.user, mfa.SETUP)
+        self.post("totp/setup/", {"ticket": ticket})
+        code = current_code(TotpDevice.objects.get(user=self.user))
+        response = self.post("totp/confirm/", {"ticket": ticket, "code": code})
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(response.json()["detail"], str(mfa.TOO_MANY_ATTEMPTS))
+        self.assertFalse(self.logged_in())
+        self.assertEqual(mfa.registered_methods(self.user), [])
+        # Il ticket non è consumato né contato: finita la finestra si può riprovare.
+        self.assertEqual(mfa.read_ticket(ticket)["failures"], 0)
+        later = mock.Mock(time=lambda: time.time() + 3601)
+        with mock.patch("fmc_django.auth.mfa.time", later):
+            self.assertFalse(mfa.user_blocked(self.user))
+
+    def test_user_limit_blocks_the_passkey_registration_with_ticket(self):
+        self.wrong_on_new_setup_tickets(10)
+        ticket = mfa.issue_ticket(self.user, mfa.SETUP)
+        _key, _options, response = self.register_passkey(ticket=ticket)
+        self.assertEqual(response.status_code, 429)
+        self.assertFalse(WebAuthnCredential.objects.exists())
+        self.assertFalse(self.logged_in())
+
+    @override_settings(MFA_REQUIRED_USERS=False)
+    def test_user_limit_does_not_block_a_logged_user(self):
+        self.wrong_on_new_setup_tickets(10)
+        self.sign_in()  # senza obbligo il login con la sola password apre la sessione
+        self.post("totp/setup/")
+        code = current_code(TotpDevice.objects.get(user=self.user))
+        self.assertEqual(self.post("totp/confirm/", {"code": code}).status_code, 200)
+
+    def test_success_by_ticket_resets_the_user_counter(self):
+        self.wrong_on_new_setup_tickets(3)
+        _body, confirm = self.setup_totp(ticket=self.ticket())
+        self.assertEqual(confirm.status_code, 200)
+        self.assertIsNone(cache.get(mfa.user_failures_key(self.user)))
 
     def test_ticket_cannot_read_or_remove(self):
         ticket = self.ticket()

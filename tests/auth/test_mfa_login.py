@@ -1,5 +1,6 @@
 """Second step of the login (AU02, AU03): ticket from the password, then code, backup code or passkey."""
 
+import time
 from unittest import mock
 
 from cryptography.fernet import Fernet
@@ -19,6 +20,9 @@ from .test_mfa import current_code
 from .test_views import Recorder
 
 PASSWORD = "x-long-password-1"
+# Default del pacchetto: se cambiano, questi test devono accorgersene.
+USER_MAX_FAILURES = 10
+USER_FAILURE_SECONDS = 3600
 SETTINGS = {
     "MFA_TOTP_ACT": True,
     "MFA_PASSKEY_ACT": True,
@@ -105,6 +109,82 @@ class MfaLoginTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()["detail"], str(TICKET_ERROR))
         self.assertFalse(self.logged_in())
+
+    def wrong_on_new_tickets(self, count):
+        """One wrong code on each of `count` different tickets: the per-ticket limit never triggers."""
+        for _ in range(count):
+            ticket = mfa.issue_ticket(self.user, mfa.VERIFY)
+            response = self.post("/api/auth/mfa/verify/", {"ticket": ticket, "method": "totp", "code": "000000"})
+            self.assertEqual(response.status_code, 400)
+
+    def test_user_limit_blocks_across_tickets_even_with_the_right_code(self):
+        device = self.with_totp()
+        self.wrong_on_new_tickets(USER_MAX_FAILURES)
+        recorder = Recorder(self, signals.mfa_failed)
+        ticket = mfa.issue_ticket(self.user, mfa.VERIFY)
+        data = {"ticket": ticket, "method": "totp", "code": current_code(device)}
+        response = self.post("/api/auth/mfa/verify/", data)
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(response.json()["detail"], str(mfa.TOO_MANY_ATTEMPTS))
+        self.assertFalse(self.logged_in())
+        # Il rifiuto per limite non consuma il ticket e non conta come errore in più.
+        self.assertIsNotNone(mfa.read_ticket(ticket, mfa.VERIFY))
+        self.assertEqual(mfa.read_ticket(ticket)["failures"], 0)
+        self.assertEqual(recorder.calls, [])
+        self.assertEqual(self.post("/api/auth/mfa/verify/", data).status_code, 429)
+
+    def test_user_limit_ends_with_its_fixed_window(self):
+        self.with_totp()
+        codes = mfa.new_backup_codes(self.user)
+        self.wrong_on_new_tickets(USER_MAX_FAILURES)
+        ticket = mfa.issue_ticket(self.user, mfa.VERIFY)
+        blocked = self.post("/api/auth/mfa/verify/", {"ticket": ticket, "method": "backup", "code": codes[0]})
+        self.assertEqual(blocked.status_code, 429)
+        # Orologio finto solo nel modulo: la cache continua a usare quello vero.
+        later = mock.Mock(time=lambda: time.time() + USER_FAILURE_SECONDS + 1)
+        with mock.patch("fmc_django.auth.mfa.time", later):
+            ticket = mfa.issue_ticket(self.user, mfa.VERIFY)
+            data = {"ticket": ticket, "method": "backup", "code": codes[0]}
+            self.assertEqual(self.post("/api/auth/mfa/verify/", data).status_code, 204)
+        self.assertTrue(self.logged_in())
+
+    def test_window_is_fixed_from_the_first_error(self):
+        self.with_totp()
+        self.wrong_on_new_tickets(1)
+        key = mfa.user_failures_key(self.user)
+        first = cache.get(key)["expires"]
+        self.wrong_on_new_tickets(2)
+        self.assertEqual(cache.get(key)["expires"], first)
+        self.assertEqual(cache.get(key)["count"], 3)
+
+    def test_custom_limit_from_settings(self):
+        device = self.with_totp()
+        with override_settings(MFA_USER_MAX_FAILURES=2):
+            self.wrong_on_new_tickets(2)
+            ticket = mfa.issue_ticket(self.user, mfa.VERIFY)
+            data = {"ticket": ticket, "method": "totp", "code": current_code(device)}
+            self.assertEqual(self.post("/api/auth/mfa/verify/", data).status_code, 429)
+
+    def test_success_resets_the_user_counter(self):
+        device = self.with_totp()
+        self.wrong_on_new_tickets(USER_MAX_FAILURES - 1)
+        ticket = mfa.issue_ticket(self.user, mfa.VERIFY)
+        data = {"ticket": ticket, "method": "totp", "code": current_code(device)}
+        self.assertEqual(self.post("/api/auth/mfa/verify/", data).status_code, 204)
+        self.assertIsNone(cache.get(mfa.user_failures_key(self.user)))
+
+    def test_counter_key_uses_the_user_id_not_the_email(self):
+        self.with_totp()
+        self.wrong_on_new_tickets(1)
+        self.assertEqual(mfa.user_failures_key(self.user), f"fmc_mfa_user_failures:{self.user.pk}")
+        self.assertNotIn("example.it", mfa.user_failures_key(self.user))
+        self.assertEqual(cache.get(f"fmc_mfa_user_failures:{self.user.pk}")["count"], 1)
+
+    def test_other_users_are_not_blocked(self):
+        self.with_totp()
+        self.wrong_on_new_tickets(USER_MAX_FAILURES)
+        other = get_user_model().objects.create_user(username="b@example.it", password=PASSWORD)
+        self.assertFalse(mfa.user_blocked(other))
 
     def test_backup_code_opens_the_session(self):
         self.with_totp()

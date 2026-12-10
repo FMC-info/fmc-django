@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: fmc-django\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-06 17:02+0100\n"
+"POT-Creation-Date: 2026-12-10 21:20+0100\n"
 "Language: it\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -12,6 +12,9 @@ msgstr ""
 
 msgid "Authentication"
 msgstr "Autenticazione"
+
+msgid "Too many attempts: try again later."
+msgstr "Troppi tentativi: riprova più tardi."
 
 msgid "This method is not available for your account."
 msgstr "Questo metodo non è disponibile per il tuo account."

@@ -5,13 +5,26 @@ i destinatari delle notifiche, la simulazione degli invii. Ciò che serve per av
 (SECRET_KEY, database, mail sistemistica) resta nel .env.
 """
 
-from django.core.validators import MaxValueValidator, MinValueValidator
+from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.utils.translation import gettext_lazy as _
 
 from fmc_django.common.fields import EncryptedTextField
 
 SINGLETON_PK = 1
+# Solo le porte di invio (SMTP, SMTPS, submission, alternativa): una porta qualsiasi
+# farebbe aprire connessioni verso servizi che non sono posta.
+SMTP_PORTS = (25, 465, 587, 2525)
+
+
+def validate_smtp_port(value):
+    """Allow only the standard SMTP ports (checked when saving through forms and the API)."""
+    if value not in SMTP_PORTS:
+        raise ValidationError(
+            _("Allowed SMTP ports: %(ports)s."),
+            code="invalid_smtp_port",
+            params={"ports": ", ".join(str(port) for port in SMTP_PORTS)},
+        )
 
 
 class AppSettings(models.Model):
@@ -19,9 +32,7 @@ class AppSettings(models.Model):
     gdpr_sensitive_fields = ["mail_username", "mail_from_email", "notify_recipients"]
 
     mail_host = models.CharField(_("SMTP host"), max_length=200, blank=True, default="")
-    mail_port = models.PositiveIntegerField(
-        _("SMTP port"), default=587, validators=[MinValueValidator(1), MaxValueValidator(65535)]
-    )
+    mail_port = models.PositiveIntegerField(_("SMTP port"), default=587, validators=[validate_smtp_port])
     mail_username = models.CharField(_("SMTP user"), max_length=200, blank=True, default="")
     mail_password = EncryptedTextField(_("SMTP password"), blank=True, default="")
     mail_use_tls = models.BooleanField(_("Use STARTTLS"), default=True)

@@ -4,6 +4,7 @@ from io import StringIO
 
 from cryptography.fernet import Fernet
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.db import connection
 from django.test import TestCase, override_settings
@@ -107,6 +108,24 @@ class AppSettingsApiTests(TestCase):
 
     def test_port_must_be_a_real_port(self):
         self.assertEqual(self.client.patch(URL, {"mail_port": 70000}, format="json").status_code, 400)
+
+    def test_port_only_among_the_smtp_ones(self):
+        for port in (1, 80, 143, 2526, 65535):
+            response = self.client.patch(URL, {"mail_port": port}, format="json")
+            self.assertEqual(response.status_code, 400, port)
+            self.assertIn("mail_port", response.json())
+        for port in (25, 465, 587, 2525):
+            self.assertEqual(self.client.patch(URL, {"mail_port": port}, format="json").status_code, 200, port)
+
+    def test_model_refuses_a_port_that_is_not_smtp(self):
+        row = get_settings()
+        row.mail_port = 8025
+        with self.assertRaises(ValidationError) as caught:
+            row.full_clean()
+        self.assertIn("mail_port", caught.exception.message_dict)
+        for port in (25, 465, 587, 2525):
+            row.mail_port = port
+            row.full_clean()
 
     def test_recipients_must_be_emails(self):
         bad = self.client.patch(URL, {"notify_recipients": "a@example.it\nnot-an-email"}, format="json")

@@ -25,7 +25,7 @@ from rest_framework.views import APIView
 from fmc_django.common.permissions import IsClient
 
 from . import mfa, signals
-from .mfa_views import CODE_ERROR, expired, ticket_user
+from .mfa_views import CODE_ERROR, expired, ticket_user, too_many
 from .models import TotpDevice, WebAuthnCredential
 from .throttling import MfaVerifyThrottle
 from .views import CsrfEnforcedSessionAuthentication
@@ -100,14 +100,17 @@ class _SetupView(APIView):
         user, self.ticket_data = mfa.locked_ticket_user(ticket, mfa.SETUP)
         return user, ticket
 
-    def close_ticket(self, ticket, ok):
+    def close_ticket(self, user, ticket, ok):
         """Inside the lock: a wrong answer counts; a right one uses the ticket (False if already used)."""
         if ticket is None:
             return True
         if not ok:
-            mfa.count_failure(ticket)
+            mfa.count_failure(ticket, user)
             return True
-        return mfa.consume_ticket(ticket)
+        if not mfa.consume_ticket(ticket):
+            return False
+        mfa.clear_user_failures(user)
+        return True
 
 
 class TotpSetupView(_SetupView):
@@ -136,8 +139,10 @@ class TotpConfirmView(_SetupView):
             user, ticket = self.locked(request, values)
             if user is None:
                 return expired()
+            if ticket is not None and mfa.user_blocked(user):
+                return too_many()
             ok = mfa.TOTP in mfa.allowed_methods(user) and mfa.verify_totp(user, values["code"], confirmed=False)
-            if not self.close_ticket(ticket, ok):
+            if not self.close_ticket(user, ticket, ok):
                 return expired()
             # Metodo e codici insieme: se i codici falliscono, il metodo non resta senza recupero.
             codes = self.first_codes(user) if ok else []
@@ -174,10 +179,12 @@ class PasskeyRegisterView(_SetupView):
             user, ticket = self.locked(request, values)
             if user is None:
                 return expired()
+            if ticket is not None and mfa.user_blocked(user):
+                return too_many()
             row = None
             if mfa.PASSKEY in mfa.allowed_methods(user):
                 row = mfa.register_passkey(user, values["credential"], values["name"], mfa.register_ident(user, ticket))
-            if not self.close_ticket(ticket, row is not None):
+            if not self.close_ticket(user, ticket, row is not None):
                 return expired()
             codes = self.first_codes(user) if row is not None else []
             if row is not None:

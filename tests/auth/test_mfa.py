@@ -160,14 +160,14 @@ class MfaRulesTests(TestCase):
         self.assertFalse(mfa.consume_ticket(token))
         token = mfa.issue_ticket(self.user, mfa.VERIFY)
         for _ in range(mfa.TICKET_MAX_FAILURES):
-            mfa.count_failure(token)
+            mfa.count_failure(token, self.user)
         self.assertIsNone(mfa.read_ticket(token))
 
     def test_failures_do_not_extend_the_ticket(self):
         cache.clear()
         token = mfa.issue_ticket(self.user, mfa.VERIFY)
         with mock.patch("fmc_django.auth.mfa.time.time", return_value=time.time() + mfa.TICKET_SECONDS):
-            mfa.count_failure(token)
+            mfa.count_failure(token, self.user)
         self.assertIsNone(mfa.read_ticket(token))
 
     def test_challenge_is_kept_and_usable_once(self):

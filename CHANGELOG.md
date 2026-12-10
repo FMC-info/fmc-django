@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.2 (non pubblicata)
+- Sicurezza, doppia chiave: limite per utente sui codici sbagliati, che somma gli errori di tutti i ticket (prima il limite era solo per ticket, e chi aveva la password poteva provare circa 50 codici all'ora). Contatore nella cache con l'id dell'utente (mai l'email), finestra fissa dal primo errore: `MFA_USER_MAX_FAILURES` (default 10) e `MFA_USER_FAILURE_SECONDS` (default 3600). Oltre il limite il secondo passo e la conferma della configurazione con il ticket rispondono 429 «Too many attempts: try again later.» anche con il codice giusto, senza consumare il ticket; un accesso riuscito azzera il contatore. `count_failure(token, user)` ha un argomento in più. Il contatore è letto e riscritto sotto il blocco della riga dell'utente: serve un database con `select_for_update` reale (PostgreSQL).
+- Nuovo controllo `fmc_auth.W002` (tag `database`): avvisa quando `MFA_TOTP_ACT` o `MFA_PASSKEY_ACT` è spento ma ci sono utenti con quel metodo, con il numero di utenti (entrano con la sola password).
+- Impostazioni: porta SMTP ammessa solo fra 25, 465, 587 e 2525 (modello e API, errore sotto `mail_port`); migrazione `0004_smtp_port_choices`, solo `AlterField`. Una riga già salvata con un'altra porta resta leggibile, ma non si salva finché non si cambia la porta.
+- README: impostazioni del limite per utente, W002 e comandi di sviluppo uguali su Windows e Linux.
+
 ## 0.3.1 (2026-12-08)
 - Doppia chiave: i segnali del log (`mfa_method_added`, `mfa_method_removed`, `mfa_backup_codes_renewed`, `mfa_reset` del comando `reset_mfa`) partono dentro la transazione della modifica (L01). Se il receiver del progetto che scrive il log fallisce, metodo, codici di riserva o sblocco tornano come prima, invece di restare senza la loro riga. Chi monta lo sblocco dello staff con `mfa.remove_all()` mette anche il segnale `mfa_reset` nella stessa `transaction.atomic()`.
 - Password: nuovo segnale `password_changed_log` (`user`), inviato con `send()` dentro la transazione del cambio e del reset (L01): se il log fallisce, la password non cambia. `password_changed` resta per l'email, dopo il commit con `send_robust()`. Compatibile: un progetto che non cambia continua a loggare da `password_changed`, fuori dalla transazione come prima; per avere L01 sposta il receiver del log su `password_changed_log`.

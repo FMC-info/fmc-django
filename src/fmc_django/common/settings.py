@@ -39,6 +39,10 @@ DEFAULTS = {
     "MFA_PASSKEY_RP_ID": "",
     "MFA_PASSKEY_RP_NAME": "",
     "MFA_PASSKEY_ORIGINS": (),
+    # Errori di codice per utente, su tutti i ticket: oltre il limite il secondo passo si rifiuta
+    # fino alla fine della finestra (fissa dal primo errore, in secondi).
+    "MFA_USER_MAX_FAILURES": 10,
+    "MFA_USER_FAILURE_SECONDS": 3600,
     # Nome mostrato nell'app del codice (issuer dell'URI otpauth://).
     "MFA_TOTP_ISSUER": "",
 }

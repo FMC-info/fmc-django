@@ -6,7 +6,8 @@ Indice:
 - codici di riserva: `new_backup_codes()`, `use_backup_code()`, `drop_backup_codes_if_unused()`,
   e `remove_all()` per lo sblocco dello staff;
 - ticket del secondo passo: `issue_ticket()`, `read_ticket()`, `locked_ticket_user()`,
-  `consume_ticket()`, `count_failure()`, `ticket_ident()`;
+  `consume_ticket()`, `count_failure()`, `ticket_ident()`; limite per utente su tutti i ticket:
+  `user_blocked()`, `clear_user_failures()`;
 - passkey: `passkey_config()`, `passkey_register_options()`, `register_passkey()`,
   `passkey_login_options()`, `verify_passkey()`, con le sfide di `remember_challenge()`/`pop_challenge()`.
 
@@ -24,6 +25,7 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.utils import timezone
+from django.utils.translation import gettext_lazy as _
 from django_otp.oath import TOTP as OathTotp
 from webauthn import (
     generate_authentication_options,
@@ -52,6 +54,7 @@ METHODS = (TOTP, PASSKEY)
 # Il ticket vale 3 minuti e per pochi tentativi: chi ha la password non prova i codici all'infinito.
 TICKET_SECONDS = 180
 TICKET_MAX_FAILURES = 5
+TOO_MANY_ATTEMPTS = _("Too many attempts: try again later.")
 CHALLENGE_SECONDS = 300
 BACKUP_CODES = 10
 # Telefono, PC, chiave fisica e qualche riserva: oltre, solo righe inutili nella tabella.
@@ -274,10 +277,44 @@ def consume_ticket(token):
     return bool(cache.delete(_ticket_key(token)))
 
 
-def count_failure(token):
-    """Count a wrong code; after TICKET_MAX_FAILURES the ticket is gone and the login restarts."""
+def user_failures_key(user):
+    # Solo l'id: l'email non deve finire nella tabella della cache.
+    return f"fmc_mfa_user_failures:{user.pk}"
+
+
+def _user_failures(user):
+    """(count, expires) of the user's window, or (0, 0) when none is open."""
+    data = cache.get(user_failures_key(user))
+    if data is None or data["expires"] <= time.time():
+        return 0, 0
+    return data["count"], data["expires"]
+
+
+def user_blocked(user):
+    """True when the user reached MFA_USER_MAX_FAILURES wrong codes in the current window."""
+    return _user_failures(user)[0] >= fmc_setting("MFA_USER_MAX_FAILURES")
+
+
+def clear_user_failures(user):
+    """A successful second step starts the user's count over."""
+    cache.delete(user_failures_key(user))
+
+
+def _count_user_failure(user):
+    count, expires = _user_failures(user)
+    if not count:
+        expires = time.time() + fmc_setting("MFA_USER_FAILURE_SECONDS")
+    left = int(expires - time.time())
+    if left >= 1:
+        # La scadenza resta quella del primo errore: gli errori non allungano la finestra.
+        cache.set(user_failures_key(user), {"count": count + 1, "expires": expires}, left)
+
+
+def count_failure(token, user):
+    """Count a wrong code on the ticket and on the user; after TICKET_MAX_FAILURES the ticket is gone."""
     # Leggi e riscrivi non è atomico: chi chiama tiene bloccata la riga dell'utente del ticket
     # (`locked_ticket_user`), così due richieste insieme non contano un errore solo.
+    _count_user_failure(user)
     key = _ticket_key(token)
     data = cache.get(key)
     if data is None:

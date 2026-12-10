@@ -4,7 +4,7 @@ Un metodo spento non chiede niente; acceso, si ferma con un errore chiaro se man
 serve: il codice da app la chiave di cifratura (D38), la passkey dominio e indirizzi.
 """
 
-from django.core.checks import Error, Warning, register
+from django.core.checks import Error, Tags, Warning, register
 from django.core.exceptions import ImproperlyConfigured
 
 from fmc_django.common.fields import encryption_available
@@ -67,3 +67,31 @@ def check_mfa_settings(app_configs, **kwargs):
             )
         )
     return errors
+
+
+@register(Tags.database)
+def check_methods_switched_off(app_configs, databases=None, **kwargs):
+    """W002: a method is off but users have it configured; they now enter with the password only."""
+    # Gira solo con il tag database: interroga le tabelle, che all'avvio possono non esserci ancora.
+    if not databases:
+        return []
+    from .models import TotpDevice, WebAuthnCredential
+
+    off = []
+    if not fmc_setting("MFA_TOTP_ACT"):
+        off.append(("MFA_TOTP_ACT", "authenticator app", TotpDevice.objects.filter(confirmed=True)))
+    if not fmc_setting("MFA_PASSKEY_ACT"):
+        off.append(("MFA_PASSKEY_ACT", "passkey", WebAuthnCredential.objects.all()))
+    warnings = []
+    for setting, label, queryset in off:
+        users = queryset.values("user").distinct().count()
+        if users:
+            warnings.append(
+                Warning(
+                    f"{setting} is off but {users} user(s) have configured the {label}: "
+                    "those who have only that method enter with the password alone.",
+                    hint=f"Switch {setting} on again, or accept that they enter without the second factor.",
+                    id="fmc_auth.W002",
+                )
+            )
+    return warnings
