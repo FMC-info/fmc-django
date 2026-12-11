@@ -28,7 +28,7 @@ La doppia chiave è spenta finché il `.env` non accende `MFA_TOTP_ACT` (serve a
 
 | fmc-django | Python | Django | Django REST framework |
 |---|---|---|---|
-| 0.x | 3.13 - 3.14 | 6.0 | 3.17 |
+| 0.x | 3.13 - 3.14 | 6.0 | 3.17 - 3.18 (dalla 0.3.4) |
 
 ## Sviluppo
 
