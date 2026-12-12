@@ -45,6 +45,15 @@ DEFAULTS = {
     "MFA_USER_FAILURE_SECONDS": 3600,
     # Nome mostrato nell'app del codice (issuer dell'URI otpauth://).
     "MFA_TOTP_ISSUER": "",
+    # Indirizzi e coordinate (fmc_django.common.integrations.geocoding): interruttore spento di default (E05);
+    # il progetto lo accende dal .env. Il fornitore è `photon`, l'unico che c'è.
+    "GEOCODER_ACT": False,
+    "GEOCODER_DRIVER": "photon",
+    "GEOCODER_URL": "",
+    # Secondi di attesa per la connessione e per ogni lettura.
+    "GEOCODER_TIMEOUT": 3,
+    # Codice (es. "SYSEX04S") della riga che scrive un guasto del servizio; None: SYS + EX + 04 + S.
+    "FMC_GEOCODER_LOG_CODE": None,
 }
 
 

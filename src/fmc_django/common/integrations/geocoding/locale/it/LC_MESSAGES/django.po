@@ -1,0 +1,24 @@
+# Traduzione italiana di fmc_django.common.integrations.geocoding.
+msgid ""
+msgstr ""
+"Project-Id-Version: fmc-django\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-12 12:00+0100\n"
+"Language: it\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "Address service"
+msgstr "Servizio indirizzi"
+
+msgid "Address service not available, try again."
+msgstr "Servizio indirizzi non disponibile, riprova."
+
+msgid "Address not found: check street, postal code and city."
+msgstr "Indirizzo non trovato: controlla via, CAP e città."
+
+#, python-format
+msgid "Address service failed: %(reason)s (HTTP status %(status)s, 0 means no answer)"
+msgstr "Servizio indirizzi in errore: %(reason)s (stato HTTP %(status)s, 0 se non ha risposto)"

@@ -31,6 +31,7 @@ INSTALLED_APPS = [
     "fmc_django.system.log",
     "fmc_django.auth",
     "fmc_django.system.settings",
+    "fmc_django.common.integrations.geocoding",
     "tests",
 ]
 ROOT_URLCONF = "tests.urls"
