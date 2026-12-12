@@ -1,5 +1,7 @@
 """Models used only by the package tests: one record with every kind of field the log handles."""
 
+import uuid
+
 from django.conf import settings
 from django.contrib.auth.models import Group, Permission
 from django.db import models
@@ -72,6 +74,66 @@ class Credential(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class Rating(models.IntegerChoices):
+    LOW = 1, "Low"
+    HIGH = 2, "High"
+
+
+class SmallRef(models.Model):
+    """A model with a SmallAutoField key: its column is narrower than the default one."""
+
+    id = models.SmallAutoField(primary_key=True)
+    name = models.CharField(max_length=40, blank=True)
+
+    def __str__(self):
+        return self.name
+
+
+class UuidRef(models.Model):
+    """A model with a UUID key."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4)
+    name = models.CharField(max_length=40, blank=True)
+
+    def __str__(self):
+        return self.name
+
+
+class Parcel(models.Model):
+    """One column of every type the list filters (common.filters) convert: the tests filter this model."""
+
+    label = models.CharField(max_length=40, blank=True)
+    note = models.TextField(blank=True)
+    flag = models.BooleanField(default=False)
+    small = models.SmallIntegerField(null=True, blank=True)
+    positive_small = models.PositiveSmallIntegerField(null=True, blank=True)
+    number = models.IntegerField(null=True, blank=True)
+    positive = models.PositiveIntegerField(null=True, blank=True)
+    big = models.BigIntegerField(null=True, blank=True)
+    positive_big = models.PositiveBigIntegerField(null=True, blank=True)
+    year = models.IntegerField(null=True, blank=True)
+    amount = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
+    ratio = models.FloatField(null=True, blank=True)
+    day = models.DateField(null=True, blank=True)
+    moment = models.DateTimeField(null=True, blank=True)
+    clock = models.TimeField(null=True, blank=True)
+    span = models.DurationField(null=True, blank=True)
+    uid = models.UUIDField(null=True, blank=True)
+    address = models.GenericIPAddressField(null=True, blank=True)
+    address_v4 = models.GenericIPAddressField(protocol="IPv4", null=True, blank=True)
+    kind = models.CharField(max_length=10, choices=[("a", "A"), ("b", "B")], blank=True)
+    grouped = models.CharField(max_length=10, choices=[("Group", [("x", "X"), ("y", "Y")]), ("z", "Z")], blank=True)
+    rating = models.IntegerField(choices=Rating.choices, null=True, blank=True)
+    folder = models.ForeignKey(Folder, null=True, blank=True, on_delete=models.SET_NULL, related_name="parcels")
+    small_ref = models.ForeignKey(SmallRef, null=True, blank=True, on_delete=models.SET_NULL, related_name="parcels")
+    uuid_ref = models.ForeignKey(UuidRef, null=True, blank=True, on_delete=models.SET_NULL, related_name="parcels")
+    parent = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="children")
+    tags = models.ManyToManyField(Tag, blank=True, related_name="parcels")
+
+    def __str__(self):
+        return self.label
 
 
 class EmailUser(AbstractEmailUser):
