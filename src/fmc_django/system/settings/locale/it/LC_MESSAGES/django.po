@@ -72,3 +72,11 @@ msgstr ""
 
 msgid "updated at"
 msgstr "modificato il"
+
+#, python-format
+msgid ""
+"Encryption key rotated: %(rotated)s secrets re-encrypted, %(unreadable)s "
+"unreadable"
+msgstr ""
+"Chiave di cifratura ruotata: %(rotated)s segreti cifrati di nuovo, "
+"%(unreadable)s illeggibili"

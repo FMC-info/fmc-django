@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fmc-django"
-version = "0.3.4"
+version = "0.4.0"
 description = "Codice comune dei progetti Django di FMC-info: basi, permessi, log di audit, autenticazione, impostazioni."
 readme = "README.md"
 # Tutti i diritti riservati: pubblico solo perché le build non abbiano bisogno di credenziali (K04).

@@ -3,6 +3,7 @@
 The project mounts `fmc_django.system.log.urls` under its management prefix (e.g.
 `/api/manage/system/`). Pagination and authentication come from the project's REST_FRAMEWORK
 (set DEFAULT_PAGINATION_CLASS, D19); a project that needs more subclasses LogViewSet.
+Each row also has `message`, a readable sentence in the language of the request (see messages.py).
 """
 
 from datetime import datetime, time, timedelta
@@ -15,6 +16,7 @@ from rest_framework import serializers, viewsets
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import BasePermission
 
+from .messages import describe_row
 from .models import Log
 
 
@@ -28,6 +30,8 @@ class IsStaffOrSuperuser(BasePermission):
 
 class LogSerializer(serializers.ModelSerializer):
     type_display = serializers.CharField(source="get_type_display", read_only=True)
+    # Frase composta alla lettura nella lingua attiva: non è salvata e non cambia summary.
+    message = serializers.SerializerMethodField()
 
     class Meta:
         model = Log
@@ -42,12 +46,16 @@ class LogSerializer(serializers.ModelSerializer):
             "object_id",
             "action",
             "summary",
+            "message",
             "detail",
             "created_by",
             "created_by_name",
             "created_at",
         ]
         read_only_fields = fields
+
+    def get_message(self, obj) -> str:
+        return describe_row(obj)
 
 
 # Parametro della query -> campo; valori uguali, vuoto = nessun filtro.

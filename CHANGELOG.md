@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.4.0
+- Log: una frase leggibile per ogni riga, composta alla lettura nella lingua della richiesta. L'API `logs/` ha il nuovo campo di sola lettura `message`; `summary`, la ricerca, il modello `Log` e le righe già salvate non cambiano, nessuna migrazione.
+  - `track_model(domain, model, messages=LogMessages(created=_("..."), updated=_("..."), deleted=_("...")))`: tre frasi tradotte per tabella (così il genere è giusto) con `%(name)s` (`«Nome»`, oppure `#id` per i modelli con `gdpr_sensitive_fields` o `gdpr_str_is_personal`: mai email, nomi di persone o testi dei visitatori) e `%(fields)s` (le etichette dei campi cambiati, da `verbose_name` di oggi; mai i valori). Le frasi si ritrovano per tabella, quindi valgono anche per le righe vecchie. Senza `messages` la frase è generica e senza genere: `Modifica · servizio «X» · titolo`. `register_messages(model, messages)` per i modelli loggati a mano.
+  - `LogCode(..., message=_("..."))` facoltativo per i codici propri e `log_event(..., params={...})`: i `params` (solo numeri, id, indirizzi IP e scelte come testo; altri tipi sollevano `TypeError`; il valore di una chiave segreta e un testo che sembra un indirizzo email diventano `[REDACTED]`) si salvano in `detail["params"]`, il testo inglese della frase in `detail["message"]`. Le due chiavi ci sono solo quando servono. `reserved(domain, number, message="")` e `LogCode.parse(code, message="")` accettano la frase.
+  - Il tipo di frase (creato, modificato, eliminato) si ricava da `action` (`create`; `update` e `m2m_*`; `delete`), mai dal numero del codice: nelle righe copiate da altre tabelle il numero non dice l'operazione. In lettura si formattano solo segnaposto semplici `%(nome)s` e `%(nome)d` (e `%%`), i valori di `params` si tagliano a 200 caratteri e la frase a 1.000. Per un modello con dati personali, o che non esiste più, la frase e il ripiego non mostrano `info` né `summary` (nelle righe vecchie potrebbero avere un nome) ma `modello #id`, con l'azione in coda se non è creazione, modifica o eliminazione (`contact message #12 · email_sent`); per un modello scomparso `info` si mostra solo se ha già la forma `Model #id`. I `params` non semplici si scartano anche in lettura.
+  - Il testo inglese salvato in `detail["message"]` fa da chiave della traduzione: se lo si cambia nel codice, le righe vecchie restano in inglese. Il frontend mostra `message` come testo, mai come HTML.
+  - Righe senza dati sufficienti o malformate: la frase ripiega su `detail["info"]`, poi sulla prima riga di `summary`; una riga rotta non fa fallire l'elenco. Nessuna query in più per riga.
+  - Frasi pronte: `fmc_django.auth.log_messages` (accesso riuscito e non riuscito, uscita, password, doppia chiave: params `user`, `ip`, `method`, `removed`) e `fmc_django.system.log.REJECTION_MESSAGES` (richieste rifiutate 90-99: params `method`, `status`). Il pacchetto non scrive i log di accesso né del gestore delle eccezioni: li scrive il progetto, che le sceglie come `message` dei suoi codici. Le righe di riepilogo di `cleanup_old_logs` e `rotate_encryption_key` hanno la loro frase e i conteggi come `params`. Traduzioni italiane nei tre cataloghi.
+- Per aggiornare (compatibile, 0.x MINOR): niente è obbligatorio, i progetti che non passano `messages` continuano a funzionare. Per avere le frasi giuste: in `signals.py` passare `messages=` a `track_model()` (una terna per tabella, con `_()` e i segnaposto), dare un `message` ai codici propri e i `params` a `log_event()`, poi `makemessages`. Il frontend legge `message` dall'API. `LogCode` ha un quinto campo con default: rompe anche lo spacchettamento (`domain, subsystem, number, severity = code`) e `len(code)` (ora 5); confrontare i codici con `.code`, non con `==`, e non usarli come chiavi di dizionario o in un insieme, se si usa `message`.
+
+  ```python
+  track_model(
+      "CMP", Service,
+      messages=LogMessages(
+          created=_("Created the service %(name)s"),
+          updated=_("Edited the service %(name)s: %(fields)s"),
+          deleted=_("Deleted the service %(name)s"),
+      ),
+  )
+  LOGIN_FAILED = LogCode("ACC", "AU", 4, "W", message=log_messages.LOGIN_FAILED)
+  log_event(LOGIN_FAILED, "login_failed", params={"user": user.pk, "ip": get_client_ip(request)})
+  ```
+
 ## 0.3.4 (2026-12-11)
 - Dipendenze: Django REST framework ammesso fino alla 3.18 (`djangorestframework>=3.17,<3.19`), per le correzioni di sicurezza della 3.18.2 (header `Accept` grandi, charset non testuali, cancellazione di `TokenProxy`). La CI prova DRF 3.17.0 con Django 6.0.0 e DRF 3.18 con l'ultima 6.0. Il pacchetto non legge la forma degli errori: nessuna modifica al codice.
 - Da sapere per i progetti che passano a DRF 3.18: gli errori di un serializer annidato con `many=True` arrivano come dizionario con l'indice della riga (`{"items": {"1": {"quantity": [...]}}}`), non più come lista con un elemento per riga; il frontend che li legge va adeguato.

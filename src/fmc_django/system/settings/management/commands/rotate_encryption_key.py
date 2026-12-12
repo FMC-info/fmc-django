@@ -12,11 +12,15 @@ from cryptography.fernet import InvalidToken
 from django.apps import apps
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, transaction
+from django.utils.translation import gettext_lazy as _
 
 from fmc_django.common.fields import EncryptedTextField, encryption_available, rotate
 from fmc_django.common.settings import fmc_setting
 from fmc_django.system.log.codes import LogCode
 from fmc_django.system.log.writing import log_event
+
+# Frase della riga di riepilogo: i conteggi sono i params.
+MESSAGE = _("Encryption key rotated: %(rotated)s secrets re-encrypted, %(unreadable)s unreadable")
 
 
 class Command(BaseCommand):
@@ -47,7 +51,7 @@ class Command(BaseCommand):
         code = fmc_setting("FMC_SETTINGS_ROTATE_CODE")
         if code:
             info = ", ".join(f"{name}={value}" for name, value in counts.items())
-            log_event(LogCode.parse(code), "bulk", info=info, data=counts)
+            log_event(LogCode.parse(code, MESSAGE), "bulk", info=info, data=counts, params=counts)
 
 
 def _q(name):

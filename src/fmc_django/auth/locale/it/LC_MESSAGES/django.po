@@ -136,3 +136,55 @@ msgstr "Link non valido o scaduto. Richiedine uno nuovo."
 
 msgid "Invalid email or password."
 msgstr "Email o password non corretti."
+
+#, python-format
+msgid "User #%(user)s logged in from %(ip)s"
+msgstr "Accesso dell'utente #%(user)s da %(ip)s"
+
+#, python-format
+msgid "User #%(user)s logged in from %(ip)s with %(method)s"
+msgstr "Accesso dell'utente #%(user)s da %(ip)s con %(method)s"
+
+#, python-format
+msgid "Login failed for user #%(user)s from %(ip)s"
+msgstr "Accesso non riuscito per l'utente #%(user)s da %(ip)s"
+
+#, python-format
+msgid "Login failed from %(ip)s"
+msgstr "Accesso non riuscito da %(ip)s"
+
+#, python-format
+msgid "User #%(user)s logged out"
+msgstr "Uscita dell'utente #%(user)s"
+
+#, python-format
+msgid "Password reset requested for user #%(user)s"
+msgstr "Recupero della password richiesto per l'utente #%(user)s"
+
+#, python-format
+msgid "Password of user #%(user)s changed"
+msgstr "Password dell'utente #%(user)s cambiata"
+
+#, python-format
+msgid "Wrong two-factor code (%(method)s) for user #%(user)s"
+msgstr "Codice della doppia chiave errato (%(method)s) per l'utente #%(user)s"
+
+#, python-format
+msgid "Too many wrong two-factor codes for user #%(user)s: locked"
+msgstr "Troppi codici della doppia chiave errati per l'utente #%(user)s: bloccato"
+
+#, python-format
+msgid "Two-factor method %(method)s added for user #%(user)s"
+msgstr "Metodo della doppia chiave %(method)s aggiunto per l'utente #%(user)s"
+
+#, python-format
+msgid "Two-factor method %(method)s removed for user #%(user)s"
+msgstr "Metodo della doppia chiave %(method)s tolto per l'utente #%(user)s"
+
+#, python-format
+msgid "Backup codes renewed for user #%(user)s"
+msgstr "Codici di riserva rinnovati per l'utente #%(user)s"
+
+#, python-format
+msgid "Two-factor methods of user #%(user)s removed (%(removed)s)"
+msgstr "Metodi della doppia chiave dell'utente #%(user)s tolti (%(removed)s)"

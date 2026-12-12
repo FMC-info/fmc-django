@@ -2,7 +2,7 @@
 
 Index:
 - log_event(): validates code and action, hides secrets, builds the summary and sends the row
-  with audit_event;
+  with audit_event; the readable sentence is not written here but composed at reading (messages.py);
 - log_created(), log_updated(), log_deleted(): reserved numbers 01-03 for one record;
 - track_model(): create, update and delete of a model from its signals (L17);
 - log_m2m(), m2m_receiver(): additions, removals and clears of many-to-many fields (L15);
@@ -28,6 +28,7 @@ from fmc_django.common.settings import fmc_setting
 
 from .codes import RECORD_CREATED, RECORD_DELETED, RECORD_UPDATED, LogCode, reserved
 from .context import current_context
+from .messages import LogMessages, clean_params, is_personal_model, register_messages, source_text
 from .redaction import REDACTED, is_secret_field, is_secret_name, redact_secrets, redact_text
 from .signals import audit_event
 
@@ -80,9 +81,7 @@ def record_name(instance) -> str:
     otherwise they reach the summary. A model whose str() shows personal data of another record
     (e.g. the name of the client company) sets `gdpr_str_is_personal = True` (L10, derived data).
     """
-    model = instance.__class__
-    personal = _sensitive(model) or getattr(model, "gdpr_str_is_personal", False)
-    return record_label(instance) if personal else str(instance)
+    return record_label(instance) if is_personal_model(instance.__class__) else str(instance)
 
 
 def _hidden(model, field) -> bool:
@@ -215,6 +214,7 @@ def log_event(
     info: str = "",
     changes: list | None = None,
     data: dict | None = None,
+    params: dict | None = None,
 ) -> None:
     """
     Write one row. `code` is a LogCode of the project's registry or from reserved(); `action` one of
@@ -222,10 +222,17 @@ def log_event(
     `instance`, `info` takes the place of the name in the summary. `name` is written as given: never
     pass a person's name or email. Raises ValueError for a code or an action outside the vocabulary
     and ImproperlyConfigured if no receiver saves the rows.
+
+    `params` are the values of the sentence of `code.message` (saved in `detail["params"]`, with the
+    English text of the message in `detail["message"]`): only numbers, ids, addresses and short
+    choices as text, never names, emails or free text of people (L10, L28). Other types raise
+    TypeError; the value of a secret key and a text that looks like an email address are hidden.
+    The summary does not change.
     """
     code.validate()
     if action not in actions():
         raise ValueError(f"Unknown log action {action!r}: add it to FMC_LOG_ACTIONS")
+    params = clean_params(params) if params else None
     counts = _bulk.get()
     if counts is not None and code.number in _BULK_KEYS:
         counts[_BULK_KEYS[code.number]] += 1
@@ -240,6 +247,12 @@ def log_event(
     info = redact_text(str(info) if info else "")
     changes = [_redact_change(_jsonify(change)) for change in changes] if changes else None
     data = redact_secrets(_jsonify(data)) if data else None
+    detail = {"action": action, "info": info, "changes": changes, "data": data}
+    # Le chiavi nuove entrano solo quando servono: le righe senza frase restano identiche a prima.
+    if code.message:
+        detail["message"] = source_text(code.message)
+    if params:
+        detail["params"] = params
     context = current_context()
     user, user_name = _author(context.actor)
     row = {
@@ -251,7 +264,7 @@ def log_event(
         "object_id": "" if object_id is None else str(object_id),
         "action": action,
         "summary": build_summary(action, name or info, entity, context.path, changes),
-        "detail": {"action": action, "info": info, "changes": changes, "data": data},
+        "detail": detail,
         "created_by": user,
         "created_by_name": user_name,
     }
@@ -275,7 +288,7 @@ def log_deleted(domain: str, instance, info: str = "") -> None:
     log_event(reserved(domain, RECORD_DELETED), "delete", instance=instance, info=info, data=record_snapshot(instance))
 
 
-def track_model(domain: str, model, *, fields=None) -> None:
+def track_model(domain: str, model, *, fields=None, messages: LogMessages | None = None) -> None:
     """
     Log create (01), update (02) and delete (03) of `model` (L17): the changes are read in pre_save
     and one row is written in post_save, so a failed save leaves no row; an update that changes
@@ -283,8 +296,13 @@ def track_model(domain: str, model, *, fields=None) -> None:
     ones). A save with `update_fields` compares only those fields, and with none of the tracked
     fields among them it does not even read the previous row (e.g. the last_login of a login).
     Call it once, from the app's signals.py; fixtures (raw saves) are not logged.
+
+    `messages` are the three sentences of the table (see LogMessages), composed when the log is read,
+    also for the rows already written. Without them the API uses a generic form.
     """
     uid = f"fmc_log.{model._meta.label}"
+    if messages is not None:
+        register_messages(model, messages)
 
     def capture(sender, instance, raw=False, update_fields=None, **kwargs):
         changes = None

@@ -12,11 +12,15 @@ from datetime import timedelta
 
 from django.core.management.base import BaseCommand
 from django.utils import timezone
+from django.utils.translation import gettext_lazy as _
 
 from fmc_django.common.settings import fmc_setting
 from fmc_django.system.log.codes import LogCode
 from fmc_django.system.log.models import Log, Severity
 from fmc_django.system.log.writing import log_event
+
+# Frase della riga di riepilogo: i conteggi sono i params.
+MESSAGE = _("Old log rows deleted: %(info)s information, %(warnings_and_errors)s warnings and errors")
 
 
 class Command(BaseCommand):
@@ -42,7 +46,14 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(f"cleanup_old_logs deleted: {self._text(counts)}"))
         code = fmc_setting("FMC_LOG_CLEANUP_CODE")
         if code:
-            log_event(LogCode.parse(code), "bulk", entity=Log._meta.label, info=self._text(counts), data=counts)
+            log_event(
+                LogCode.parse(code, MESSAGE),
+                "bulk",
+                entity=Log._meta.label,
+                info=self._text(counts),
+                data=counts,
+                params=counts,
+            )
 
     @staticmethod
     def _text(counts):

@@ -61,12 +61,20 @@ def subsystems() -> dict:
 
 
 class LogCode(NamedTuple):
-    """One code of the log. The parts are kept apart because the model stores them in their own fields."""
+    """
+    One code of the log. The parts are kept apart because the model stores them in their own fields.
+    `message` is the optional sentence of the rows with this code, a translatable text with the
+    values of `log_event(params=...)` as `%(name)s` placeholders:
+        LogCode("ACC", "AU", 4, "W", message=_("Login failed for user #%(user)s from %(ip)s"))
+    Compare codes by `.code`, not with `==`, and do not use a LogCode as a dict key or in a set:
+    the message is part of the tuple, so two constants of the same code with different messages differ.
+    """
 
     domain: str
     subsystem: str
     number: int
     severity: str
+    message: str = ""
 
     @property
     def code(self) -> str:
@@ -76,11 +84,11 @@ class LogCode(NamedTuple):
         return self.code
 
     @classmethod
-    def parse(cls, code: str) -> "LogCode":
+    def parse(cls, code: str, message: str = "") -> "LogCode":
         match = _CODE.fullmatch(code or "")
         if not match:
             raise ValueError(f"Not a log code: {code!r}")
-        return cls(match["domain"], match["subsystem"], int(match["number"]), match["severity"])
+        return cls(match["domain"], match["subsystem"], int(match["number"]), match["severity"], message)
 
     def errors(self) -> list[str]:
         """What is wrong with this code against the vocabulary; empty when it is valid."""
@@ -106,10 +114,13 @@ class LogCode(NamedTuple):
         return self
 
 
-def reserved(domain: str, number: int) -> LogCode:
-    """The reserved code of a domain, e.g. reserved("ACC", RECORD_CREATED) is ACCDB01I."""
+def reserved(domain: str, number: int, message: str = "") -> LogCode:
+    """
+    The reserved code of a domain, e.g. reserved("ACC", RECORD_CREATED) is ACCDB01I. `message` is
+    the sentence of the rows (for the rejections 90-99 see REJECTION_MESSAGES in `messages`).
+    """
     subsystem, severity, _operation = RESERVED[number]
-    return LogCode(domain, subsystem, number, severity)
+    return LogCode(domain, subsystem, number, severity, message)
 
 
 def registry_errors(module: ModuleType) -> list[str]:

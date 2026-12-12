@@ -75,3 +75,51 @@ msgstr "riga del log"
 
 msgid "log entries"
 msgstr "righe del log"
+
+msgctxt "log sentence"
+msgid "Creation"
+msgstr "Creazione"
+
+msgctxt "log sentence"
+msgid "Edit"
+msgstr "Modifica"
+
+msgctxt "log sentence"
+msgid "Deletion"
+msgstr "Eliminazione"
+
+#, python-format
+msgid "Request with invalid data (%(method)s, %(status)s)"
+msgstr "Richiesta con dati non validi (%(method)s, %(status)s)"
+
+#, python-format
+msgid "Database constraint violated (%(method)s)"
+msgstr "Vincolo del database violato (%(method)s)"
+
+#, python-format
+msgid "Deletion blocked by related records (%(method)s)"
+msgstr "Eliminazione bloccata da record collegati (%(method)s)"
+
+#, python-format
+msgid "Access denied (%(method)s, %(status)s)"
+msgstr "Accesso negato (%(method)s, %(status)s)"
+
+#, python-format
+msgid "Resource not found (%(method)s)"
+msgstr "Risorsa non trovata (%(method)s)"
+
+#, python-format
+msgid "Request not allowed (%(method)s, %(status)s)"
+msgstr "Richiesta non ammessa (%(method)s, %(status)s)"
+
+#, python-format
+msgid "Unexpected error (%(method)s)"
+msgstr "Errore imprevisto (%(method)s)"
+
+#, python-format
+msgid ""
+"Old log rows deleted: %(info)s information, %(warnings_and_errors)s warnings "
+"and errors"
+msgstr ""
+"Righe del log scadute eliminate: %(info)s informazioni, "
+"%(warnings_and_errors)s avvisi ed errori"
