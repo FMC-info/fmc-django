@@ -90,7 +90,7 @@ class RecordSentenceTests(SentenceTestCase):
         self.assertEqual(sentence(self.last()), "Created the document «Quarterly report»")
         document.title, document.status = "Annual report", "sent"
         document.save()
-        self.assertEqual(sentence(self.last()), "Edited the document «Annual report»: Title, Status")
+        self.assertEqual(sentence(self.last()), "Edited the document «Annual report»: title, status")
         document.delete()
         self.assertEqual(sentence(self.last()), "Deleted the document «Annual report»")
 
@@ -109,7 +109,7 @@ class RecordSentenceTests(SentenceTestCase):
         document.save()
         row = self.last()
         row.detail["changes"][0]["label"] = "Old label in another language"
-        self.assertEqual(sentence(row), "Edited the document «B»: Title")
+        self.assertEqual(sentence(row), "Edited the document «B»: title")
 
     def test_field_unknown_to_the_model_uses_the_saved_label(self):
         document = Document.objects.create(title="A")
@@ -124,7 +124,31 @@ class RecordSentenceTests(SentenceTestCase):
             summary="UPDATE | 'A' | Document",
             detail={"info": "A", "changes": [{"field": "removed_field", "label": "Old field", "old": 1, "new": 2}]},
         )
-        self.assertEqual(sentence(row), "Edited the document «A»: Old field")
+        self.assertEqual(sentence(row), "Edited the document «A»: old field")
+
+    def test_labels_start_lowercase_but_acronyms_stay(self):
+        labels = ["Titolo", "Descrizione", "P.IVA", "PEC", "IBAN", "SDI code", "Codice SDI", "X"]
+        changes = [{"field": f"gone{i}", "label": label, "old": 1, "new": 2} for i, label in enumerate(labels)]
+        row = Log.objects.create(
+            service="TST",
+            subsystem="DB",
+            code="TSTDB02I",
+            type="I",
+            entity="tests.Document",
+            object_id="1",
+            action="update",
+            summary="UPDATE | 'A' | Document",
+            detail={"info": "A", "changes": changes},
+        )
+        for language in ("it", "en"):
+            self.assertEqual(
+                sentence(row, language),
+                "Edited the document «A»: titolo, descrizione, P.IVA, PEC, IBAN, SDI code, codice SDI, X"
+                if language == "en"
+                else "Modificato il documento «A»: titolo, descrizione, P.IVA, PEC, IBAN, SDI code, codice SDI, X",
+            )
+        # summary e changes salvati restano com'erano.
+        self.assertEqual(row.detail["changes"][0]["label"], "Titolo")
 
     def test_update_without_fields_has_no_dangling_colon(self):
         document = Document.objects.create(title="A")
@@ -145,7 +169,7 @@ class RecordSentenceTests(SentenceTestCase):
         document = Document.objects.create(title="A")
         tag = Tag.objects.create(name="t")
         log_m2m("TST", document, "m2m_add", "tags", "Tags", [tag.pk])
-        self.assertEqual(sentence(self.last()), "Edited the document «A»: Tags")
+        self.assertEqual(sentence(self.last()), "Edited the document «A»: tags")
 
     def test_long_names_are_cut_and_many_fields_listed_with_ellipsis(self):
         document = Document.objects.create(title="x" * 300)
@@ -162,7 +186,7 @@ class RecordSentenceTests(SentenceTestCase):
             summary="UPDATE",
             detail={"info": "A", "changes": changes},
         )
-        self.assertTrue(sentence(row).endswith("Field 9, …"))
+        self.assertTrue(sentence(row).endswith("field 9, …"))
 
 
 class PersonalRecordTests(SentenceTestCase):
@@ -245,7 +269,7 @@ class GenericFormTests(SentenceTestCase):
             detail={"info": "Box", "changes": [{"field": "size", "label": "Size", "old": 1, "new": 2}]},
         )
         # Senza il modello il nome potrebbe essere di una persona: solo `<tabella> #id`.
-        self.assertEqual(sentence(row), "Edit · gone.Thing #4 · Size")
+        self.assertEqual(sentence(row), "Edit · gone.Thing #4 · size")
         self.assertNotIn("Box", sentence(row))
 
     def test_old_row_gets_the_sentence_of_the_registered_model(self):

@@ -146,6 +146,13 @@ def _subject(model, object_id, info) -> str:
     return f"«{_short(info)}»"
 
 
+def _lower_first(text: str) -> str:
+    """«Title» -> «title», but acronyms stay as they are («P.IVA», «PEC», «SDI code»): only in the sentence."""
+    if len(text) > 1 and text[0].isupper() and text[1].islower():
+        return text[0].lower() + text[1:]
+    return text
+
+
 def _field_labels(model, changes) -> str:
     labels = []
     for change in changes if isinstance(changes, list) else ():
@@ -159,6 +166,7 @@ def _field_labels(model, changes) -> str:
             except FieldDoesNotExist:
                 pass
         label = label or change.get("label") or name
+        label = _lower_first(label) if isinstance(label, str) else label
         if isinstance(label, str) and label and label not in labels:
             labels.append(label)
     if len(labels) > FIELDS_MAX:
@@ -178,7 +186,7 @@ def _fill(template, values) -> str:
 
 
 def _generic(model, log, kind, name, fields) -> str:
-    model_name = str(model._meta.verbose_name) if model is not None else log.entity
+    model_name = _lower_first(str(model._meta.verbose_name)) if model is not None else log.entity
     parts = [str(_GENERIC_VERBS[kind]), f"{model_name} {name}".strip()]
     if fields:
         parts.append(fields)
@@ -239,7 +247,8 @@ def _fallback(log) -> str:
         if model is None and isinstance(info, str) and _PERSONAL_INFO.fullmatch(info):
             base = info
         else:
-            base = f"{model._meta.verbose_name if model is not None else log.entity} {name}".strip()
+            label = _lower_first(str(model._meta.verbose_name)) if model is not None else log.entity
+            base = f"{label} {name}".strip()
         return " · ".join([base, str(log.action)[:30]] if log.action else [base])
     if isinstance(info, str) and info.strip():
         return info
