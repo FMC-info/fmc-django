@@ -50,6 +50,12 @@ class Server:
             conn.close()
 
     def close(self):
+        try:
+            # Su Linux close() da sola non basta: la accept() bloccata nell'altro thread tiene aperta
+            # la porta e accetterebbe ancora una connessione.
+            self.listener.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass  # su Windows un socket in ascolto non si può chiudere così, e non serve
         self.listener.close()
 
 

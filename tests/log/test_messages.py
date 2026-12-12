@@ -172,7 +172,7 @@ class RecordSentenceTests(SentenceTestCase):
         self.assertEqual(sentence(self.last()), "Edited the document «A»: tags")
 
     def test_long_names_are_cut_and_many_fields_listed_with_ellipsis(self):
-        document = Document.objects.create(title="x" * 300)
+        document = Document.objects.create(title="x" * 100)  # il massimo del campo: PostgreSQL lo controlla
         self.assertLessEqual(len(sentence(self.last())), len("Created the document «»") + 80)
         changes = [{"field": f"f{i}", "label": f"Field {i}", "old": 1, "new": 2} for i in range(15)]
         row = Log.objects.create(
