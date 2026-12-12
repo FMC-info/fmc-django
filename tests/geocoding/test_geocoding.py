@@ -317,11 +317,17 @@ class UserMessageTests(SimpleTestCase):
     def test_texts_in_both_languages(self):
         with translation.override("en"):
             self.assertEqual(
-                str(AddressNotFound.user_message), "Address not found: check street, postal code and city."
+                str(AddressNotFound.user_message),
+                "Address not found: check street, postal code and city. In a large city use the exact postal "
+                "code of the street, not the generic one (e.g. 20100 for Milan).",
             )
             self.assertEqual(str(GeocoderUnavailable.user_message), "Address service not available, try again.")
         with translation.override("it"):
-            self.assertEqual(str(AddressNotFound.user_message), "Indirizzo non trovato: controlla via, CAP e città.")
+            self.assertEqual(
+                str(AddressNotFound.user_message),
+                "Indirizzo non trovato: controlla via, CAP e città. Nelle grandi città serve il CAP esatto della "
+                "via, non quello generico (es. 20100 per Milano).",
+            )
             self.assertEqual(str(GeocoderUnavailable.user_message), "Servizio indirizzi non disponibile, riprova.")
 
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0
+## 0.4.0 (2026-12-12)
 - Indirizzi e coordinate (I07), nuovo modulo `fmc_django.common.integrations.geocoding` (app `fmc_geocoding`, senza tabelle; da aggiungere a `INSTALLED_APPS`), con il driver Photon:
   - `locate_address(street, zip_code, city, country="IT", *, log=True)` restituisce `Location(latitude, longitude, precision)` (Decimal a 7 decimali, dentro i limiti; `precision` `number` o `street`) solo se il risultato coincide per città (senza accenti, maiuscole, apostrofi; anche frazione o quartiere), CAP (se il servizio lo dà), parole della via (tipo, articoli e civico esclusi; abbreviazioni, iniziali, santi abbreviati, numeri romani e in lettere) e paese; `classify_area(name, country="IT")` e `is_municipality()` dicono se un nome è esattamente un comune («Meda» sì, «Milano Nord» no); `is_enabled()`. Esiti distinti: `AddressNotFound`, `GeocoderUnavailable`, `GeocoderDisabled` (tutte `GeocoderError`, con `user_message` tradotto, `reason` e `status`; mai l'indirizzo o l'URL).
   - Impostazioni `GEOCODER_ACT` (spento), `GEOCODER_DRIVER` (`photon`), `GEOCODER_URL`, `GEOCODER_TIMEOUT` (3) e `FMC_GEOCODER_LOG_CODE` (default `SYSEX04S`); controlli `fmc_geocoding.E001` (acceso senza un `GEOCODER_URL` http o https, ferma `migrate`, `check`, `runserver` e i test), `E002` (driver), `E003` (timeout).

@@ -29,7 +29,10 @@ class GeocoderDisabled(GeocoderError):
 class AddressNotFound(GeocoderError):
     """The service answered, but there is no result that matches the address (not a failure)."""
 
-    user_message = _("Address not found: check street, postal code and city.")
+    user_message = _(
+        "Address not found: check street, postal code and city. In a large city use the exact postal "
+        "code of the street, not the generic one (e.g. 20100 for Milan)."
+    )
 
 
 class GeocoderUnavailable(GeocoderError):

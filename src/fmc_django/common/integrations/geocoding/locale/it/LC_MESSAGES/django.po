@@ -16,8 +16,13 @@ msgstr "Servizio indirizzi"
 msgid "Address service not available, try again."
 msgstr "Servizio indirizzi non disponibile, riprova."
 
-msgid "Address not found: check street, postal code and city."
-msgstr "Indirizzo non trovato: controlla via, CAP e città."
+msgid ""
+"Address not found: check street, postal code and city. In a large city use "
+"the exact postal code of the street, not the generic one (e.g. 20100 for "
+"Milan)."
+msgstr ""
+"Indirizzo non trovato: controlla via, CAP e città. Nelle grandi città serve "
+"il CAP esatto della via, non quello generico (es. 20100 per Milano)."
 
 #, python-format
 msgid "Address service failed: %(reason)s (HTTP status %(status)s, 0 means no answer)"
