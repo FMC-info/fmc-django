@@ -149,3 +149,159 @@ class LogApiTests(TestCase):
                 response = self.get(**params)
                 self.assertEqual(response.status_code, 400)
                 self.assertIn(next(iter(params)), response.json())
+
+
+class LogApiWildcardTests(TestCase):
+    """The filter `code` with `*` and `%`, and the values that used to be a 500 (fmc-django 0.5.0)."""
+
+    def setUp(self):
+        self.staff = get_user_model().objects.create_user(username="staff", password="x-long-password", is_staff=True)
+        self.api = APIClient(raise_request_exception=False)
+        self.api.force_authenticate(self.staff)
+        self.acc_db01 = make_log()
+        self.acc_au01 = make_log(subsystem="AU", code="ACCAU01I")
+        self.acc_db90 = make_log(code="ACCDB90W", type="W")
+        self.reg_db01 = make_log(service="REG", code="REGDB01I")
+        self.reg_db02 = make_log(service="REG", code="REGDB02I")
+
+    def get(self, **params):
+        return self.api.get(URL, params)
+
+    def ids(self, **params):
+        response = self.get(**params)
+        self.assertEqual(response.status_code, 200, response.content)
+        return sorted(row["id"] for row in response.json()["results"])
+
+    def pks(self, *logs):
+        return sorted(log.pk for log in logs)
+
+    def test_a_trailing_asterisk_finds_the_code(self):
+        # Prima del 0.5.0 `*` era un carattere come gli altri e qui non usciva niente.
+        self.assertEqual(self.ids(code="REGDB01*"), self.pks(self.reg_db01))
+
+    def test_a_leading_asterisk_finds_the_reserved_code_of_every_domain(self):
+        self.assertEqual(self.ids(code="*DB01I"), self.pks(self.acc_db01, self.reg_db01))
+
+    def test_the_percent_is_one_character(self):
+        self.assertEqual(self.ids(code="REGDB0%I"), self.pks(self.reg_db01, self.reg_db02))
+        self.assertEqual(self.ids(code="REGDB%I"), [])
+        self.assertEqual(self.ids(code="%"), [])
+
+    def test_the_asterisk_in_the_middle_and_the_case(self):
+        self.assertEqual(self.ids(code="ACC*01I"), self.pks(self.acc_db01, self.acc_au01))
+        self.assertEqual(self.ids(code="acc*01i"), self.pks(self.acc_db01, self.acc_au01))
+        self.assertEqual(self.ids(code="ACC*"), self.pks(self.acc_db01, self.acc_au01, self.acc_db90))
+
+    def test_only_the_asterisk_finds_everything(self):
+        everything = self.pks(self.acc_db01, self.acc_au01, self.acc_db90, self.reg_db01, self.reg_db02)
+        self.assertEqual(self.ids(code="*"), everything)
+        self.assertEqual(self.ids(code="**"), everything)
+
+    def test_the_pattern_covers_the_whole_code(self):
+        self.assertEqual(self.ids(code="ACCDB01*I*"), self.pks(self.acc_db01))
+        self.assertEqual(self.ids(code="CDB01*"), [])
+        self.assertEqual(self.ids(code="*DB01"), [])
+
+    def test_the_underscore_is_a_plain_underscore(self):
+        underscore = make_log(code="ACC_D05I")
+        make_log(code="ACCXD05I")
+        self.assertEqual(self.ids(code="ACC_D*"), self.pks(underscore))
+        self.assertEqual(self.ids(code="ACC_D05I"), self.pks(underscore))  # senza jolly è esatto
+        self.assertEqual(self.ids(code="ACC_D05"), [])
+
+    def test_without_wildcards_the_code_is_exact_and_case_sensitive_as_before(self):
+        self.assertEqual(self.ids(code="ACCDB01I"), self.pks(self.acc_db01))
+        self.assertEqual(self.ids(code="accdb01i"), [])
+        self.assertEqual(self.ids(code="ACCDB01"), [])
+        self.assertEqual(self.ids(code="ACCDB01I "), [])
+
+    def test_the_wildcards_work_with_the_other_filters(self):
+        self.assertEqual(self.ids(code="*DB*", type="W"), self.pks(self.acc_db90))
+        self.assertEqual(self.ids(code="*DB01I", service="REG"), self.pks(self.reg_db01))
+        self.assertEqual(self.ids(code="ACC*", service="REG"), [])
+        self.assertEqual(self.ids(code="*DB01I", search="reg"), self.pks(self.reg_db01))
+        self.assertEqual(self.ids(code="*", subsystem="AU"), self.pks(self.acc_au01))
+
+    def test_the_other_filters_do_not_take_wildcards(self):
+        for param, value in (("entity", "account.*"), ("action", "cr%"), ("service", "A*"), ("object_id", "*")):
+            with self.subTest(param=param):
+                self.assertEqual(self.ids(**{param: value}), [])
+
+    def test_the_search_is_plain_text(self):
+        self.assertEqual(self.ids(search="ACC*"), [])
+        self.assertEqual(self.ids(search="ACCAU"), self.pks(self.acc_au01))
+
+    def test_odd_characters_in_the_pattern_do_not_break_the_query(self):
+        for value in ("O'*", 'a"*', "a\\*", "*\\", "😀*", "é*", "; DROP TABLE x;--*", "A" * 5000 + "*"):
+            with self.subTest(value=value[:20]):
+                self.assertEqual(self.ids(code=value), [])
+        self.assertEqual(len(self.ids(code="*" * 3000)), 5)
+
+    def test_a_null_character_answers_400_on_every_text_filter(self):
+        params = ("service", "subsystem", "type", "code", "entity", "object_id", "action", "search")
+        for param in params:
+            for value in ("\x00", "a\x00b", "ACC\x00", "\x00*"):
+                with self.subTest(param=param, value=value):
+                    response = self.get(**{param: value})
+                    self.assertEqual(response.status_code, 400, response.content)
+                    self.assertEqual(list(response.json()), [param])
+
+    def test_a_null_character_answers_400_on_the_numbers_and_dates_too(self):
+        for param in ("created_by", "date_from", "date_to"):
+            with self.subTest(param=param):
+                response = self.get(**{param: "1\x00"})
+                self.assertEqual(response.status_code, 400, response.content)
+                self.assertIn(param, response.json())
+
+    def test_a_null_character_with_wildcards_and_other_valid_filters(self):
+        response = self.get(code="ACC*\x00", service="ACC")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ["code"])
+
+    def test_dates_at_the_ends_of_the_calendar(self):
+        # Etc/GMT-14 è UTC+14, Etc/GMT+12 è UTC-12 (il segno è quello dei nomi Etc): senza ore legali né LMT.
+        cases = {
+            # (fuso, date_from, date_to): stato
+            "UTC": {("date_from", "0001-01-01"): 200, ("date_to", "9999-12-31"): 400},
+            "Etc/GMT-14": {("date_from", "0001-01-01"): 400, ("date_to", "9999-12-31"): 400},
+            "Etc/GMT+12": {("date_from", "0001-01-01"): 200, ("date_to", "9999-12-31"): 400},
+        }
+        for zone, expected in cases.items():
+            for (param, value), status in expected.items():
+                with self.subTest(zone=zone, param=param, value=value), self.settings(TIME_ZONE=zone):
+                    response = self.get(**{param: value})
+                    self.assertEqual(response.status_code, status, response.content)
+                    if status == 400:
+                        self.assertEqual(list(response.json()), [param])
+
+    def test_dates_just_inside_the_calendar_work_in_every_zone(self):
+        for zone in ("UTC", "Etc/GMT-14", "Etc/GMT+12"):
+            for param, value in (
+                ("date_from", "9999-12-31"),
+                ("date_to", "9999-12-30"),
+                ("date_from", "0001-01-02"),
+                ("date_to", "0001-01-01"),
+            ):
+                with self.subTest(zone=zone, param=param, value=value), self.settings(TIME_ZONE=zone):
+                    self.assertEqual(self.get(**{param: value}).status_code, 200)
+
+    def test_a_period_from_the_first_to_the_last_day_when_the_zone_allows_it(self):
+        with self.settings(TIME_ZONE="UTC"):
+            response = self.get(date_from="0001-01-01", date_to="9999-12-30")
+            self.assertEqual(response.status_code, 200, response.content)
+            self.assertEqual(len(response.json()["results"]), 5)
+
+    def test_dates_that_do_not_exist_answer_400(self):
+        for param, value in (("date_from", "0000-01-01"), ("date_to", "10000-01-01"), ("date_from", "2026-02-30")):
+            with self.subTest(param=param, value=value):
+                response = self.get(**{param: value})
+                self.assertEqual(response.status_code, 400, response.content)
+                self.assertIn(param, response.json())
+
+    def test_options_describe_the_syntax_of_the_code(self):
+        response = self.api.options(URL)
+        self.assertEqual(response.status_code, 200, response.content)
+        description = response.json()["description"]
+        for text in ("`*` is any sequence", "`%` exactly one", "ACC*01I", "ACCDB0%I", "`*DB01I`", "null character"):
+            with self.subTest(text=text):
+                self.assertIn(text, description)

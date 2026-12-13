@@ -7,7 +7,7 @@ Codice comune dei progetti Django di FMC-info (regole K03-K09 di fmc-standards).
 Dalla release, a versione fissata (K04), in `requirements.txt`:
 
 ```
-fmc-django @ https://github.com/FMC-info/fmc-django/releases/download/v0.3.1/fmc_django-0.3.1-py3-none-any.whl
+fmc-django @ https://github.com/FMC-info/fmc-django/releases/download/v0.5.0/fmc_django-0.5.0-py3-none-any.whl
 ```
 
 Senza `--hash`: una sola riga con l'hash obbliga pip a volerlo su tutte le dipendenze. Una release pubblicata non si sostituisce mai: una correzione è una versione nuova.
@@ -17,6 +17,56 @@ In sviluppo, dalla cartella accanto al progetto (K08): `pip install -e ../fmc-dj
 ## Log di audit
 
 In `INSTALLED_APPS` `"fmc_django.system.log"`; in `MIDDLEWARE`, dopo `AuthenticationMiddleware`, `"fmc_django.system.log.middleware.LogContextMiddleware"`. Nei settings i domini (`FMC_LOG_DOMAINS = {"ACC": "account", ...}`) e, dal `.env`, le durate di conservazione. Le app scrivono solo con `from fmc_django.system.log import log_event` (e gli aiuti `log_created`, `log_updated`, `log_deleted`, `m2m_receiver`, `bulk_operation`); `cleanup_old_logs` va schedulato. Frase leggibile di ogni riga (campo `message` dell'API, composto alla lettura nella lingua della richiesta): `track_model("CMP", Service, messages=LogMessages(created=_("Created the service %(name)s"), updated=_("Edited the service %(name)s: %(fields)s"), deleted=_("Deleted the service %(name)s")))` (`%(name)s` è `«Nome»` o `#id` per i modelli con dati personali); per i codici propri `LogCode(..., message=_("Login failed for user #%(user)s from %(ip)s"))` e `log_event(code, action, params={"user": 7, "ip": "93.40.12.8"})` (solo numeri, id, indirizzi e scelte, mai dati personali); testi pronti in `fmc_django.auth.log_messages` e `REJECTION_MESSAGES`. Il testo inglese salvato fa da chiave della traduzione (se cambia, le righe vecchie restano in inglese); il frontend mostra `message` come testo, mai come HTML; i `LogCode` si confrontano con `.code`, non si usano come chiavi di dizionario o in un insieme. L'API di sola lettura (staff e superuser) si monta sotto il prefisso di gestione: `path("api/manage/system/", include("fmc_django.system.log.urls"))`.
+
+## Filtri delle liste (`filter_map`)
+
+`fmc_django.common.filters.FilterMapMixin` applica alla lista (e al dettaglio) i parametri della query dichiarati in `filter_map`: parametro → lookup dell'ORM, o una tupla di lookup in OR. Il mixin non ordina: la base del progetto aggiunge l'ordinamento totale dopo di lui.
+
+```python
+from fmc_django.common.filters import FilterMapMixin, apply_filter_map
+
+class ContractViewSet(FilterMapMixin, viewsets.ModelViewSet):
+    filter_map = {
+        "company": "company_id",                     # ?company=7
+        "active": "is_active",                       # ?active=1 (solo 1 e 0)
+        "from": "started_at__date__gte",             # ?from=2026-01-31 (solo ISO)
+        "search": ("title__icontains", "company__name__icontains"),   # OR
+        "code": "code__ilike",                       # ?code=ACC*01I
+    }
+```
+
+Parametro assente o vuoto: ignorato; ripetuto: vale l'ultimo. Il testo si converte secondo il campo prima di filtrare e un valore che non si converte risponde `400` sul parametro (interi dentro l'intervallo della colonna, date ISO, decimali con le cifre del campo, durate `HH:MM`, valori delle `choices`, byte nullo sempre rifiutato...). In una tupla in OR escono i campi a cui il valore non si adatta; `400` solo se nessuno lo accetta. Un lookup dichiarato male (campo inesistente, `regex`, `in`, `range`) solleva `ImproperlyConfigured` a ogni richiesta, anche senza il parametro. Le regole complete sono nel docstring di `filters.py`; `apply_filter_map(queryset, params, filter_map)` lo fa fuori da una vista.
+
+## Ricerca con jolly (`ilike`)
+
+Il lookup `ilike` è registrato su `CharField` e `TextField` (lo fanno i `ready()` delle app del pacchetto; si registra anche importando `fmc_django.common.filters`): `*` qualsiasi sequenza anche vuota, `%` esattamente un carattere, `_` un trattino basso letterale; il pattern copre tutto il valore e non distingue le maiuscole.
+
+```python
+Log.objects.filter(code__ilike="ACC*01I")   # ACCDB01I, ACCAU01I
+Log.objects.filter(code__ilike="ACCDB0%I")  # un solo carattere al posto del %
+```
+
+Il SQL è `UPPER(colonna) LIKE UPPER(pattern) ESCAPE '\'`, uguale su SQLite e PostgreSQL. SQLite mette maiuscole solo le lettere ASCII: lì `é` e `É` non coincidono. Il valore deve essere un testo, non un'espressione. `has_wildcards(testo)` dice se c'è un jolly. Il filtro `code` dell'API dei log lo usa quando il valore ha `*` o `%`; senza resta un confronto esatto.
+
+## Elenco dei codici del log
+
+`python manage.py log_codes` stampa su stdout domini, sottosistemi, severità, codici riservati (con `*` al posto del dominio) e codici del progetto con severità, nome della costante e frase inglese. I codici del progetto sono le costanti `LogCode` del modulo `FMC_LOG_CODES_MODULE` (default `"common.log_codes"`): se manca con il default il comando stampa tutto il resto e avvisa che non ci sono codici del progetto; se è impostato a mano e manca, errore.
+
+## Durate `HH:MM`
+
+```python
+from fmc_django.common.durations import format_duration, parse_duration
+from fmc_django.common.serializers import HoursMinutesField
+
+format_duration(timedelta(hours=125, minutes=30))   # "125:30"; arrotonda al minuto; None -> "00:00"
+parse_duration("02:30")                              # timedelta; ValueError se il formato è sbagliato
+
+class HourlySerializer(serializers.ModelSerializer):
+    time_taken = HoursMinutesField(label=_("Duration"), help_text="HH:MM", max_value=timedelta(hours=24))
+    overtime = HoursMinutesField(required=False, default="00:00", min_value=timedelta(0))
+```
+
+`HoursMinutesField` è un `CharField` (OPTIONS dice `string`) che legge e scrive `HH:MM` e salva un `timedelta`; non accetta `max_length`, `min_length` né `allow_blank` (con `allow_null=True` il testo vuoto è `None`). Se il testo ricevuto è quello che si mostra per il valore già salvato (secondi compresi), il valore resta intatto: salvare un form senza toccare la durata non cambia il dato né scrive righe nel log. Si dichiara a mano: i `DurationField` dei modelli non sono mappati in automatico.
 
 ## Accesso e doppia chiave
 

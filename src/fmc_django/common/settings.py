@@ -12,6 +12,8 @@ DEFAULTS = {
     "FMC_LOG_SUBSYSTEMS": {},
     # Verbi propri del progetto, oltre a quelli comuni di writing.ACTIONS (L18).
     "FMC_LOG_ACTIONS": (),
+    # Modulo dei codici propri (L01) che il comando log_codes stampa: il posto fissato dalla regola.
+    "FMC_LOG_CODES_MODULE": "common.log_codes",
     # Conservazione (L21): giorni per le righe I e per quelle W, E, S, F; il progetto li passa dal .env.
     "FMC_LOG_RETENTION_DAYS": 365,
     "FMC_LOG_ERROR_RETENTION_DAYS": 730,
