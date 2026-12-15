@@ -136,6 +136,28 @@ class Parcel(models.Model):
         return self.label
 
 
+class Entry(models.Model):
+    """A list entry with a display order, an active flag and a protected link to a folder.
+
+    The tests of the base viewsets and of the exception handler use it: `order` for the reorder action,
+    `is_active` for the public base, `folder` as the owner of the client base and as the record that
+    cannot be deleted while entries point to it.
+    """
+
+    title = models.CharField(max_length=50, unique=True)
+    order = models.PositiveIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+    link = models.URLField("Link", blank=True, help_text="The site")
+    folder = models.ForeignKey(Folder, null=True, blank=True, on_delete=models.PROTECT, related_name="entries")
+
+    class Meta:
+        ordering = ("order", "title")
+        verbose_name_plural = "entries"
+
+    def __str__(self):
+        return self.title
+
+
 class EmailUser(AbstractEmailUser):
     """Concrete user on the package base, beside auth.User (the log tests log in with a username)."""
 

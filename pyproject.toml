@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fmc-django"
-version = "0.5.0"
+version = "0.6.0"
 description = "Codice comune dei progetti Django di FMC-info: basi, permessi, log di audit, autenticazione, impostazioni."
 readme = "README.md"
 # Tutti i diritti riservati: pubblico solo perché le build non abbiano bisogno di credenziali (K04).
@@ -23,6 +23,14 @@ dependencies = [
 ]
 # Si installa solo dal wheel della release, mai da PyPI: questo classificatore fa rifiutare l'upload.
 classifiers = ["Private :: Do Not Upload"]
+
+# Dipendenze facoltative, solo per chi usa quelle parti: `fmc-django[exports] @ <url del wheel>`.
+# La CI prova la versione minima e la massima di ognuna (K09).
+[project.optional-dependencies]
+# Elenchi in xlsx e PDF a tabella (fmc_django.common.exports, D44).
+exports = ["openpyxl>=3.1,<4", "reportlab>=4.5,<6"]
+# Controllo delle proporzioni di un'immagine (AspectRatioValidator di fmc_django.common.validators).
+images = ["pillow>=13,<14"]
 
 [project.urls]
 Repository = "https://github.com/FMC-info/fmc-django"

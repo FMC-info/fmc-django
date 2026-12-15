@@ -10,6 +10,10 @@ DEFAULTS = {
     "FMC_LOG_DOMAINS": {},
     # Sottosistemi propri del progetto, oltre a quelli comuni di codes.SUBSYSTEMS: {sigla di 2 lettere: descrizione}.
     "FMC_LOG_SUBSYSTEMS": {},
+    # Dominio del log di ogni app che serve una richiesta rifiutata (gestore delle eccezioni, L12):
+    # {prefisso del modulo della vista: dominio}, es. {"apps.registry": "REG"}. Una vista può dichiarare
+    # il suo con l'attributo `log_domain`; senza né l'uno né l'altro vale FMC_LOG_SYSTEM_DOMAIN.
+    "FMC_LOG_APP_DOMAINS": {},
     # Verbi propri del progetto, oltre a quelli comuni di writing.ACTIONS (L18).
     "FMC_LOG_ACTIONS": (),
     # Modulo dei codici propri (L01) che il comando log_codes stampa: il posto fissato dalla regola.
@@ -54,8 +58,22 @@ DEFAULTS = {
     "GEOCODER_URL": "",
     # Secondi di attesa per la connessione e per ogni lettura.
     "GEOCODER_TIMEOUT": 3,
+    # Punto (latitudine e longitudine, due numeri) intorno a cui ordinare i suggerimenti di indirizzo: le
+    # coordinate sono del progetto, il pacchetto non ne ha. None: nessuna preferenza.
+    "GEOCODER_BIAS_LAT": None,
+    "GEOCODER_BIAS_LON": None,
+    # Modulo dei settings di produzione: i controlli che valgono solo lì si accendono quando
+    # DJANGO_SETTINGS_MODULE è questo (mai dal valore di DEBUG).
+    "FMC_PRODUCTION_SETTINGS_MODULE": "config.settings.prod",
     # Codice (es. "SYSEX04S") della riga che scrive un guasto del servizio; None: SYS + EX + 04 + S.
     "FMC_GEOCODER_LOG_CODE": None,
+    # Paginazione delle liste (CustomPagination), letta a ogni richiesta: dimensione di default, minimo
+    # e massimo che il client può chiedere con `page_size`.
+    "DEFAULT_PAGE_SIZE": 50,
+    "DEFAULT_MIN_PAGE_SIZE": 10,
+    "DEFAULT_MAX_PAGE_SIZE": 500,
+    # Peso massimo di un file caricato, in MB (MaxUploadSizeValidator).
+    "UPLOAD_MAX_SIZE_MB": 5,
 }
 
 

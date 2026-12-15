@@ -33,16 +33,25 @@ jobs:
           - python: "3.13"
             django: "6.0.0"
             drf: "3.17.0"
+            openpyxl: "3.1.0"
+            reportlab: "4.5.0"
+            pillow: "13.0.0"
           - python: "3.14"
             django: "6.0.*"
             drf: "3.18.*"
+            openpyxl: "3.1.*"
+            reportlab: "5.*"
+            pillow: "13.*"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
-      - name: Install the package with the Django and DRF versions of this row
-        run: pip install . "Django==${{ matrix.django }}" "djangorestframework==${{ matrix.drf }}"
+      - name: Install the package and its extras with the versions of this row
+        run: >-
+          pip install ".[exports,images]"
+          "Django==${{ matrix.django }}" "djangorestframework==${{ matrix.drf }}"
+          "openpyxl==${{ matrix.openpyxl }}" "reportlab==${{ matrix.reportlab }}" "pillow==${{ matrix.pillow }}"
       - run: python runtests.py
 
   # Same tests on PostgreSQL 17: only there select_for_update really locks, so the concurrency
@@ -70,7 +79,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
-      - run: pip install . "psycopg[binary]>=3.2"
+      - run: pip install ".[exports,images]" "psycopg[binary]>=3.2"
       - run: python runtests.py
 
   build:

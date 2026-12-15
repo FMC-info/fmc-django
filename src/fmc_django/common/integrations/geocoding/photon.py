@@ -13,13 +13,23 @@ What it keeps from a feature (a GeoJSON point `[longitude, latitude]`):
 The town is `city`, `town`, `village` or `municipality`; `locality` and `district` are kept apart: a
 street of a hamlet can have only the hamlet there, different from the postal city, and the comparison
 accepts it only when the postcode confirms it.
+
+Suggestions while typing (`find_suggestions`) ask for the same two layers but are less strict than the
+comparison of an address: the point is to propose, the user then confirms. A feature with a street gives a
+suggestion (a house without a number gives just its street) and no postcode is needed, but the country
+must be the one asked. The street is `name` on a street (`osm_key` `highway`) and `street` on a house; the
+town is `city`, `town` or `village`; the province is `county`, or `state` where there is no province
+(Valle d'Aosta). The position of the project (`bias`) goes to the service as `lat` and `lon`.
 """
 
 import math
 
-from .base import HOUSE, STREET, Candidate, Place
+from .base import HOUSE, STREET, Candidate, Place, Suggestion
 from .exceptions import GeocoderUnavailable
 from .http import get_json
+
+# Lingua dei nomi che il servizio restituisce.
+LANGUAGE = "it"
 
 _PLACE_KEYS = ("city", "town", "village", "municipality")
 _LOCALITY_KEYS = ("locality", "district")
@@ -53,7 +63,7 @@ def _coordinates(feature):
 def find_addresses(query, limit, streets_only=False):
     # Solo vie: con il civico e i nomi di negozi in mezzo, una via dal nome corto può restare fuori dai primi risultati.
     layers = [("layer", "street")] if streets_only else [("layer", "house"), ("layer", "street")]
-    params = [("q", query), ("lang", "it"), ("limit", limit), *layers]
+    params = [("q", query), ("lang", LANGUAGE), ("limit", limit), *layers]
     features = _features(get_json("/api", params))
     candidates, malformed = [], 0
     for feature in features:
@@ -96,7 +106,7 @@ def find_addresses(query, limit, streets_only=False):
 
 
 def find_cities(name, limit):
-    params = [("q", name), ("lang", "it"), ("limit", limit), ("layer", "city")]
+    params = [("q", name), ("lang", LANGUAGE), ("limit", limit), ("layer", "city")]
     features = _features(get_json("/api", params))
     places, malformed = [], 0
     for feature in features:
@@ -111,3 +121,34 @@ def find_cities(name, limit):
     if features and malformed == len(features):
         raise GeocoderUnavailable("unexpected_shape")
     return places
+
+
+def find_suggestions(text, limit, country, bias=None):
+    """Addresses of `country` for the text typed so far, in the order of the service, not merged and not cut."""
+    params = [("q", text), ("lang", LANGUAGE), ("limit", limit), ("layer", "street"), ("layer", "house")]
+    if bias is not None:
+        params += [("lat", bias[0]), ("lon", bias[1])]
+    suggestions = []
+    for feature in _features(get_json("/api", params)):
+        properties = feature.get("properties") if isinstance(feature, dict) else None
+        # Una voce illeggibile non rende inutilizzabile la risposta: mancano solo i campi, si salta.
+        if not isinstance(properties, dict) or _text(properties.get("countrycode")).upper() != country:
+            continue
+        # Su una via il nome è la via stessa; su un civico la via sta in `street`.
+        street = _text(properties.get("street")) or (
+            _text(properties.get("name")) if properties.get("osm_key") == "highway" else ""
+        )
+        if not street:
+            continue
+        suggestions.append(
+            Suggestion(
+                street=street,
+                street_number=_text(properties.get("housenumber")),
+                city=_text(properties.get("city")) or _text(properties.get("town")) or _text(properties.get("village")),
+                postal_code=_text(properties.get("postcode")),
+                # Dove non c'è la provincia (Valle d'Aosta) il servizio dà solo la regione: meglio quella,
+                # che chi chiama sa riconoscere, che niente.
+                province_name=_text(properties.get("county")) or _text(properties.get("state")),
+            )
+        )
+    return suggestions

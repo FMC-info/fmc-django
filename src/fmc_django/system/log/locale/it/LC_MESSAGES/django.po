@@ -149,3 +149,135 @@ msgstr "\"{input}\" non è una scelta valida."
 
 msgid "Enter a valid value."
 msgstr "Inserisci un valore valido."
+
+# Testi di fmc_django.common (paginazione, viste di base, campi dei serializer, gestore delle eccezioni).
+msgid "That page is not valid."
+msgstr "Questa pagina non è valida."
+
+msgid "The list must contain every element of the group exactly once."
+msgstr "L'elenco deve contenere ogni elemento del gruppo una sola volta."
+
+msgid "Confirmation required."
+msgstr "Conferma richiesta."
+
+#, python-format
+msgid "This record cannot be deleted: %(count)d linked record depends on it."
+msgid_plural "This record cannot be deleted: %(count)d linked records depend on it."
+msgstr[0] "Questo record non può essere eliminato: %(count)d record collegato dipende da esso."
+msgstr[1] "Questo record non può essere eliminato: %(count)d record collegati dipendono da esso."
+
+#, python-format
+msgid "Linked records: %(records)s."
+msgstr "Record collegati: %(records)s."
+
+msgid "The database refused the operation: the data conflict with another record or a rule."
+msgstr "Il database ha rifiutato l'operazione: i dati sono in conflitto con un altro record o con una regola."
+
+msgid "Enter a valid web address (e.g. https://www.example.com)."
+msgstr "Inserisci un indirizzo web valido (ad esempio https://www.esempio.it)."
+
+msgid "Only http:// and https:// addresses are allowed."
+msgstr "Sono ammessi solo indirizzi http:// e https://."
+
+msgid "Enter the text with one entry per line."
+msgstr "Inserisci il testo con una voce per riga."
+
+#, python-brace-format
+msgid "Too many entries: at most {max_lines}."
+msgstr "Troppe voci: al massimo {max_lines}."
+
+#, python-brace-format
+msgid "Each entry can have at most {max_length} characters."
+msgstr "Ogni voce può avere al massimo {max_length} caratteri."
+
+# Validatori di fmc_django.common.validators.
+#, python-format
+msgid "The file is too large: the limit is %(size)s MB."
+msgstr "Il file è troppo grande: il limite è %(size)s MB."
+
+#, python-format
+msgid "The image must have a %(width)s:%(height)s aspect ratio."
+msgstr "L'immagine deve avere proporzioni %(width)s:%(height)s."
+
+msgid "This password does not contain any special character (!@#$%^&*(),.?\":{}|<>)."
+msgstr "La password non contiene nessun carattere speciale (!@#$%^&*(),.?\":{}|<>)."
+
+msgid "Your password must contain at least one of the following special characters. (!@#$%^&*(),.?\":{}|<>)"
+msgstr "La password deve contenere almeno uno dei seguenti caratteri speciali. (!@#$%^&*(),.?\":{}|<>)"
+
+#, python-format
+msgid "The password must contain at least %(count)s uppercase characters."
+msgstr "La password deve contenere almeno %(count)s caratteri maiuscoli."
+
+#, python-format
+msgid "The password must contain at least %(count)s lowercase characters."
+msgstr "La password deve contenere almeno %(count)s caratteri minuscoli."
+
+#, python-format
+msgid "The password must contain at least %(count)s number."
+msgstr "La password deve contenere almeno %(count)s numero."
+
+msgid "The SDI code must be 7 characters long."
+msgstr "Il codice SDI deve essere di 7 caratteri."
+
+msgid "The VAT code must be 13 characters long."
+msgstr "La partita IVA deve essere di 13 caratteri."
+
+msgid "The first two characters must be letters representing the state."
+msgstr "I primi due caratteri devono essere lettere che indicano lo Stato."
+
+msgid "The last 11 characters must be numbers."
+msgstr "Gli ultimi 11 caratteri devono essere cifre."
+
+msgid "Enter digits only, without spaces or the plus sign."
+msgstr "Inserisci solo cifre, senza spazi né il segno più."
+
+msgid "Latitude must be between -90 and 90."
+msgstr "La latitudine deve essere compresa tra -90 e 90."
+
+msgid "Longitude must be between -180 and 180."
+msgstr "La longitudine deve essere compresa tra -180 e 180."
+
+msgid "Enter a two-letter uppercase country code (e.g. IT)."
+msgstr "Inserisci un codice paese di due lettere maiuscole (ad esempio IT)."
+
+msgid "Enter a two-letter province code (e.g. MB)."
+msgstr "Inserisci una sigla di provincia di due lettere (ad esempio MB)."
+
+#, python-format
+msgid ""
+"This is not the Google Maps embed address. In Google Maps choose Share, then "
+"Embed a map, and copy only the address inside src=\"…\": it starts with "
+"%(prefix)s."
+msgstr ""
+"Questo non è l'indirizzo di incorporamento di Google Maps. In Google Maps "
+"scegli Condividi, poi Incorpora una mappa, e copia solo l'indirizzo dentro "
+"src=\"…\": inizia con %(prefix)s."
+
+msgid "Enter a valid phone number (e.g. +39 02 1234567 or +1 555-123-4567)."
+msgstr "Inserisci un numero di telefono valido (ad esempio +39 02 1234567 o +1 555-123-4567)."
+
+msgid "The telephone number must be in the format: +39 1234567890."
+msgstr "Il numero di telefono deve avere il formato: +39 1234567890."
+
+msgid "Enter a valid postal code: five digits (e.g. 20121)."
+msgstr "Inserisci un CAP valido: cinque cifre (ad esempio 20121)."
+
+msgid "Enter a valid partita IVA: 11 digits, optionally preceded by IT."
+msgstr "Inserisci una partita IVA valida: 11 cifre, con IT facoltativo davanti."
+
+msgid "The check digit of the partita IVA is wrong."
+msgstr "La cifra di controllo della partita IVA non è corretta."
+
+msgid "Enter a valid Italian province code (e.g. MI)."
+msgstr "Inserisci una sigla di provincia italiana valida (ad esempio MI)."
+
+msgid "The date cannot be in the future"
+msgstr "La data non può essere nel futuro"
+
+# Testi di fmc_django.common.exports.
+msgid "No data for the chosen filters."
+msgstr "Nessun dato per i filtri scelti."
+
+msgid "Sheet"
+msgstr "Foglio"

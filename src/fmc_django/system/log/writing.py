@@ -40,6 +40,8 @@ ACTIONS = (
     "m2m_remove",
     "m2m_clear",
     "bulk",
+    # Riordino di una lista (ReorderMixin di fmc_django.common.viewsets, L27).
+    "reorder",
     "login",
     "login_failed",
     "logout",
