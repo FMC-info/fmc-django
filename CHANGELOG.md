@@ -87,7 +87,7 @@ Suggerimenti di indirizzo (da `common/integrations/geocoding` di bartolomeo):
 - Risposte malformate: proprietà non testuali lette come vuote, feature senza proprietà saltate, risposta senza `features` → `GeocoderUnavailable` (`unexpected_shape`).
 
 ### Cosa devono fare i progetti
-- **Nessun obbligo** per chi aggiorna senza adottare: i nomi nuovi non toccano il codice esistente. Unica eccezione: con `GEOCODER_ACT` acceso in produzione e `GEOCODER_URL` su localhost l'avvio ora si ferma (`E004`): **prima di aggiornare** controllare `GEOCODER_URL` nel `.env` del server (deve essere il nome del servizio, es. `http://photon:2322`). Un progetto con il modulo di produzione diverso da `config.settings.prod` imposta `FMC_PRODUCTION_SETTINGS_MODULE`.
+- **Nessun obbligo** per chi aggiorna senza adottare: i nomi nuovi non toccano il codice esistente. Unica eccezione: con `GEOCODER_ACT` acceso in produzione e `GEOCODER_URL` su localhost l'avvio ora si ferma (`E004`): **prima di aggiornare** controllare `GEOCODER_URL` nel `.env` del server (deve essere il nome del servizio, es. `http://shared-photon:2322`). Un progetto con il modulo di produzione diverso da `config.settings.prod` imposta `FMC_PRODUCTION_SETTINGS_MODULE`.
 - Per adottare (togliendo le copie locali di `common/`):
   - `REST_FRAMEWORK`: `DEFAULT_PAGINATION_CLASS` = `fmc_django.common.paginations.CustomPagination`, `DEFAULT_METADATA_CLASS` = `fmc_django.common.metadata.RelationalMetadata`, `EXCEPTION_HANDLER` = `fmc_django.common.exceptions.exception_handler`.
   - `LOG_APP_DOMAINS` → `FMC_LOG_APP_DOMAINS` (stessa forma); `"reorder"` si può togliere da `FMC_LOG_ACTIONS`.
