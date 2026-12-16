@@ -5,7 +5,9 @@ every 4xx of an anonymous request with a safe method (GET, HEAD, OPTIONS) and ev
 406 and 429 go only to the console; so does every anonymous 4xx raised while DRF checks the request (before the
 rate limit) and every 4xx of an anonymous write on a view without a rate limit of its own; the 4xx of anonymous
 writes refused by a view with a limit, every 4xx of a logged user and every 5xx stay in the log; never the values
-sent, the text of an exception or the names of the records.
+sent, the text of an exception or the names of the records. A ScopedRateThrottle without its scope is not a limit;
+an authentication that refuses while the handler reads the user leaves the original answer; the console has the
+path without the query string.
 """
 
 from functools import partial
@@ -22,15 +24,25 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import path
 from django.utils import translation
 from rest_framework import serializers, viewsets
+from rest_framework.authentication import BaseAuthentication
 from rest_framework.decorators import action, api_view, throttle_classes
-from rest_framework.exceptions import ErrorDetail, NotAuthenticated, Throttled, ValidationError
+from rest_framework.exceptions import (
+    AuthenticationFailed,
+    ErrorDetail,
+    NotAuthenticated,
+    NotFound,
+    Throttled,
+    ValidationError,
+)
 from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.request import Request
+from rest_framework.response import Response
 from rest_framework.routers import SimpleRouter
 from rest_framework.test import APIClient, APIRequestFactory, force_authenticate
 from rest_framework.throttling import AnonRateThrottle, ScopedRateThrottle
 from rest_framework.views import APIView
 
+from fmc_django.auth.views import LoginView
 from fmc_django.common.exceptions import (
     ANONYMOUS_CONSOLE_ONLY,
     CONSTRAINT,
@@ -247,6 +259,47 @@ class ActionViewSet(viewsets.ViewSet):
     @action(detail=False, methods=["post"])
     def unlimited(self, request):
         raise ValidationError({"name": "Wrong."})
+
+
+class ScopedWithoutScopeView(RefusingView):
+    """A ScopedRateThrottle without `throttle_scope`: DRF lets every request through, nothing is limited."""
+
+    throttle_classes = [ScopedRateThrottle]
+
+
+class OwnScopedThrottle(ScopedRateThrottle):
+    """A subclass of the project: it reads the scope from the view like its base."""
+
+
+class OwnScopedWithoutScopeView(RefusingView):
+    throttle_classes = [OwnScopedThrottle]
+
+
+class OwnScopedWithScopeView(OwnScopedWithoutScopeView):
+    throttle_scope = "refusing_test"
+
+
+class ParsingViewWithLimit(RefusingViewWithLimit):
+    """Reads the body in the method of the view: a body that is not JSON is a ParseError (400)."""
+
+    def post(self, request):
+        return Response(request.data)
+
+
+class FailingAuthentication(BaseAuthentication):
+    """An authenticator that refuses every request (a wrong token)."""
+
+    def authenticate(self, request):
+        raise AuthenticationFailed("Wrong token.")
+
+
+class FailingAuthenticationView(APIView):
+    authentication_classes = [FailingAuthentication]
+    permission_classes = [AllowAny]
+    throttle_classes = []
+
+    def get(self, request):
+        return Response({})
 
 
 class ExtraSerializer(serializers.Serializer):
@@ -861,6 +914,44 @@ class AnonymousRefusalTests(RefusedRequestTestCase):
         self.assertIn("Refused anonymous request", console.output[0])
         self.assertEqual(self.new_rows(before), [])
 
+    def test_a_406_before_the_csrf_check_of_the_login_stays_a_406(self):
+        # Il 406 nasce prima dell'autenticazione: leggere l'utente la avvia, e il CSRF rifiuta. Resta il 406.
+        factory = APIRequestFactory(enforce_csrf_checks=True)
+        request = factory.post("/api/auth/login/", {"email": "a@example.com"}, format="json", **UNSERVABLE)
+        self.assert_only_in_the_console(lambda: LoginView.as_view()(request), 406)
+
+    def test_an_authentication_that_fails_after_a_406_leaves_the_406(self):
+        request = APIRequestFactory().get("/failing/", **UNSERVABLE)
+        self.assert_only_in_the_console(lambda: FailingAuthenticationView.as_view()(request), 406)
+
+    def test_the_console_has_the_path_without_the_query_string(self):
+        with patch.object(RaisingView, "raised", NotFound()):
+            with self.assertLogs("fmc_django.common.exceptions", level="INFO") as console:
+                self.assertEqual(self.api.get("/raising/?email=mario.rossi@example.com").status_code, 404)
+        [line] = console.output
+        self.assertIn("404 GET NotFound '/raising/'", line)
+        self.assertNotIn("mario", line)
+        self.assertNotIn("?", line)
+
+    def test_a_scoped_throttle_without_a_scope_is_not_a_limit(self):
+        # DRF fa passare ogni richiesta quando la vista non ha lo scope: niente fa da tetto.
+        for view_class in (ScopedWithoutScopeView, OwnScopedWithoutScopeView):
+            with self.subTest(view=view_class.__name__):
+                self.assert_only_in_the_console(partial(self.call_the_view, view_class), 400)
+        self.assert_one_new_row(partial(self.call_the_view, OwnScopedWithScopeView), 400)
+
+    def test_a_body_that_is_not_json_is_a_refused_request(self):
+        # Un corpo illeggibile non è una validazione (90): è un altro 4xx (95), senza codici per campo.
+        before = self.last_pk()
+        request = APIRequestFactory().post("/parsing/", data="{not json", content_type="application/json")
+        response = ParsingViewWithLimit.as_view()(request)
+        self.assertEqual(response.status_code, 400)
+        [row] = self.new_rows(before)
+        self.assertEqual((row.code, row.action), ("SYSDB95W", "rejected"))
+        self.assertEqual(row.detail["info"], "400 POST ParseError")
+        self.assertIsNone(row.detail["data"])
+        self.assertNotIn("not json", f"{row.summary} {row.detail}")
+
     def test_the_numbers_and_the_console_statuses(self):
         self.assertEqual(
             (VALIDATION, CONSTRAINT, PROTECTED, DENIED, NOT_FOUND, REFUSED, UNHANDLED), (90, 91, 92, 93, 94, 95, 99)
@@ -948,6 +1039,19 @@ class AnonymousRefusalWithGlobalLimitTests(RefusedRequestTestCase):
     def test_a_function_view_with_its_own_throttle_classes_stays_in_the_log(self):
         self.assert_one_new_row(partial(self.anonymous_post, limited_function_view), 400)
 
+    def test_a_406_on_a_function_view_goes_only_to_the_console(self):
+        # Anche con un limite suo: la negoziazione rifiuta prima del controllo del limite.
+        def unservable_post(view):
+            return view(APIRequestFactory().post("/refusing/", {"name": "x"}, format="json", **UNSERVABLE))
+
+        self.assert_only_in_the_console(partial(unservable_post, limited_function_view), 406)
+        self.assert_only_in_the_console(partial(unservable_post, plain_function_view), 406)
+
+    def test_a_declared_scoped_throttle_without_a_scope_is_not_a_limit(self):
+        self.assert_console_only(ScopedWithoutScopeView, 400)
+        self.assert_console_only(OwnScopedWithoutScopeView, 400)
+        self.assert_one_row(OwnScopedWithScopeView, 400)
+
     def test_the_limit_of_an_action_counts_as_declared(self):
         self.assert_one_new_row(lambda: self.api.post("/actions/limited/"), 400)
         self.assert_only_in_the_console(lambda: self.api.post("/actions/unlimited/"), 400)
@@ -971,7 +1075,7 @@ class AnonymousRefusalWithGlobalLimitTests(RefusedRequestTestCase):
     def test_a_limit_passed_to_as_view_counts_as_declared(self):
         before = self.last_pk()
         request = APIRequestFactory().post("/refusing/", {"name": "x"}, format="json")
-        response = InheritingView.as_view(throttle_classes=[ScopedRateThrottle])(request)
+        response = InheritingView.as_view(throttle_classes=[BurstThrottle])(request)
         self.assertEqual(response.status_code, 400)
         self.assertEqual(len(self.new_rows(before)), 1)
 

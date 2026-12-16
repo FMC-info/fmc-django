@@ -14,6 +14,7 @@ class FmcLogConfig(AppConfig):
         from fmc_django.common.lookups import install_ilike
         from fmc_django.common.serializers import install_text_normalization
 
+        from . import checks  # noqa: F401 (registra il controllo di ATOMIC_REQUESTS)
         from .receivers import save_row
 
         install_text_normalization()  # a capo uniformi nei testi dell'API (anche da auth e settings)
