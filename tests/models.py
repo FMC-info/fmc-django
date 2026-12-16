@@ -158,6 +158,19 @@ class Entry(models.Model):
         return self.title
 
 
+class Memo(models.Model):
+    """A note that keeps its folder: RESTRICT, so the deletion of the folder raises RestrictedError.
+
+    The tests of the exception handler use it beside Entry (PROTECT, ProtectedError).
+    """
+
+    title = models.CharField(max_length=50)
+    folder = models.ForeignKey(Folder, null=True, blank=True, on_delete=models.RESTRICT, related_name="memos")
+
+    def __str__(self):
+        return self.title
+
+
 class EmailUser(AbstractEmailUser):
     """Concrete user on the package base, beside auth.User (the log tests log in with a username)."""
 

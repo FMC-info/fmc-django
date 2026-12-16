@@ -1,10 +1,11 @@
 """
 The common exception handler (common.exceptions): the answers of the database errors and of the blocked
 deletions, and the log of the refused requests (L12): reserved numbers 90-95 and 99 in the domain of the app;
-every 4xx of an anonymous request with a safe method (GET, HEAD, OPTIONS) and every anonymous 401, 403, 404
-and 429 go only to the console; so does every 4xx of an anonymous write on a view without a rate limit; the
-4xx of anonymous writes on a view with a limit, every 4xx of a logged user and every 5xx stay in the log;
-never the values sent, the text of an exception or the names of the records.
+every 4xx of an anonymous request with a safe method (GET, HEAD, OPTIONS) and every anonymous 401, 403, 404,
+406 and 429 go only to the console; so does every anonymous 4xx raised while DRF checks the request (before the
+rate limit) and every 4xx of an anonymous write on a view without a rate limit of its own; the 4xx of anonymous
+writes refused by a view with a limit, every 4xx of a logged user and every 5xx stay in the log; never the values
+sent, the text of an exception or the names of the records.
 """
 
 from functools import partial
@@ -21,8 +22,10 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import path
 from django.utils import translation
 from rest_framework import serializers, viewsets
+from rest_framework.decorators import action, api_view, throttle_classes
 from rest_framework.exceptions import ErrorDetail, NotAuthenticated, Throttled, ValidationError
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
+from rest_framework.request import Request
 from rest_framework.routers import SimpleRouter
 from rest_framework.test import APIClient, APIRequestFactory, force_authenticate
 from rest_framework.throttling import AnonRateThrottle, ScopedRateThrottle
@@ -32,6 +35,9 @@ from fmc_django.common.exceptions import (
     ANONYMOUS_CONSOLE_ONLY,
     CONSTRAINT,
     DENIED,
+    FIELD_NAME_MAX_LENGTH,
+    FIELDS_MAX_DEPTH,
+    FIELDS_MAX_ITEMS,
     NOT_FOUND,
     PROTECTED,
     REFUSED,
@@ -46,7 +52,7 @@ from fmc_django.common.exceptions import (
 from fmc_django.common.permissions import IsStaff
 from fmc_django.common.viewsets import FilterByMapMixin
 from fmc_django.system.log.models import Log
-from tests.models import Entry, Folder
+from tests.models import Entry, Folder, Memo
 
 HANDLER = {**settings.REST_FRAMEWORK, "EXCEPTION_HANDLER": "fmc_django.common.exceptions.exception_handler"}
 DOMAINS = {"SYS": "system", "TST": "tests", "APP": "application"}
@@ -173,15 +179,102 @@ class RaisingView(APIView):
     post = get
 
 
+class PartialWriteEntryViewSet(EntryViewSet):
+    """Two writes in the transaction of the view (D39): a folder, then the entry that the database refuses."""
+
+    def perform_create(self, serializer):
+        with transaction.atomic():
+            Folder.objects.create(name="Partial")
+            serializer.save()
+
+
+class RefusingPermission(BasePermission):
+    """Refuses with a 400 while DRF checks the request, before the rate limit."""
+
+    def has_permission(self, request, view):
+        raise ValidationError({"name": "Refused by the permission."})
+
+
+class RefusedByPermissionView(RefusingViewWithLimit):
+    permission_classes = [RefusingPermission]
+
+
+class RefusedByInitialView(RefusingViewWithLimit):
+    """An override of initial() that refuses before calling the one of DRF: the limit is not checked either."""
+
+    def initial(self, request, *args, **kwargs):
+        raise ValidationError({"name": "Refused before the checks."})
+
+
+class MissingRateThrottle(AnonRateThrottle):
+    """A throttle whose rate is not in the settings: building it raises ImproperlyConfigured."""
+
+    scope = "missing_rate_test"
+
+
+class BrokenThrottleView(RefusingView):
+    throttle_classes = [MissingRateThrottle]
+
+
+class BurstThrottle(AnonRateThrottle):
+    """A limit of its own for the function views."""
+
+    scope = "burst_test"
+
+
+@api_view(["GET"])
+def plain_function_view(request):
+    raise ValidationError({"name": "Wrong."})
+
+
+@api_view(["GET", "POST"])
+@throttle_classes([BurstThrottle])
+def limited_function_view(request):
+    raise ValidationError({"name": "Wrong."})
+
+
+class ActionViewSet(viewsets.ViewSet):
+    """Two anonymous actions that always answer 400: one with a limit of its own (@action), one without."""
+
+    permission_classes = [AllowAny]
+    # as_view() accetta solo attributi che la classe ha già: serve per throttle_scope di @action.
+    throttle_scope = None
+
+    @action(detail=False, methods=["post"], throttle_classes=[ScopedRateThrottle], throttle_scope="refusing_test")
+    def limited(self, request):
+        raise ValidationError({"name": "Wrong."})
+
+    @action(detail=False, methods=["post"])
+    def unlimited(self, request):
+        raise ValidationError({"name": "Wrong."})
+
+
+class ExtraSerializer(serializers.Serializer):
+    extra = serializers.DictField(child=serializers.IntegerField())
+
+
+class DictView(APIView):
+    """The keys of a DictField are chosen by the client."""
+
+    permission_classes = [AllowAny]
+    throttle_classes = []
+
+    def post(self, request):
+        ExtraSerializer(data=request.data).is_valid(raise_exception=True)
+
+
 router = SimpleRouter()
 router.register("entries", EntryViewSet, basename="entry")
+router.register("partial-entries", PartialWriteEntryViewSet, basename="partial-entry")
 router.register("declared", DeclaredDomainViewSet, basename="declared")
 router.register("folders", FolderViewSet, basename="folder")
 router.register("staff-folders", StaffFolderViewSet, basename="staff-folder")
+router.register("actions", ActionViewSet, basename="action")
 urlpatterns = [
     *router.urls,
     path("refusing/", RefusingView.as_view()),
     path("raising/", RaisingView.as_view()),
+    path("dict/", DictView.as_view()),
 ]
 
 settings_for_tests = {
@@ -197,7 +290,10 @@ class RefusedRequestTestCase(TestCase):
     def setUp(self):
         cache.clear()
         # Le viste di prova hanno uno scope di throttling: senza un rate il limite non si può calcolare.
-        rates = patch.dict(ScopedRateThrottle.THROTTLE_RATES, {"folders_test": "1000/min", "refusing_test": "1000/min"})
+        rates = patch.dict(
+            ScopedRateThrottle.THROTTLE_RATES,
+            dict.fromkeys(("folders_test", "refusing_test", "base_test", "burst_test"), "1000/min"),
+        )
         rates.start()
         self.addCleanup(rates.stop)
         self.api = APIClient()
@@ -219,6 +315,15 @@ class RefusedRequestTestCase(TestCase):
             self.assertEqual(call().status_code, expected_status)
         self.assertIn("Refused anonymous request", console.output[0])
         self.assertEqual(self.new_rows(before), [])
+
+    def assert_one_new_row(self, call, expected_status):
+        before = self.last_pk()
+        self.assertEqual(call().status_code, expected_status)
+        self.assertEqual(len(self.new_rows(before)), 1)
+
+    def anonymous_post(self, view):
+        """An anonymous POST straight to a view function, as an endpoint would receive it."""
+        return view(APIRequestFactory().post("/refusing/", {"name": "x"}, format="json"))
 
 
 @override_settings(**settings_for_tests)
@@ -257,12 +362,39 @@ class DatabaseErrorTests(RefusedRequestTestCase):
             "Il database ha rifiutato l'operazione: i dati sono in conflitto con un altro record o con una regola.",
         )
 
-    def test_the_transaction_is_marked_for_rollback(self):
+    def test_the_writes_are_undone_by_the_transaction_of_the_view_and_the_row_stays(self):
+        # Il gestore non annulla niente: lo fa il transaction.atomic() della vista (D39), da cui l'errore esce.
+        Entry.objects.create(title="taken")
+        self.api.force_authenticate(self.staff)
+        before = self.last_pk()
+        response = self.api.post("/partial-entries/", {"title": "taken"}, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(Folder.objects.filter(name="Partial").exists())
+        self.assertEqual(Entry.objects.filter(title="taken").count(), 1)
+        self.assertEqual([row.code for row in self.new_rows(before)], ["SYSDB91W"])
+
+    def test_a_database_error_writes_its_traceback_in_the_console_without_the_text(self):
+        # Spesso è un errore del codice: il traceback serve, il testo del database no (nomi, colonne, valori).
         self.api.force_authenticate(self.staff)
         with patch("tests.common.test_exceptions.EntryViewSet.list", side_effect=IntegrityError(DATABASE_TEXT)):
-            with patch("fmc_django.common.exceptions.set_rollback") as set_rollback:
-                self.api.get("/entries/")
-        set_rollback.assert_called_once_with()
+            with self.assertLogs("fmc_django.common.exceptions", level="WARNING") as console:
+                self.assertEqual(self.api.get("/entries/").status_code, 400)
+        [line] = console.output
+        self.assertIn("Traceback (most recent call last)", line)
+        self.assertIn("IntegrityError", line)
+        self.assertIn("400 GET IntegrityError", line)
+        self.assertNotIn("secret-column", line)
+        self.assertNotIn("tests_entry", line)
+
+    def test_a_real_constraint_writes_no_text_of_the_database_in_the_console(self):
+        Entry.objects.create(title="taken")
+        self.api.force_authenticate(self.staff)
+        with self.assertLogs("fmc_django.common.exceptions", level="WARNING") as console:
+            self.api.post("/entries/", {"title": "taken"}, format="json")
+        self.assertIn("IntegrityError", console.output[0])
+        # Il testo di SQLite («tests_entry.title») e di PostgreSQL («tests_entry_title_key», chiave e valore).
+        self.assertNotIn("tests_entry", console.output[0])
+        self.assertNotIn("(taken)", console.output[0])
 
     def test_the_log_row_of_a_real_constraint_has_the_table(self):
         Entry.objects.create(title="taken")
@@ -353,6 +485,50 @@ class BlockedDeletionTests(RefusedRequestTestCase):
     def test_a_deletion_that_is_not_blocked_works(self):
         free = Folder.objects.create(name="Free")
         self.assertEqual(self.delete(self.staff, f"/folders/{free.pk}/").status_code, 204)
+
+    def test_a_blocked_deletion_is_not_a_bug_and_writes_no_traceback(self):
+        with self.assertNoLogs("fmc_django.common.exceptions", level="WARNING"):
+            self.assertEqual(self.delete(self.staff).status_code, 400)
+
+
+@override_settings(**settings_for_tests)
+class RestrictedDeletionTests(RefusedRequestTestCase):
+    """RESTRICT blocks the deletion like PROTECT, with RestrictedError: same answer and same row."""
+
+    def setUp(self):
+        super().setUp()
+        self.folder = Folder.objects.create(name="Folder of the memos")
+        for title in ("Memo B", "Memo A"):
+            Memo.objects.create(title=title, folder=self.folder)
+
+    def delete(self, user):
+        self.api.force_authenticate(user)
+        return self.api.delete(f"/folders/{self.folder.pk}/")
+
+    def test_staff_reads_the_names_of_the_linked_records(self):
+        response = self.delete(self.staff)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.data["detail"],
+            "This record cannot be deleted: 2 linked records depend on it. Linked records: memo «Memo B», memo «Memo A».",
+        )
+        self.assertTrue(Folder.objects.filter(pk=self.folder.pk).exists())
+        self.assertEqual(Memo.objects.count(), 2)
+
+    def test_a_user_who_is_not_staff_gets_only_the_count(self):
+        response = self.delete(self.plain)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data["detail"], "This record cannot be deleted: 2 linked records depend on it.")
+
+    def test_the_row_has_the_number_of_a_blocked_deletion_and_no_name(self):
+        before = self.last_pk()
+        self.delete(self.staff)
+        [row] = self.new_rows(before)
+        self.assertEqual((row.code, row.action, row.entity), ("SYSDB92W", "rejected", "tests.Folder"))
+        self.assertEqual(row.detail["info"], "400 DELETE RestrictedError")
+        text = f"{row.summary} {row.detail}"
+        for name in ("Memo A", "Memo B", "Folder of the memos"):
+            self.assertNotIn(name, text)
 
 
 class DescribeRecordsTests(TestCase):
@@ -455,6 +631,29 @@ class RefusedRequestLogTests(RefusedRequestTestCase):
         with patch("fmc_django.common.exceptions.log_event", side_effect=RuntimeError("log down")):
             with self.assertLogs("fmc_django.common.exceptions", level="ERROR"):
                 self.assertEqual(self.api.get("/staff-folders/").status_code, 403)
+
+    def test_a_failing_log_writes_its_traceback_in_the_console_without_the_text(self):
+        # Il testo dell'errore del database può contenere i dati della riga: in console solo tipo e righe di codice.
+        self.api.force_authenticate(self.plain)
+        failure = IntegrityError("value too long: secret-value-123")
+        with patch("fmc_django.common.exceptions.log_event", side_effect=failure):
+            with self.assertLogs("fmc_django.common.exceptions", level="ERROR") as console:
+                self.api.get("/staff-folders/")
+        [line] = console.output
+        self.assertIn("Could not log the outcome of the request: 403 GET PermissionDenied", line)
+        self.assertIn("Traceback (most recent call last)", line)
+        self.assertIn("IntegrityError", line)
+        self.assertNotIn("secret-value-123", line)
+
+    def test_validation_codes_of_a_dict_field_never_carry_the_keys_sent(self):
+        # Le chiavi di un DictField le sceglie il client: un indirizzo email non deve finire nel log.
+        self.api.force_authenticate(self.staff)
+        before = self.last_pk()
+        response = self.api.post("/dict/", {"extra": {"mario.rossi@example.com": "x", "count": "y"}}, format="json")
+        self.assertEqual(response.status_code, 400)
+        [row] = self.new_rows(before)
+        self.assertEqual(row.detail["data"]["fields"], {"extra": {"?": ["invalid"], "count": ["invalid"]}})
+        self.assertNotIn("mario", f"{row.summary} {row.detail}")
 
     def test_django_validation_errors_are_a_400(self):
         raising = patch.object(
@@ -619,11 +818,54 @@ class AnonymousRefusalTests(RefusedRequestTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual([row.action for row in self.new_rows(before)], ["rejected"])
 
+    def test_anonymous_406_on_a_write_with_a_limit_goes_only_to_the_console(self):
+        # La negoziazione risponde 406 prima del controllo del limite: il contatore non scende e niente fa da tetto.
+        self.assert_only_in_the_console(
+            lambda: self.api.post("/folders/", {"name": "x"}, format="json", **UNSERVABLE), 406
+        )
+
+    def test_406_on_a_write_of_a_logged_user_is_logged(self):
+        self.api.force_authenticate(self.staff)
+        self.assert_one_new_row(lambda: self.api.post("/folders/", {"name": "x"}, format="json", **UNSERVABLE), 406)
+
+    def test_anonymous_4xx_raised_while_drf_checks_the_request_goes_only_to_the_console(self):
+        # Un permesso o un initial() che rifiutano con un 400 su una vista con limite: il limite non è stato contato.
+        for view_class in (RefusedByPermissionView, RefusedByInitialView):
+            with self.subTest(view=view_class.__name__):
+                self.assert_only_in_the_console(partial(self.call_the_view, view_class), 400)
+
+    def test_the_same_4xx_raised_by_the_method_of_the_view_stays_in_the_log(self):
+        self.assert_one_new_row(partial(self.call_the_view, RefusingViewWithLimit), 400)
+
+    def test_a_base_of_the_project_with_a_limit_counts_without_a_global_limit(self):
+        self.assert_one_new_row(partial(self.call_the_view, InheritingFromLimitedBaseView), 400)
+        self.assert_only_in_the_console(partial(self.call_the_view, UnlimitedOverrideView), 400)
+
+    def test_the_limit_of_an_action_counts_without_a_global_limit(self):
+        self.assert_one_new_row(lambda: self.api.post("/actions/limited/"), 400)
+        self.assert_only_in_the_console(lambda: self.api.post("/actions/unlimited/"), 400)
+
+    def test_a_function_view_counts_only_with_its_own_limit(self):
+        self.assert_only_in_the_console(partial(self.anonymous_post, plain_function_view), 405)
+        self.assert_one_new_row(partial(self.anonymous_post, limited_function_view), 400)
+
+    def test_a_limit_that_cannot_be_built_sends_the_refusal_to_the_console(self):
+        # get_throttles() solleva ImproperlyConfigured (rate mancante): il gestore non deve sostituire l'eccezione.
+        request = Request(APIRequestFactory().post("/refusing/"))
+        before = self.last_pk()
+        with self.assertLogs("fmc_django.common.exceptions", level="INFO") as console:
+            response = exception_handler(
+                ValidationError({"name": "Wrong."}), {"request": request, "view": BrokenThrottleView()}
+            )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("Refused anonymous request", console.output[0])
+        self.assertEqual(self.new_rows(before), [])
+
     def test_the_numbers_and_the_console_statuses(self):
         self.assertEqual(
             (VALIDATION, CONSTRAINT, PROTECTED, DENIED, NOT_FOUND, REFUSED, UNHANDLED), (90, 91, 92, 93, 94, 95, 99)
         )
-        self.assertEqual(ANONYMOUS_CONSOLE_ONLY, frozenset({401, 403, 404, 429}))
+        self.assertEqual(ANONYMOUS_CONSOLE_ONLY, frozenset({401, 403, 404, 406, 429}))
 
 
 GLOBAL_LIMIT = {
@@ -679,8 +921,46 @@ class AnonymousRefusalWithGlobalLimitTests(RefusedRequestTestCase):
         self.assert_one_row(RefusingViewWithLimit, 400)
         self.assert_one_row(RefusingViewWithLimit, 405, method="put")
 
-    def test_a_view_with_its_own_throttle_scope_stays_in_the_log(self):
-        self.assert_one_row(ScopeOnlyView, 400)
+    def test_a_throttle_scope_without_a_scoped_throttle_is_not_a_limit(self):
+        # Fra i limiti della vista (quello globale, AnonRateThrottle) nessuno legge lo scope: non limita niente.
+        self.assert_console_only(ScopeOnlyView, 400)
+
+    def test_a_throttle_scope_with_a_scoped_throttle_among_the_global_ones_stays_in_the_log(self):
+        both = [AnonRateThrottle, ScopedRateThrottle]
+        global_limit = {
+            **GLOBAL_LIMIT,
+            "DEFAULT_THROTTLE_CLASSES": [f"{cls.__module__}.{cls.__name__}" for cls in both],
+        }
+        with override_settings(REST_FRAMEWORK=global_limit), patch.object(APIView, "throttle_classes", both):
+            self.assert_one_row(ScopeOnlyView, 400)
+            # Senza lo scope il limite resta quello globale: solo console.
+            self.assert_console_only(InheritingView, 400)
+
+    def test_a_function_view_with_the_global_limit_has_no_limit_of_its_own(self):
+        # @api_view copia nella sua classe il limite globale: non è un limite della vista.
+        @api_view(["GET"])
+        def function_view(request):
+            raise ValidationError({"name": "Wrong."})
+
+        self.assertEqual(function_view.cls.throttle_classes, [AnonRateThrottle])
+        self.assert_only_in_the_console(partial(self.anonymous_post, function_view), 405)
+
+    def test_a_function_view_with_its_own_throttle_classes_stays_in_the_log(self):
+        self.assert_one_new_row(partial(self.anonymous_post, limited_function_view), 400)
+
+    def test_the_limit_of_an_action_counts_as_declared(self):
+        self.assert_one_new_row(lambda: self.api.post("/actions/limited/"), 400)
+        self.assert_only_in_the_console(lambda: self.api.post("/actions/unlimited/"), 400)
+
+    def test_the_declared_limits_are_not_built(self):
+        # Con un limite globale si leggono solo le classi: una rate mancante non fa fallire il gestore.
+        request = Request(APIRequestFactory().post("/refusing/"))
+        before = self.last_pk()
+        response = exception_handler(
+            ValidationError({"name": "Wrong."}), {"request": request, "view": BrokenThrottleView()}
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(len(self.new_rows(before)), 1)
 
     def test_a_view_that_inherits_the_limit_from_a_base_of_the_project_stays_in_the_log(self):
         self.assert_one_row(InheritingFromLimitedBaseView, 400)
@@ -731,6 +1011,16 @@ class DomainTests(TestCase):
         # un prefisso è un percorso di moduli, non un inizio di parola
         self.assertEqual(_domain(self.view("apps.contactsx.views")), "SYS")
         self.assertEqual(_domain(self.view("other.apps.contacts")), "SYS")
+
+    def test_the_longest_prefix_wins_whatever_the_order_of_the_setting(self):
+        for domains in (
+            {"apps": "APP", "apps.contacts": "CNT", "apps.contacts.public": "PUB"},
+            {"apps.contacts.public": "PUB", "apps.contacts": "CNT", "apps": "APP"},
+        ):
+            with self.subTest(order=list(domains)), override_settings(FMC_LOG_APP_DOMAINS=domains):
+                self.assertEqual(_domain(self.view("apps.contacts.public.views")), "PUB")
+                self.assertEqual(_domain(self.view("apps.contacts.views")), "CNT")
+                self.assertEqual(_domain(self.view("apps.company.views")), "APP")
 
     @override_settings(FMC_LOG_APP_DOMAINS={"apps.contacts": "CNT"})
     def test_the_domain_declared_by_the_view_wins(self):
@@ -790,6 +1080,46 @@ class FieldCodesTests(SimpleTestCase):
             _field_codes(ValidationError({"name": [ErrorDetail("Wrong.", code="blank")]})), {"name": ["blank"]}
         )
         self.assertEqual(_field_codes(ValidationError("x", code="oops")), {"non_field_errors": ["oops"]})
+
+    def test_names_that_are_not_identifiers_are_hidden(self):
+        # Le chiavi di un DictField le sceglie il client; gli indici di un ListField restano.
+        codes = _field_codes(
+            ValidationError({"extra": {"mario.rossi@example.com": ["x"], "Rossi Mario": ["x"], "count": ["x"]}})
+        )
+        self.assertEqual(codes, {"extra": {"?": ["invalid"], "count": ["invalid"]}})
+        self.assertEqual(
+            _field_codes(ValidationError({"tags": {0: ["x"], 3: ["x"]}})),
+            {"tags": {"0": ["invalid"], "3": ["invalid"]}},
+        )
+
+    def test_long_names_and_codes_are_cut(self):
+        long_name = "n" * 200
+        codes = _field_codes(ValidationError({long_name: [ErrorDetail("x", code="c" * 200)]}))
+        [(name, [code])] = codes.items()
+        self.assertEqual(name, "n" * (FIELD_NAME_MAX_LENGTH - 1) + "…")
+        self.assertEqual(code, "c" * (FIELD_NAME_MAX_LENGTH - 1) + "…")
+
+    def test_the_entries_beyond_the_limit_are_only_counted(self):
+        extra = FIELDS_MAX_ITEMS + 7
+        codes = _field_codes(ValidationError({f"field_{index}": ["x"] for index in range(extra)}))
+        self.assertEqual(len(codes), FIELDS_MAX_ITEMS + 1)
+        self.assertEqual(codes["+"], 7)
+        # many=True: una voce per riga inviata, anche quelle senza errori.
+        rows = _field_codes(ValidationError({"lines": [{"qty": ["x"]}] + [{}] * (extra - 1)}))["lines"]
+        self.assertEqual(len(rows), FIELDS_MAX_ITEMS + 1)
+        self.assertEqual((rows[0], rows[-1]), ({"qty": ["invalid"]}, "+7"))
+
+    def test_the_depth_is_limited(self):
+        nested = ["x"]
+        for _ in range(FIELDS_MAX_DEPTH + 3):
+            nested = {"inner": nested}
+        codes = _field_codes(ValidationError({"outer": nested}))
+        depth = 0
+        while isinstance(codes, dict):
+            codes = codes.get("outer", codes.get("inner"))
+            depth += 1
+        self.assertEqual(codes, "…")
+        self.assertEqual(depth, FIELDS_MAX_DEPTH)
 
 
 class HandlerWithoutAViewTests(SimpleTestCase):
