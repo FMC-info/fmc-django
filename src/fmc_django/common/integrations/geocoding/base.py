@@ -1,9 +1,10 @@
 """Shapes shared by the drivers and the matching: what a driver returns, what the caller gets.
 
-A driver (a module named as GEOCODER_DRIVER, e.g. `photon.py`) offers two functions and knows
+A driver (a module named as GEOCODER_DRIVER, e.g. `photon.py`) offers three functions and knows
 nothing of the comparison rules:
     find_addresses(query, limit, streets_only=False) -> list[Candidate]
     find_cities(name, limit)     -> list[Place]
+    find_suggestions(text, limit, country, bias=None) -> list[Suggestion]
 and raises GeocoderUnavailable for any failure of the service.
 """
 
@@ -39,6 +40,21 @@ class Place:
 
     name: str
     country: str
+
+
+# Campi di un suggerimento, nell'ordine in cui escono: gli stessi dei campi d'indirizzo dei modelli.
+SUGGESTION_FIELDS = ("street", "street_number", "city", "postal_code", "province_name")
+
+
+@dataclass(frozen=True)
+class Suggestion:
+    """One address proposed while typing, in the fields of the address of the models (not cut, not merged)."""
+
+    street: str
+    street_number: str  # vuoto per una via
+    city: str
+    postal_code: str
+    province_name: str  # il nome (la sigla la ricava chi chiama); dove non c'è la provincia, la regione
 
 
 @dataclass(frozen=True)

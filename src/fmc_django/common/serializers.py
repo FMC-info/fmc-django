@@ -1,4 +1,4 @@
-"""Serializer pieces shared by the projects: line endings of the texts and durations as HH:MM.
+"""Serializer pieces shared by the projects: line endings of the texts, durations as HH:MM, web addresses.
 
 Texts received by the API with Unix line endings, for every ModelSerializer of the project.
 A form with a file is sent in multipart, and the browser turns every new line of the texts into
@@ -7,11 +7,22 @@ change at every save and the audit log would show changes that are not there.
 
 `HoursMinutesField` is the duration written as `HH:MM` (D48). It is declared by hand in the
 serializer: `install_text_normalization()` does not touch the model's DurationFields.
+
+`WebAddressField` is the field for a web address typed by a person: it accepts `www.example.com` as well
+as `https://www.example.com`, so the form does not make people write a scheme they do not know.
+`WebAddressFieldsMixin` makes a ModelSerializer use it for every `models.URLField`, keeping label,
+help_text and validators of the model in the OPTIONS metadata. `GoogleMapsEmbedField` and `LinesField`
+are the other two fields with a form of their own.
 """
 
+import html
+import re
+import unicodedata
 from datetime import timedelta
 
 from django.core.exceptions import ObjectDoesNotExist
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.validators import URLValidator
 from django.db import models
 from django.db.models import QuerySet
 from django.utils.translation import gettext_lazy as _
@@ -20,6 +31,8 @@ from rest_framework.fields import empty, get_attribute
 
 from fmc_django.common.durations import DurationParseError, format_duration, parse_duration, whole_minutes
 from fmc_django.common.fields import EncryptedTextField
+from fmc_django.common.text import fold_text
+from fmc_django.common.validators import validate_google_maps_embed_url
 
 
 def normalize_newlines(value: str) -> str:
@@ -131,6 +144,170 @@ class HoursMinutesField(serializers.CharField):
         except (AttributeError, KeyError, TypeError, ObjectDoesNotExist):
             return None
         return value if isinstance(value, timedelta) else None
+
+
+# Schema con "//" davanti (https://, ftp://): è sempre uno schema.
+_SCHEME_WITH_SLASHES = re.compile(r"^([a-z][a-z0-9+.\-]*)://", re.IGNORECASE)
+# Schema senza "//" (javascript:, mailto:, tel:, data:). "dominio:8080/percorso" non lo è: dopo i
+# due punti c'è una porta, cioè solo cifre seguite da fine, "/", "?" o "#".
+_SCHEME_WITHOUT_SLASHES = re.compile(r"^[a-z][a-z0-9+.\-]*:(?!\d+(?:[/?#]|$))", re.IGNORECASE)
+
+_URL_VALIDATOR = URLValidator(schemes=["http", "https"])
+
+
+class WebAddressField(serializers.URLField):
+    """URL field that adds `https://` when the scheme is missing.
+
+    Keeps `http://` and `https://`, refuses any other scheme (javascript:, ftp:, mailto:, tel:,
+    data:), spaces and domains without a dot. Blank is allowed only where the model allows it.
+    `max_length` is checked after the scheme is added, on the value that will be saved.
+    """
+
+    default_error_messages = {
+        "invalid": _("Enter a valid web address (e.g. https://www.example.com)."),
+        "scheme": _("Only http:// and https:// addresses are allowed."),
+    }
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        # Il validatore di DRF pretende lo schema: qui lo si controlla dopo averlo aggiunto.
+        self.validators = [v for v in self.validators if not isinstance(v, URLValidator)]
+
+    def prepare(self, value):
+        """Hook for subclasses: the text already stripped, before the address is checked."""
+        return value
+
+    def to_internal_value(self, data):
+        value = self.prepare(super().to_internal_value(data))  # CharField toglie gli spazi ai lati
+        # Spazi e caratteri di controllo (tab, a capo, NUL) dentro l'indirizzo, e "\": i browser lo
+        # trattano come "/" e "https://example.com\@evil.it" porterebbe a un altro dominio.
+        if any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in value) or "\\" in value:
+            self.fail("invalid")
+
+        if value.startswith("//"):
+            value = f"https:{value}"
+        elif match := _SCHEME_WITH_SLASHES.match(value):
+            if match.group(1).lower() not in ("http", "https"):
+                self.fail("scheme")
+            value = match.group(1).lower() + value[len(match.group(1)) :]
+        elif _SCHEME_WITHOUT_SLASHES.match(value):
+            self.fail("scheme")
+        else:
+            value = f"https://{value}"
+
+        authority = value.split("://", 1)[1].split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+        # Niente utente e password nell'indirizzo ("user:pass@host", e "info@dominio.it" scritto
+        # al posto di un sito): confonde chi legge il link e serve a mascherare il vero dominio.
+        if "@" in authority:
+            self.fail("invalid")
+        # Senza punto nel dominio (es. "localhost", "https://abc") non è un indirizzo del sito di qualcuno.
+        if not authority.startswith("[") and "." not in authority.rsplit(":", 1)[0]:
+            self.fail("invalid")
+        try:
+            _URL_VALIDATOR(value)
+        except DjangoValidationError:
+            self.fail("invalid")
+        return value
+
+
+# <iframe ... src="..." ...></iframe>, l'unico HTML ammesso nel campo della mappa
+_IFRAME = re.compile(
+    r"<iframe\b[^>]*?\ssrc\s*=\s*(?:\"([^\"]*)\"|'([^']*)')[^>]*>\s*(?:</iframe\s*>)?",
+    re.IGNORECASE,
+)
+
+
+class GoogleMapsEmbedField(WebAddressField):
+    """Address of an embedded Google map. Whoever pastes the whole `<iframe ...>` that Google
+    gives gets its `src` (with `&amp;` read as `&`); any other HTML is refused with the message of
+    the map validator, which says what to copy. The final address, the one that is saved, always goes
+    through `validate_google_maps_embed_url`: an address of any other site is refused, with or
+    without the iframe around it."""
+
+    def to_internal_value(self, data):
+        value = super().to_internal_value(data)
+        # Il dominio si giudica sul valore finale (dopo l'estrazione del src e lo schema aggiunto), mai su
+        # quello incollato: il sito mette questo indirizzo in un iframe.
+        try:
+            validate_google_maps_embed_url(value)
+        except DjangoValidationError as error:
+            raise serializers.ValidationError(error.messages) from error
+        return value
+
+    def prepare(self, value):
+        if "<" not in value and ">" not in value:
+            return value
+        match = _IFRAME.fullmatch(value)
+        if match is None:
+            try:
+                validate_google_maps_embed_url(value)
+            except DjangoValidationError as error:
+                raise serializers.ValidationError(error.messages) from error
+            return value  # un indirizzo di Google con "<" o ">" nella query: lo giudicano i controlli
+        return html.unescape(match.group(1) if match.group(1) is not None else match.group(2)).strip()
+
+
+class LinesField(serializers.Field):
+    """A list of names edited as text, one per line (metadata type `lines`).
+
+    Reads a list (of strings, or of objects with a `name`) as the text and writes the text back as a
+    list of names: lines are stripped, empty lines and repeated names (same name without regard to
+    case, accents and spaces) are dropped, the order of the person is kept. The form can send an
+    empty text: it means an empty list."""
+
+    metadata_type = "lines"
+    default_error_messages = {
+        "invalid": _("Enter the text with one entry per line."),
+        "too_many": _("Too many entries: at most {max_lines}."),
+        "too_long": _("Each entry can have at most {max_length} characters."),
+    }
+
+    def __init__(self, *, max_lines=100, max_line_length=100, **kwargs):
+        kwargs.setdefault("required", False)
+        super().__init__(**kwargs)
+        self.max_lines = max_lines
+        self.max_line_length = max_line_length
+        # In multipart il campo vuoto arriva come stringa vuota: senza questo DRF lo salterebbe.
+        self.allow_blank = True
+
+    def to_internal_value(self, data):
+        if not isinstance(data, str):
+            self.fail("invalid")
+        # Un testo più lungo di così non può stare nei limiti nemmeno con righe vuote e spazi in abbondanza:
+        # si rifiuta subito, senza scorrerlo.
+        if len(data) > self.max_lines * (self.max_line_length + 2) * 2:
+            self.fail("too_many", max_lines=self.max_lines)
+        names, seen = [], set()
+        for raw in data.splitlines():
+            name = " ".join(raw.split())
+            if not name:
+                continue
+            if len(name) > self.max_line_length:
+                self.fail("too_long", max_length=self.max_line_length)
+            # NUL e gli altri caratteri di controllo (e i surrogati) non sono testo: il database li rifiuta (500)
+            if any(unicodedata.category(char) in ("Cc", "Cs") for char in name):
+                self.fail("invalid")
+            key = fold_text(name)
+            if key in seen:
+                continue
+            seen.add(key)
+            names.append(name)
+            if len(names) > self.max_lines:
+                self.fail("too_many", max_lines=self.max_lines)
+        return names
+
+    def to_representation(self, value):
+        return "\n".join(item["name"] if isinstance(item, dict) else str(item) for item in value or [])
+
+
+class WebAddressFieldsMixin:
+    """ModelSerializer mixin: every `models.URLField` becomes a `WebAddressField`."""
+
+    # Calcolato a ogni uso: install_text_normalization() cambia il mapping di ModelSerializer in ready(),
+    # e una copia fatta all'import (se questo modulo arriva prima) perderebbe i suoi campi.
+    @property
+    def serializer_field_mapping(self):
+        return {**super().serializer_field_mapping, models.URLField: WebAddressField}
 
 
 def install_text_normalization():

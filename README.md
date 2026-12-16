@@ -7,8 +7,10 @@ Codice comune dei progetti Django di FMC-info (regole K03-K09 di fmc-standards).
 Dalla release, a versione fissata (K04), in `requirements.txt`:
 
 ```
-fmc-django @ https://github.com/FMC-info/fmc-django/releases/download/v0.5.0/fmc_django-0.5.0-py3-none-any.whl
+fmc-django[exports,images] @ https://github.com/FMC-info/fmc-django/releases/download/v0.6.0/fmc_django-0.6.0-py3-none-any.whl
 ```
+
+Gli extra sono facoltativi: `exports` (openpyxl e reportlab) per gli elenchi in xlsx e PDF, `images` (pillow) per `AspectRatioValidator`. Senza extra: `fmc-django @ <stesso indirizzo>`.
 
 Senza `--hash`: una sola riga con l'hash obbliga pip a volerlo su tutte le dipendenze. Una release pubblicata non si sostituisce mai: una correzione è una versione nuova.
 
@@ -98,7 +100,60 @@ classify_area("Milano Nord")   # "place" (AREA_CITY / AREA_PLACE)
 - Il guasto si scrive nel log (categoria S, `SYSEX04S`, dominio `FMC_LOG_SYSTEM_DOMAIN`, o il codice di `FMC_GEOCODER_LOG_CODE`; frase leggibile it/en) con solo `reason` e `status`; non fallisce mai se il log non si scrive. La riga sta nella transazione del chiamante, dentro un suo savepoint: se il chiamante fa rollback (un errore di validazione con `ATOMIC_REQUESTS`) la riga si perde. Chi la vuole sempre chiama con `log=False` e, fuori dalla transazione, `geocoding.log_failure(exc)`; meglio ancora chiamare il servizio fuori da `atomic`.
 - Rete: libreria standard (`http.client`), nessuna dipendenza nuova. Nessun redirect seguito, nessun proxy dell'ambiente, User-Agent generico, risposta letta fino a 1 MiB. **Tempo**: dopo la connessione l'intera chiamata (intestazioni e corpo) dura al massimo 2 volte `GEOCODER_TIMEOUT`: un timer chiude il socket, quindi un server che manda un byte alla volta non la tiene aperta (provato con un server locale). **Non limitati dal totale**: la risoluzione DNS (`getaddrinfo` non si interrompe) e ogni tentativo di connessione, che dura al massimo `GEOCODER_TIMEOUT` per indirizzo; con un indirizzo IP o un nome della rete dei container il DNS non pesa. Con un indirizzo non trovato alla prima ricerca ne parte una seconda per sole vie (al massimo due chiamate, quindi fino a 4 volte il timeout).
 - Il civico si toglie da «snc», «s.n.c.», «sn», «s.n.» (civico assente) e da interno, scala, piano, palazzo dopo il numero («Via Roma 10 int. 3» è il civico 10; «Via Torre 5», «Via Scala 4» restano vie). «10 bis» e «10 A» sono civici; di un intervallo («10-12», «10/12») vale uno dei due estremi trovato, altrimenti il centro della via. Con un host IPv6 la porta è sempre esplicita e con https i certificati e il nome dell'host sono verificati.
-- Limiti noti: il CAP deve coincidere con quello che OSM ha sul tratto di via (un CAP generico come «20100» a Milano, o uno che nessun tratto ha, come «20125» per Viale Monza, non coincide: non trovato); «Via» scritto per un «Corso» non coincide; una via con parole in più dopo il nome («Via Roma» contro «Via Roma Antica») o con un qualificatore davanti («Via Nuova Roma») è un'altra via e non vale; le parole dietro valgono solo dopo uno dei nomi da solo di `ALONE_NAMES` (dante, leonardo, michelangelo, raffaello, cristoforo, galileo, giotto, tiziano, donatello, caravaggio: altri casi, come «Via Marco» per «Via Marco Polo», danno non trovato); i numeri in lettere sono capiti fino a 31 e i romani fino a 39. I suggerimenti mentre si scrive non ci sono ancora.
+- Limiti noti: il CAP deve coincidere con quello che OSM ha sul tratto di via (un CAP generico come «20100» a Milano, o uno che nessun tratto ha, come «20125» per Viale Monza, non coincide: non trovato); «Via» scritto per un «Corso» non coincide; una via con parole in più dopo il nome («Via Roma» contro «Via Roma Antica») o con un qualificatore davanti («Via Nuova Roma») è un'altra via e non vale; le parole dietro valgono solo dopo uno dei nomi da solo di `ALONE_NAMES` (dante, leonardo, michelangelo, raffaello, cristoforo, galileo, giotto, tiziano, donatello, caravaggio: altri casi, come «Via Marco» per «Via Marco Polo», danno non trovato); i numeri in lettere sono capiti fino a 31 e i romani fino a 39.
+- **Suggerimenti mentre si scrive**: `suggest(text, limit=8, *, country="IT", max_lengths=None, log=True)` restituisce al massimo `limit` (1-20) indirizzi come dict `street`, `street_number`, `city`, `postal_code`, `province_name`, `label` («Via Roma 10, 20100 Città (Provincia)»), solo del paese chiesto, senza doppioni; sotto 3 caratteri `[]` senza rete. La provincia esce per nome (dove manca, la regione): la sigla la ricava il progetto (`fmc_django.common.provinces.province_code`). `max_lengths={"street": 50, ...}` taglia i campi alle colonne del progetto (di default nessun taglio). Stessi esiti delle altre funzioni (`GeocoderDisabled`, `GeocoderUnavailable`); il guasto si scrive nel log al massimo una volta al minuto per motivo, perché la funzione si chiama a ogni tasto. La vista che la chiama ha il suo limite di richieste. Preferenza per una zona: `GEOCODER_BIAS_LAT` e `GEOCODER_BIAS_LON` (tutti e due, numeri nei limiti; default nessuna). Ogni driver ha `find_addresses`, `find_cities` e `find_suggestions`.
+- **Controlli all'avvio**: `E004` ferma l'avvio quando `GEOCODER_ACT` è acceso, i settings sono quelli di produzione (`DJANGO_SETTINGS_MODULE` uguale a `FMC_PRODUCTION_SETTINGS_MODULE`, default `config.settings.prod`; mai deciso da `DEBUG`) e l'host di `GEOCODER_URL` è la macchina stessa (`localhost`, `*.localhost`, `127.x.x.x`, `::1`, `0.0.0.0` e le forme abbreviate come `127.1`): nel container è il backend stesso, si usa il nome del servizio (`http://shared-photon:2322`). `E005`: una sola delle due coordinate di `GEOCODER_BIAS_*`, o non numeri nei limiti.
+
+## Basi delle API
+
+```python
+REST_FRAMEWORK = {
+    "DEFAULT_PAGINATION_CLASS": "fmc_django.common.paginations.CustomPagination",
+    "DEFAULT_METADATA_CLASS": "fmc_django.common.metadata.RelationalMetadata",
+    "EXCEPTION_HANDLER": "fmc_django.common.exceptions.exception_handler",
+}
+FMC_LOG_APP_DOMAINS = {"apps.registry": "REG", "apps.accounting": "ACC"}   # prefisso del modulo della vista -> dominio
+```
+
+- **Viewset** (`fmc_django.common.viewsets`): `ManageViewSet` e `ManageReadViewSet` (`IsStaff`), `ClientReadViewSet` (`IsClient`, sempre limitata alla società dell'utente con `company_lookup`, obbligatorio), `PublicReadViewSet` (`PublicReadOnly`, solo i record con `active_lookups` veri, ordine di `Meta.ordering`). Filtri con `filter_map` (`FilterMapMixin`) e ordinamento totale che finisce con `pk` (`total_order(queryset)`, D19; con modeltranslation i campi tradotti si risolvono nella lingua della richiesta). `ReorderMixin`: `POST .../reorder/` con `{"ids": [...]}` (tutta la lista del gruppo, `reorder_group` per le liste raggruppate), posizioni riscritte 1..N in una transazione con una riga di log (azione `reorder`, codice `reorder_log_code` obbligatorio, frase `reorder_message`).
+- **Paginazione** `CustomPagination`: `DEFAULT_PAGE_SIZE` (50), `DEFAULT_MIN_PAGE_SIZE` (10), `DEFAULT_MAX_PAGE_SIZE` (500) dai settings, letti a ogni richiesta; il client sceglie con `page_size`.
+- **Metadati OPTIONS** `RelationalMetadata`: `choices` anche delle FK, `initial`, `allow_null`, `multiple`, `min_length`/`max_length` dai validatori, `max_size`, `accept`, `aspect_ratio` e `clearable` dei file, `input_type`, `placeholder`, `tooltip`, `autocomplete`, `width` dallo `style` del campo, `type` dei campi con un form proprio (`metadata_type`), `form_groups` dal `Meta` del serializer. `PartialUpdateMetadata` per le viste di sola modifica (PATCH descritto sotto `actions.PUT`); `form_fields_info(serializer)` fuori da una richiesta.
+- **Gestore delle eccezioni** `exception_handler` (D20, L12): `400` per `ValidationError` di Django, `ProtectedError`/`RestrictedError` (conteggio dei record collegati; allo staff e al superuser anche i nomi, al massimo 5, con `describe_records`) e `IntegrityError` (messaggio generico, mai il testo del database; in console il traceback senza testo); `409` con `ConfirmationRequired`. Ogni esito ha la sua riga di log con i numeri riservati (90 validazione, 91 vincolo, 92 cancellazione bloccata, 93 accesso negato, 94 non trovato, 95 altro 4xx, 99 eccezione), nel dominio della vista (`log_domain`, poi il prefisso più lungo di `FMC_LOG_APP_DOMAINS`, poi `FMC_LOG_SYSTEM_DOMAIN`). Vanno solo in console: 401, 403, 404, 406 e 429 anonimi; ogni 4xx anonimo in lettura; ogni 4xx anonimo sollevato mentre DRF controlla la richiesta prima del limite (negoziazione, versione, autenticazione, permessi); ogni 4xx anonimo in scrittura su una vista senza limite di richieste suo. Con un limite globale in `DEFAULT_THROTTLE_CLASSES` conta solo il limite dichiarato nella vista: `throttle_classes` diverso dalle classi globali (la copia che `@api_view` fa delle classi globali non conta), scritto nella classe, in una sua base del progetto, in `as_view()` o `@action`; `throttle_scope` con uno `ScopedRateThrottle` fra le classi globali. Con o senza limite globale, uno `ScopedRateThrottle` (o una sua sottoclasse) conta solo se la vista ha il suo scope: senza, DRF non limita niente. Una vista con `anonymous_rejections_in_console = True` manda in console tutti i suoi 4xx anonimi. L'utente si legge dopo l'errore: se l'errore nasce prima dell'autenticazione (406, versione) e un autenticatore rifiuta (il CSRF del login, un token sbagliato), la richiesta conta come anonima e la risposta resta quella dell'errore. Mai valori inviati né testo delle eccezioni nel log o in console; i codici per campo hanno limiti di profondità, voci e lunghezza, e le chiavi scelte dal client che non sono identificatori diventano `?`. La riga di log ha metodo, stato e tipo dell'eccezione, mai il percorso. Il gestore non annulla le scritture: lo fa il `transaction.atomic()` della vista (D39), e la riga di log resta. I progetti non usano `ATOMIC_REQUESTS`: con `set_rollback()` (chiamato come fa DRF) la transazione della richiesta si annullerebbe con la riga di log; il controllo `fmc_log.W001` avvisa se un database lo ha acceso.
+- **Console dei rifiuti anonimi**: una riga di livello `INFO` sul logger `fmc_django.common.exceptions`, `Refused anonymous request: <stato> <metodo> <tipo dell'eccezione> '<percorso>'`, con il percorso senza la query string (filtri e token possono contenere dati personali) e scritto con `%r` (un a capo codificato non spezza la riga). Gli avvisi (`WARNING`, traceback di un vincolo del database) e gli errori (`ERROR`, riga di log non scritta) usano lo stesso logger. Senza configurazione Python mostra solo da `WARNING` in su: perché si vedano anche i rifiuti, nei settings del progetto
+
+  ```python
+  LOGGING = {
+      "version": 1,
+      "disable_existing_loggers": False,
+      "handlers": {"console": {"class": "logging.StreamHandler"}},
+      "loggers": {"fmc_django": {"handlers": ["console"], "level": "INFO", "propagate": False}},
+  }
+  ```
+
+  (il logger `fmc_django` copre tutti i moduli del pacchetto; nei container la console finisce nei log di Docker).
+- **Viewset e paginazione**: le basi di gestione e cliente paginano con il `DEFAULT_PAGINATION_CLASS` del progetto, quella pubblica con `CustomPagination`.
+- **Campi dei serializer** (`fmc_django.common.serializers`): `WebAddressField` (indirizzo con o senza `https://`, D54) e `WebAddressFieldsMixin` (tutti gli `URLField` del modello), `GoogleMapsEmbedField` (solo l'indirizzo di incorporamento di Google Maps, anche incollato con l'iframe), `LinesField` (elenco di nomi scritto una riga per voce, `metadata_type = "lines"`).
+
+## Validatori, province, importi e date
+
+- `fmc_django.common.validators`: `MaxUploadSizeValidator` (`UPLOAD_MAX_SIZE_MB`, default 5), `AspectRatioValidator(width, height, tolerance=0.01)` (extra `images`); password (D23) `SpecialCharactersPasswordValidator`, `UppercasePasswordValidator`, `LowercasePasswordValidator`, `NumericPasswordValidator`; italiani (D49) `validate_partita_iva` (11 cifre con la cifra di controllo, `IT` facoltativo), `validate_vat` (13 caratteri con le due lettere dello stato), `validate_sdi`, `validate_italian_phone` (`+39` e 10 cifre), `validate_phone_international`, `validate_postal_code`, `validate_italian_province`, `validate_province_code`, `validate_country_code`; inoltre `validate_digits_only`, `validate_latitude`, `validate_longitude`, `validate_date_not_future` (data locale), `validate_google_maps_embed_url`.
+- `fmc_django.common.provinces`: `PROVINCES` ((sigla, nome) delle 107 province storiche), `PROVINCE_CHOICES`, `PROVINCE_CODES`, `province_name(code)`, `province_code(name)` (senza accenti, maiuscole e spazi doppi).
+- `fmc_django.common.formats`: `quantize(value)` (centesimo, mezzo centesimo verso l'alto, `None` è zero), `format_amount(value, symbol=True)` (`1.234,50 €`), `format_date(value)` (`dd/mm/yyyy`, ora locale per le date con fuso), `end_of_month(day)`.
+- `fmc_django.common.text.fold_text(value)`: chiave di confronto senza accenti, maiuscole e spazi doppi.
+
+## Esportazioni a tabella (D44)
+
+```python
+from fmc_django.common.exports import csv_bytes, table_pdf_bytes, workbook_bytes
+
+workbook_bytes([{"name": _("Fees"), "headers": [...], "rows": [[...]], "totals": [...]}])   # .xlsx, un foglio per elenco
+csv_bytes(headers, rows)                                                                     # CSV per l'Excel italiano
+table_pdf_bytes(title, subtitle, headers, rows, totals=None, widths=None, landscape_page=True, empty_text=None, header_color="#2f4858")
+```
+
+Tutto in memoria, niente su disco. Importi come `Decimal` (numeri veri con `MONEY_FORMAT` nel foglio, virgola decimale nel CSV), date e ore come date di Excel (ora locale per quelle con fuso), etichette tradotte passate così come sono. Un testo che comincia con `=`, `+`, `-`, `@`, tab o a capo non diventa una formula. xlsx e PDF vogliono l'extra `exports` (senza: `ImproperlyConfigured`); il CSV no. Il formato si sceglie nella vista con il parametro `output`, mai `format` (D43).
+
+Le traduzioni italiane dei testi di `fmc_django.common` stanno nel catalogo di `fmc_django.system.log`.
 - Il nome del servizio (`GEOCODER_*`, `GeocoderUnavailable`, un modulo per fornitore) è quello dell'integrazione dei progetti: chi ne ha una propria passa al pacchetto cambiando l'import.
 
 ## Compatibilità (K09)
@@ -107,10 +162,12 @@ classify_area("Milano Nord")   # "place" (AREA_CITY / AREA_PLACE)
 |---|---|---|---|
 | 0.x | 3.13 - 3.14 | 6.0 | 3.17 - 3.18 (dalla 0.3.4) |
 
+Extra facoltativi (dalla 0.6.0), provati nella CI alla versione minima e alla massima: `exports` con openpyxl 3.1 e reportlab 4.5 - 5.x, `images` con pillow 13.
+
 ## Sviluppo
 
 ```
-pip install -e . "ruff==0.14.5"
+pip install -e ".[exports,images]" "ruff==0.14.5"
 python runtests.py
 ruff check . && ruff format --check .
 ```

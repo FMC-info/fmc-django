@@ -1,5 +1,106 @@
 # Changelog
 
+## 0.6.0 (2026-12-16)
+Le basi comuni delle API passano nel pacchetto (dalle copie di website_fmcinfo, con le parti migliori di website_bartolomeo), con validatori italiani, esportazioni a tabella, suggerimenti di indirizzo e due controlli nuovi del geocoding. Tutto con i test; traduzioni italiane dei testi nuovi.
+
+### Moduli e nomi nuovi
+- `fmc_django.common.metadata`: `RelationalMetadata`, `PartialUpdateMetadata`, `form_fields_info(serializer)`, `STYLE_KEYS`, `DURATION_TEXT_MAX_LENGTH`.
+- `fmc_django.common.viewsets`: `total_order(queryset)`, `FilterByMapMixin`, `ManageViewSet`, `ManageReadViewSet`, `ReorderSerializer`, `ReorderMixin` (`reorder_group`, `reorder_log_code`, `reorder_message`), `client_company_id(user)`, `ClientReadViewSet` (`company_lookup`), `PublicReadViewSet` (`active_lookups`).
+- `fmc_django.common.paginations`: `CustomPagination`.
+- `fmc_django.common.exceptions`: `exception_handler(exc, context)`, `ConfirmationRequired` (409, codice `confirm_required`), `describe_records(records, limit=5)`, costanti `VALIDATION` (90), `CONSTRAINT` (91), `PROTECTED` (92), `DENIED` (93), `NOT_FOUND` (94), `REFUSED` (95), `UNHANDLED` (99), `ANONYMOUS_CONSOLE_ONLY` (401, 403, 404, 406, 429), `FIELDS_MAX_DEPTH` (4), `FIELDS_MAX_ITEMS` (20), `FIELD_NAME_MAX_LENGTH` (50).
+- `fmc_django.common.serializers`: `WebAddressField`, `GoogleMapsEmbedField`, `LinesField(max_lines=100, max_line_length=100)`, `WebAddressFieldsMixin`.
+- `fmc_django.common.validators`: `MaxUploadSizeValidator` (`limit_bytes()`, `limit_mb()`), `AspectRatioValidator(width, height, tolerance=0.01)`, `SpecialCharactersPasswordValidator`, `UppercasePasswordValidator`, `LowercasePasswordValidator`, `NumericPasswordValidator` (`min_count=1`), `validate_sdi`, `validate_vat`, `validate_digits_only`, `validate_latitude`, `validate_longitude`, `validate_country_code`, `validate_province_code`, `GOOGLE_MAPS_EMBED_PREFIX`, `validate_google_maps_embed_url`, `validate_phone_international`; nuovi: `validate_italian_phone`, `validate_postal_code`, `validate_partita_iva`, `partita_iva_check_digit(first_ten)`, `validate_italian_province`, `validate_date_not_future`.
+- `fmc_django.common.provinces`: `PROVINCES`, `PROVINCE_CHOICES`, `PROVINCE_CODES`, `province_name(code)`, `province_code(name)` (le 107 sigle storiche; le nuove province sarde del 2025 non ci sono).
+- `fmc_django.common.formats`: `CENTS`, `ZERO`, `quantize(value)`, `format_amount(value, symbol=True)`, `format_date(value)`, `end_of_month(day)`.
+- `fmc_django.common.text`: `fold_text(value)`.
+- `fmc_django.common.exports`: `workbook_bytes(sheets)`, `csv_bytes(headers, rows)`, `table_pdf_bytes(title, subtitle, headers, rows, totals=None, widths=None, landscape_page=True, empty_text=None, header_color="#2f4858")`, `MONEY_FORMAT`, `MAX_COLUMN_WIDTH`, `DATE_FORMAT`, `DATETIME_FORMAT`, `PDF_HEADER_COLOR`.
+- `fmc_django.common.integrations.geocoding`: `suggest(text, limit=8, *, country="IT", max_lengths=None, log=True)`, `bias_point()`, `SUGGEST_MIN_LENGTH` (3), `SUGGEST_MAX_LIMIT` (20), `SUGGEST_FAILURE_LOG_SECONDS` (60); `base.Suggestion`, `base.SUGGESTION_FIELDS`; driver `photon.find_suggestions(text, limit, country, bias=None)` e `photon.LANGUAGE`. Un driver ha ora tre funzioni: `find_addresses`, `find_cities`, `find_suggestions`.
+- Log: `reorder` è un'azione del pacchetto (`writing.ACTIONS`); non serve più in `FMC_LOG_ACTIONS`.
+- Extra facoltativi in `pyproject.toml`: `exports` (openpyxl >=3.1,<4; reportlab >=4.5,<6) e `images` (pillow >=13,<14). Licenze lette nelle versioni installate: openpyxl e et_xmlfile MIT, reportlab BSD, charset-normalizer MIT, pillow MIT-CMU.
+
+### Impostazioni nuove (tutte con default, lette con `fmc_setting`)
+- `FMC_LOG_APP_DOMAINS` (`{}`): prefisso del modulo della vista → dominio del log del gestore delle eccezioni; vince il prefisso più lungo che contiene il modulo, in qualunque ordine siano scritti.
+- `DEFAULT_PAGE_SIZE` (50), `DEFAULT_MIN_PAGE_SIZE` (10), `DEFAULT_MAX_PAGE_SIZE` (500): stessi nomi di prima nei progetti, ora con un default e letti a ogni richiesta.
+- `UPLOAD_MAX_SIZE_MB` (5): stesso nome di prima, ora con un default.
+- `GEOCODER_BIAS_LAT`, `GEOCODER_BIAS_LON` (`None`: nessuna preferenza di zona).
+- `FMC_PRODUCTION_SETTINGS_MODULE` (`"config.settings.prod"`): modulo dei settings di produzione, per i controlli che valgono solo lì.
+
+### Controlli nuovi
+- `fmc_geocoding.E004`: ferma l'avvio con `GEOCODER_ACT` acceso, `settings.SETTINGS_MODULE` uguale a `FMC_PRODUCTION_SETTINGS_MODULE` e l'host di `GEOCODER_URL` che indica la macchina stessa: `localhost`, `*.localhost`, 127.0.0.0/8, `::1`, `0.0.0.0`, `::`, `::ffff:127.0.0.1` e le forme IPv4 abbreviate (`127.1`, `2130706433`, `0x7f.1`), lette dal testo senza risoluzioni DNS. Il messaggio riporta solo l'host.
+- `fmc_geocoding.E005`: con `GEOCODER_ACT` acceso, una sola delle due `GEOCODER_BIAS_*`, o valori che non sono numeri nei limiti (±90, ±180).
+- `fmc_log.W001` (avviso, il sito parte): `ATOMIC_REQUESTS` acceso in un database. Con la transazione della richiesta si annullano anche le righe di log delle richieste rifiutate e degli errori; le scritture si proteggono con `transaction.atomic()` nella vista (D39).
+
+### Nomi e comportamenti che cambiano rispetto alle copie dei progetti
+Gestore delle eccezioni (da `common/exceptions.py` di fmcinfo e di bartolomeo):
+- `custom_exception_handler` (fmcinfo) ed `exception_handler` (bartolomeo) diventano `fmc_django.common.exceptions.exception_handler`.
+- Il dominio della riga viene dall'attributo `log_domain` della vista, poi da `FMC_LOG_APP_DOMAINS` (in fmcinfo `settings.LOG_APP_DOMAINS`; ora vince il prefisso più lungo, non il primo scritto), poi da `FMC_LOG_SYSTEM_DOMAIN` (in fmcinfo `"SYS"` fisso; la costante `DEFAULT_DOMAIN` non c'è più).
+- `IntegrityError`: `400` con `{"detail": <messaggio generico tradotto>}`, numero 91, riga `rejected`, e in console un avviso con il traceback (righe di codice e tipo delle eccezioni della catena, mai il loro testo): spesso è un errore del codice. Prima: 500 in fmcinfo; in bartolomeo `400` con `{"error": ...}` e **il testo del database nella risposta e nel log**, che ora non escono più.
+- Il gestore **non annulla le scritture**: le annulla il `transaction.atomic()` della vista (D39), da cui l'errore esce; la riga di log si scrive dopo, fuori da quel blocco, e resta. Senza `atomic()` restano le scritture fatte prima dell'errore. `set_rollback()`, chiamato come fa DRF per i suoi errori, agisce solo con `ATOMIC_REQUESTS`.
+- `ProtectedError`: messaggio con il conteggio come fmcinfo; per lo staff e il superuser in più «Linked records: …» con al massimo 5 record (`verbose_name «nome»`, ordinati per tabella e pk, nomi tagliati a 80 caratteri, `+N` per gli altri). Agli altri utenti solo il conteggio. I nomi non vanno mai nel log. Bartolomeo rispondeva `{"error": ...}` con i nomi a tutti e li scriveva nel log; ora la chiave è `detail`.
+- `RestrictedError` trattato come `ProtectedError` (numero 92); prima era un 500.
+- `describe_records`: formato `verbose_name «nome»` (bartolomeo: `'nome'`), limite di default 5 (era 10), ordine stabile, un `__str__` che fallisce diventa `#pk`.
+- La forma degli errori di bartolomeo cambia: `{"error": [...]}` di una `ValidationError` di Django senza campi diventa `{"detail": [...]}` (come fmcinfo); la riga di log non contiene più nomi di campi con i valori inviati né il nome del record, solo metodo, stato e codici d'errore per campo (L12). Il caso speciale del login fallito di bartolomeo non c'è: lo scrive `fmc_django.auth`.
+- Codici d'errore per campo nella riga di log, con dei limiti: al massimo `FIELDS_MAX_DEPTH` (4) livelli (oltre, `…`), `FIELDS_MAX_ITEMS` (20) voci per livello (le altre contate con `+N`), nomi e codici tagliati a `FIELD_NAME_MAX_LENGTH` (50) caratteri; un nome che non è un identificatore né un indice (le chiavi di un `DictField` le sceglie il client, per esempio un indirizzo email) diventa `?`. Prima le liste `many=True` e le chiavi dei `DictField` finivano nel log intere.
+- Progetti con `ATOMIC_REQUESTS`: non supportati (la riga di log si perde con il rollback); il controllo `fmc_log.W001` lo segnala.
+- L'utente della richiesta si legge dopo l'errore, e un errore nel leggerlo vale come utente anonimo: con un errore nato prima dell'autenticazione (406, versione) la lettura avvia l'autenticazione, e un autenticatore che rifiuta (il CSRF di `LoginView`, un token sbagliato) non sostituisce più la risposta con un 500.
+- 4xx anonimi solo in console (L12), con ogni metodo: 401, 403, 404, **406** e 429; ogni 4xx sollevato mentre DRF controlla la richiesta, prima del metodo della vista (dentro `initial()`: negoziazione del formato, versione, autenticazione, permessi, il limite stesso), riconosciuto dal traceback dell'eccezione e non da un elenco di tipi: DRF controlla il limite per ultimo, quindi quella richiesta non lo ha consumato e niente farebbe da tetto (per esempio un POST anonimo con `Accept: application/xml` su una vista con limite).
+- Limite di richieste dei 4xx anonimi in scrittura (L12): senza un limite globale conta `get_throttles()` non vuoto (come fmcinfo); se solleva (una rate mancante) la vista conta senza limite e l'eccezione originale resta. **Con un limite globale** (`DEFAULT_THROTTLE_CLASSES` non vuoto, come bartolomeo con `AnonRateThrottle`) conta solo un limite dichiarato nella vista, letto dalle classi senza costruirle: `throttle_classes` non vuoto e diverso dalle classi globali, scritto nella classe, in una sua base che non sia di DRF, o passato a `as_view()`/`@action`; vale la prima dichiarazione lungo l'MRO (una sottoclasse con `throttle_classes = []` spegne il limite della base). Le viste `@api_view` senza `@throttle_classes` hanno una copia delle classi globali, che non conta. `throttle_scope` conta con uno `ScopedRateThrottle` fra le classi globali. Con o senza limite globale, uno `ScopedRateThrottle` (o una sua sottoclasse) conta solo se la vista ha il suo scope: senza, DRF fa passare ogni richiesta. Senza un limite della vista, il 4xx va solo in console.
+- Riga di console dei rifiuti anonimi: livello `INFO` sul logger `fmc_django.common.exceptions` (nel README la configurazione `LOGGING` per vederla), con stato, metodo, tipo dell'eccezione e percorso senza la query string, scritto con `%r` (un a capo codificato non spezza più la riga).
+- Quando la riga di log non si scrive, la console ha il traceback senza il testo dell'errore (che può contenere i dati della riga); la risposta non cambia.
+- Limite noto: il traceback in console di un 4xx causato da un ricevente di segnale che fallisce (L12, D42) non lo scrive il gestore, ma chi chiama `send_robust()`.
+
+Basi dei viewset, paginazione, metadati, campi:
+- `ReorderMixin` senza `reorder_log_code` e `ClientReadViewSet` senza `company_lookup` sollevano `ImproperlyConfigured` (prima `AttributeError` o `FieldError` alla prima richiesta).
+- `CustomPagination` legge le dimensioni a ogni richiesta (prima all'import: un `override_settings` nei test ora vale).
+- `ClientReportView` di fmcinfo non entra nel pacchetto: resta nel progetto.
+- La `FilterByMapMixin` di bartolomeo (con `apply_filters` di `common/utils/query.py`) è sostituita da quella del pacchetto, che usa `FilterMapMixin` (parametri errati → 400) e aggiunge l'ordinamento totale.
+- `RelationalMetadata` di bartolomeo: i metadati si arricchiscono (`min_length`/`max_length` dai validatori, `max_size`, `accept`, `aspect_ratio`, `clearable`, `placeholder`, `tooltip`, `autocomplete`, `width`, `type`, `form_groups`); `input_type` resta com'era.
+- Metadati, campi dei serializer e `fold_text` di fmcinfo: invariati, cambia solo l'import, salvo `GoogleMapsEmbedField`, che ora controlla da solo il dominio del valore finale con `validate_google_maps_embed_url` (anche fuori da un `ModelSerializer`): un indirizzo o un iframe di un altro sito è rifiutato con il messaggio del validatore.
+- `ManageViewSet`, `ManageReadViewSet` e `ClientReadViewSet` paginano con il `DEFAULT_PAGINATION_CLASS` del progetto (come in fmcinfo); `PublicReadViewSet` con `CustomPagination`.
+
+Validatori e formati:
+- `MaxUploadSizeValidator` legge `UPLOAD_MAX_SIZE_MB` con un default; `limit_bytes()` è un `classmethod`, nuovo `limit_mb()`.
+- Validatori della password di bartolomeo: testi di fmcinfo («This password does not contain…» al posto di «This password not contain…», numero con `%(count)s` e non dentro una f-string): le traduzioni del progetto per i testi vecchi non servono più.
+- `validate_phone` di bartolomeo diventa `validate_italian_phone`: stesso messaggio, codice `invalid_italian_phone`, solo cifre ASCII, uno spazio facoltativo dopo `+39`, niente a capo finale.
+- `validate_date_le_today` di bartolomeo diventa `validate_date_not_future`: data locale (`timezone.localdate()`), accetta anche datetime, codice `date_in_future`.
+- `validate_vat`: stessa forma, ma le due lettere e le 11 cifre devono essere ASCII (prima `isdigit()` accettava cifre di altri alfabeti); `validate_partita_iva` è nuovo e controlla la cifra di controllo.
+- `province_code(name)` toglie i prefissi di OSM e Photon («Città metropolitana di», «Provincia di», «Provincia autonoma di», «Libero consorzio comunale di»; «Roma Capitale» è Roma) e conosce i nomi ufficiali e bilingui (`Reggio di Calabria`, `Bolzano/Bozen`…).
+- Codici nuovi: `invalid_postal_code`, `invalid_partita_iva`, `partita_iva_check_digit`, `invalid_italian_province`.
+- `eu_amount` di bartolomeo diventa `format_amount`: arrotonda prima con `quantize` (mezzo centesimo verso l'alto: 2,345 dà 2,35, prima 2,34); un negativo che si arrotonda a zero scrive `0,00`.
+- `eu_date` di bartolomeo diventa `format_date`: ora locale per le date con fuso (anche nelle stringhe ISO con l'ora), anno sempre a quattro cifre, un testo che non è una data torna com'è.
+- `quantize`, `end_of_month`: invariati.
+
+Esportazioni (da `common/utils/spreadsheet.py` e `pdf.py` di bartolomeo):
+- `render_table_pdf` diventa `table_pdf_bytes`, con `empty_text` (default tradotto «No data for the chosen filters.», «Nessun dato per i filtri scelti.», prima «Nessun dato nel periodo scelto.» fisso) e `header_color`.
+- openpyxl e reportlab si importano dentro le funzioni: senza l'extra `exports`, `ImproperlyConfigured`.
+- Nome di default del foglio tradotto («Sheet», «Foglio»); `sheets=[]` dà un file con un foglio vuoto invece di un errore.
+- Date e datetime: date vere di Excel nel foglio (prima testo o errore), `dd/mm/yyyy [HH:MM]` nel CSV; ora locale per quelle con fuso.
+- Testi che cominciano con `=`, `+`, `-`, `@`, tab o a capo: nel foglio cella di testo con il prefisso di Excel, nel CSV un apostrofo davanti (prima diventavano formule). Vale anche per intestazioni e totali.
+- Caratteri di controllo non ammessi in XML tolti dal foglio (prima errore di openpyxl).
+- Decimal nel CSV arrotondati a mezzo centesimo verso l'alto (prima al pari); `float` con la virgola decimale (prima con il punto, che l'Excel italiano non legge come numero), senza arrotondare.
+- Nome del foglio: i caratteri vietati da Excel (`[ ] : * ? / \`) diventano spazi prima del taglio a 31 caratteri (prima openpyxl sollevava `ValueError`).
+- `table_pdf_bytes`: `widths` con un numero di valori diverso dalle intestazioni o con un peso 0 o negativo → `ValueError` chiaro (prima un errore di ReportLab a metà generazione).
+
+Suggerimenti di indirizzo (da `common/integrations/geocoding` di bartolomeo):
+- Client HTTP del pacchetto al posto di `requests` (limiti di tempo e di dimensione, nessun redirect).
+- `GeocoderSwitchedOff` diventa `GeocoderDisabled` del pacchetto, che **non** deriva da `GeocoderUnavailable`: chi intercettava solo `GeocoderUnavailable` per coprire anche la funzione spenta deve intercettare tutte e due (o `GeocoderError`).
+- Un guasto si scrive nel log (`SYSEX04S` o `FMC_GEOCODER_LOG_CODE`) salvo `log=False`, al massimo una volta ogni `SUGGEST_FAILURE_LOG_SECONDS` (60) per motivo (`cache.add`: la funzione si chiama a ogni tasto); l'eccezione sale sempre; mai il testo cercato.
+- Testo sotto 3 caratteri → `[]` anche con la funzione spenta; spazi uniti e testo tagliato a 200 caratteri.
+- `limit` intero fra 1 e 20 (fuori: `ValueError`).
+- Paese dal parametro `country` (prima `IT` fisso).
+- Nessun taglio dei campi di default: le lunghezze 50/8/50/5/50 di bartolomeo si passano con `max_lengths` (chiavi sconosciute o lunghezze sotto 1: `ValueError`).
+- `lat`/`lon` mandati solo se `GEOCODER_BIAS_LAT` e `GEOCODER_BIAS_LON` sono tutti e due validi (prima sempre, con default nei settings del progetto).
+- Risposte malformate: proprietà non testuali lette come vuote, feature senza proprietà saltate, risposta senza `features` → `GeocoderUnavailable` (`unexpected_shape`).
+
+### Cosa devono fare i progetti
+- **Nessun obbligo** per chi aggiorna senza adottare: i nomi nuovi non toccano il codice esistente. Unica eccezione: con `GEOCODER_ACT` acceso in produzione e `GEOCODER_URL` su localhost l'avvio ora si ferma (`E004`): **prima di aggiornare** controllare `GEOCODER_URL` nel `.env` del server (deve essere il nome del servizio, es. `http://shared-photon:2322`). Un progetto con il modulo di produzione diverso da `config.settings.prod` imposta `FMC_PRODUCTION_SETTINGS_MODULE`.
+- Per adottare (togliendo le copie locali di `common/`):
+  - `REST_FRAMEWORK`: `DEFAULT_PAGINATION_CLASS` = `fmc_django.common.paginations.CustomPagination`, `DEFAULT_METADATA_CLASS` = `fmc_django.common.metadata.RelationalMetadata`, `EXCEPTION_HANDLER` = `fmc_django.common.exceptions.exception_handler`.
+  - `LOG_APP_DOMAINS` → `FMC_LOG_APP_DOMAINS` (stessa forma); `"reorder"` si può togliere da `FMC_LOG_ACTIONS`.
+  - Import da cambiare: `common.metadata`, `common.viewsets`, `common.paginations`, `common.exceptions`, `common.validators`, `common.fields` (campi dei serializer → `fmc_django.common.serializers`), `common.utils.text` → `fmc_django.common.*`; i validatori usati nelle migrazioni cambiano percorso solo con una nuova `makemigrations` (le migrazioni già scritte restano come sono, finché la copia del progetto c'è: tenere un modulo che reimporta dal pacchetto, o lasciare la copia fino a una migrazione che aggiorna i riferimenti).
+  - Frontend: un 400 di `ProtectedError`, `IntegrityError` o `ValidationError` di Django ha il testo in `detail` (bartolomeo leggeva `error`).
+  - Requisiti: la riga del wheel con gli extra che servono (`fmc-django[exports,images] @ …`) e, per chi usa `suggest`, `GEOCODER_BIAS_LAT`/`GEOCODER_BIAS_LON` nei settings e in `.env.example`.
+
 ## 0.5.0 (2026-12-12)
 - Filtri delle liste (D16, D41), nuovo `fmc_django.common.filters`: `FilterMapMixin` (`filter_map`: parametro → lookup, o tupla di lookup in OR) e `apply_filter_map(queryset, params, filter_map)`. Il testo si converte secondo il campo prima di filtrare e un valore che non si converte risponde `400` sul parametro: booleani solo `1` e `0`, interi e id in sole cifre (`5.0` è un errore) dentro l'intervallo della colonna (uguale su SQLite e PostgreSQL), `year`/`iso_year` fra 1000 e 9000, date ISO, datetime con fuso senza overflow in UTC, decimali con le cifre del campo, NaN e infiniti, UUID, IP, durate `HH:MM`, valori delle `choices` (gruppi compresi), byte nullo ovunque; i lookup di testo e i campi di testo prendono il testo com'è. In una tupla in OR escono i campi a cui il valore non si adatta (`400` solo se nessuno lo accetta). Ogni lookup dichiarato si risolve a ogni richiesta: un nome sbagliato, `regex`, `iregex`, `in` e `range` sollevano `ImproperlyConfigured`. I filtri valgono anche nel dettaglio; nessun `distinct`; nessuna query in più. Non ordina: la base del progetto aggiunge l'ordinamento totale dopo.
 - Ricerca con jolly: lookup `ilike` (`fmc_django.common.lookups`) su `CharField` e `TextField`: `*` qualsiasi sequenza, `%` un carattere, `_` letterale, pattern su tutto il valore senza distinguere le maiuscole; `UPPER(colonna) LIKE UPPER(pattern) ESCAPE '\'` uguale su SQLite e PostgreSQL (SQLite mette maiuscole solo le lettere ASCII). Si registra dai `ready()` delle app del pacchetto e importando `filters`. Aiuto `has_wildcards(testo)`.
