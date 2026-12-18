@@ -7,8 +7,8 @@ Indice:
   collegato, oppure chi ha il ticket di configurazione del login (obbligo senza metodi). Con il
   ticket la conferma del primo metodo apre la sessione, come il secondo passo.
 
-Lo sblocco da parte dello staff lo monta il progetto sulla sua gestione utenti (`mfa.remove_all()`
-e il segnale `mfa_reset`, nella stessa transazione). Il log lo scrive il progetto dai segnali: per
+Lo sblocco da parte dello staff è l'azione `mfa-reset` di `users.UserManageViewSetBase` (o, in un
+progetto con la sua gestione utenti, `mfa.remove_all()` e il segnale `mfa_reset` nella stessa transazione). Il log lo scrive il progetto dai segnali: per
 questo i segnali di una modifica partono dentro la sua transazione (L01), e se il log fallisce la
 modifica non resta senza la sua riga.
 """

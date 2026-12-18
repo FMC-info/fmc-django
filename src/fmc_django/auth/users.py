@@ -1,0 +1,220 @@
+"""Gestione degli utenti da parte dello staff (AU06, AU13): basi del serializer e del viewset.
+
+Il progetto monta un viewset che eredita `UserManageViewSetBase`, con il suo `queryset` e un serializer
+che eredita `UserManageSerializerBase` e dice modello e campi (mai `password`):
+
+    class UserSerializer(UserManageSerializerBase):
+        class Meta(UserManageSerializerBase.Meta):
+            model = CustomUser
+            fields = ["id", "username", "email", "first_name", "is_active", "is_staff", "is_superuser", "last_login"]
+
+Cosa fa la base:
+- solo lo staff (`IsStaff`), con la gerarchia AU06 nel serializer e nelle azioni (403);
+- creazione: nessuna password scelta dallo staff; l'utente riceve una password provvisoria, restituita una
+  volta sola nella risposta (`temporary_password`, con `Cache-Control: no-store`), e deve cambiarla;
+- disattivazione con `is_active: false` (mai sé stessi);
+- eliminazione solo di chi non ha lasciato tracce (`has_traces`), altrimenti 409 `user_has_traces` che
+  propone di disattivarlo;
+- `reset-password`: password provvisoria (409 `confirm_required` per chi ha l'email, finché non arriva
+  `confirm: true`); `mfa-reset`: sblocco della doppia chiave.
+Il log lo scrive il progetto: le modifiche dal suo tracciamento del modello, il reset e lo sblocco dai
+segnali `temporary_password_issued` e `mfa_reset`, nella stessa transazione.
+"""
+
+from django.contrib.auth import get_user_model
+from django.db import transaction
+from django.utils.cache import add_never_cache_headers
+from django.utils.translation import gettext_lazy as _
+from rest_framework import serializers, status
+from rest_framework.decorators import action
+from rest_framework.exceptions import APIException, PermissionDenied
+from rest_framework.response import Response
+
+from fmc_django.common.viewsets import ManageViewSet
+
+from . import mfa, signals
+from .hierarchy import can_grant_superuser, can_manage, is_self
+from .login_field import login_field
+from .models import BackupCode, PasswordChangeRequired, TotpDevice, WebAuthnCredential
+from .passwords import issue_temporary_password, set_temporary_password
+
+# Righe che non sono tracce: doppia chiave e cambio obbligato si cancellano con l'utente.
+PACKAGE_MODELS = (TotpDevice, BackupCode, WebAuthnCredential, PasswordChangeRequired)
+
+
+def has_traces(user, ignore=()):
+    """True when the user has left a trace: entered at least once, linked by a record, author of a log row.
+
+    Every relation that points to the user model counts, hidden ones too (`related_name="+"`, such as the
+    author of the log rows), except the tables of this package, the links to groups and permissions and
+    the models in `ignore`. The rows written by the staff about the account have the staff as author and
+    do not count.
+    """
+    if user.last_login is not None:
+        return True
+    ignored = {*PACKAGE_MODELS, *ignore}
+    for relation in type(user)._meta.get_fields(include_hidden=True):
+        if not (relation.auto_created and not relation.concrete and relation.is_relation):
+            continue
+        related = relation.related_model
+        # Le tabelle intermedie create da Django (gruppi e permessi dell'utente) non sono tracce.
+        if related in ignored or related._meta.auto_created:
+            continue
+        if related._base_manager.filter(**{relation.field.name: user}).exists():
+            return True
+    return False
+
+
+class UserHasTraces(APIException):
+    """409: the user cannot be deleted, only deactivated."""
+
+    status_code = status.HTTP_409_CONFLICT
+    default_detail = _("This user has already used the system and cannot be deleted: deactivate them instead.")
+    default_code = "user_has_traces"
+
+    def __init__(self):
+        # Il codice anche nel corpo: il frontend propone la disattivazione invece della conferma.
+        super().__init__({"detail": self.default_detail, "code": self.default_code})
+
+
+class ConfirmSerializer(serializers.Serializer):
+    confirm = serializers.BooleanField(default=False)
+
+
+class UserManageSerializerBase(serializers.ModelSerializer):
+    """Management of the users by the staff, with the hierarchy AU06. No `password` field.
+
+    A violation answers 403 and not 400: it is not a wrong value, it is an action that who asks cannot do.
+    The value that changes is compared, not the value sent: a form sending back every field as it was passes.
+    """
+
+    class Meta:
+        read_only_fields = ["id", "last_login"]
+
+    def validate_email(self, value):
+        # Senza maiuscole (AU07): il vincolo del database è la garanzia, qui un 400 sul campo prima di arrivarci.
+        model = self.Meta.model
+        value = (value or "").strip().lower()
+        if not value:
+            return None if model._meta.get_field(model.get_email_field_name()).null else value
+        taken = model._default_manager.filter(email__iexact=value)
+        if self.instance is not None:
+            taken = taken.exclude(pk=self.instance.pk)
+        if taken.exists():
+            raise serializers.ValidationError(_("A user with that email already exists."))
+        return value
+
+    def validate(self, attrs):
+        actor = self.context["request"].user
+        target = self.instance
+        self._check_the_login(attrs, target)
+        if target is not None and not can_manage(actor, target):
+            raise PermissionDenied(_("Only a superuser can change a superuser."))
+        if "is_superuser" in attrs and attrs["is_superuser"] != bool(target and target.is_superuser):
+            if not can_grant_superuser(actor):
+                raise PermissionDenied(_("Only a superuser can grant or remove the superuser status."))
+        # Vale anche alla creazione: un account staff rubato non si crea altri accessi staff.
+        if "is_staff" in attrs and attrs["is_staff"] != bool(target and target.is_staff):
+            if not actor.is_superuser:
+                raise PermissionDenied(_("Only a superuser can grant or remove the staff status."))
+        if target is not None and is_self(actor, target):
+            if attrs.get("is_active") is False:
+                raise PermissionDenied(_("You cannot deactivate your own account."))
+            if attrs.get("is_superuser") is False and target.is_superuser:
+                raise PermissionDenied(_("You cannot remove your own superuser status. Ask another superuser."))
+            self._refuse_own_credentials_change(attrs, target)
+        return attrs
+
+    def _check_the_login(self, attrs, target):
+        """The username in NFKC form, as the model saves it, and unique in that form (400, never IntegrityError)."""
+        field = login_field()
+        model = self.Meta.model
+        if field not in attrs or field == model.get_email_field_name():
+            return
+        attrs[field] = model.normalize_username(attrs[field])
+        taken = model._default_manager.filter(**{field: attrs[field]})
+        if target is not None:
+            taken = taken.exclude(pk=target.pk)
+        if taken.exists():
+            raise serializers.ValidationError({field: [_("A user with that username already exists.")]})
+
+    @staticmethod
+    def _refuse_own_credentials_change(attrs, target):
+        """On oneself login field and email do not change here: another staff member changes them.
+
+        So a stolen staff session (without the password) cannot take over the access by changing them.
+        """
+        errors = {}
+        field = login_field()
+        if field in attrs and attrs[field] != getattr(target, field):
+            errors[field] = [_("You cannot change your own access data here. Ask another staff member.")]
+        if "email" in attrs and (attrs["email"] or "") != (getattr(target, "email", None) or ""):
+            errors["email"] = [_("You cannot change your own access data here. Ask another staff member.")]
+        if errors:
+            raise serializers.ValidationError(errors)
+
+
+def without_cache(response):
+    """The answer carries a temporary password: no browser or proxy keeps it."""
+    add_never_cache_headers(response)
+    return response
+
+
+class UserManageViewSetBase(ManageViewSet):
+    """`users/` of the staff: list, read, create, change, deactivate, delete without traces, reset, unlock.
+
+    The project sets `queryset` and `serializer_class`; `traces_ignore` lists its models whose rows do
+    not count as traces (e.g. the preferences of the user, deleted with them).
+    """
+
+    traces_ignore = ()
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        # Utente e password provvisoria insieme (D39): senza password non resta un utente a metà.
+        with transaction.atomic():
+            user = serializer.save()
+            password = set_temporary_password(user)
+        data = {**serializer.data, "temporary_password": password}
+        headers = self.get_success_headers(serializer.data)
+        return without_cache(Response(data, status=status.HTTP_201_CREATED, headers=headers))
+
+    def destroy(self, request, *args, **kwargs):
+        target = self.get_object()
+        if is_self(request.user, target):
+            raise PermissionDenied(_("You cannot delete your own account."))
+        if not can_manage(request.user, target):
+            raise PermissionDenied(_("Only a superuser can delete a superuser."))
+        # Riga bloccata fino all'eliminazione (D39): un accesso a metà strada non lascia una traccia orfana.
+        with transaction.atomic():
+            locked = get_user_model()._default_manager.select_for_update().get(pk=target.pk)
+            if has_traces(locked, ignore=self.traces_ignore):
+                raise UserHasTraces()
+            self.perform_destroy(locked)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @action(detail=True, methods=["post"], url_path="reset-password")
+    def reset_password(self, request, *args, **kwargs):
+        """Temporary password, shown once: 409 `confirm_required` for a user with an email without `confirm`."""
+        target = self.get_object()
+        body = ConfirmSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        password = issue_temporary_password(
+            request.user, target, confirmed=body.validated_data["confirm"], request=request
+        )
+        return without_cache(Response({"temporary_password": password}))
+
+    @action(detail=True, methods=["post"], url_path="mfa-reset")
+    def mfa_reset(self, request, *args, **kwargs):
+        """Staff unlock (AU02): remove app, passkeys and backup codes of a user who lost them."""
+        target = self.get_object()
+        if not can_manage(request.user, target):
+            raise PermissionDenied(_("Only a superuser can change a superuser."))
+        if is_self(request.user, target):
+            raise PermissionDenied(_("You cannot reset your own second factor."))
+        # Sblocco e riga del log insieme (L01, D39): se il log fallisce, i metodi restano.
+        with transaction.atomic():
+            removed = mfa.remove_all(target)
+            signals.mfa_reset.send(type(self), request=request, actor=request.user, user=target, removed=removed)
+        return Response(status=status.HTTP_204_NO_CONTENT)
