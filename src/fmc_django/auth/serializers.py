@@ -1,4 +1,11 @@
-"""Serializer delle viste di accesso e della password."""
+"""Serializer delle viste di accesso e della password.
+
+Accesso e richiesta del reset chiedono il campo di accesso della base dell'Utente (`login_field`):
+con l'email `LoginSerializer` e `ResetPasswordSerializer`, quelli della 0.6.0; con il nome utente
+`LoginNameSerializer` e `ResetPasswordNameSerializer`, con il campo che si chiama come `USERNAME_FIELD`.
+"""
+
+import unicodedata
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
@@ -9,6 +16,8 @@ from django.utils.http import urlsafe_base64_decode
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
+from .login_field import email_login, login_field
+
 
 class LoginSerializer(serializers.Serializer):
     """Credentials of the session login (USERNAME_FIELD = email)."""
@@ -16,6 +25,32 @@ class LoginSerializer(serializers.Serializer):
     email = serializers.EmailField()
     # Password mai restituita e mai ritagliata (gli spazi fanno parte della password).
     password = serializers.CharField(write_only=True, trim_whitespace=False)
+
+
+class LoginNameField(serializers.CharField):
+    """The username as sent, in Unicode NFKC form like the UsernameField of the Django forms."""
+
+    def to_internal_value(self, data):
+        return unicodedata.normalize("NFKC", super().to_internal_value(data))
+
+
+def _login_name_field():
+    max_length = get_user_model()._meta.get_field(login_field()).max_length
+    return LoginNameField(max_length=max_length)
+
+
+class LoginNameSerializer(serializers.Serializer):
+    """Credentials when the login field is not the email: the field is named as USERNAME_FIELD."""
+
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
+
+    def get_fields(self):
+        return {login_field(): _login_name_field(), **super().get_fields()}
+
+
+def login_serializer_class():
+    """Serializer of the login for the base of the user."""
+    return LoginSerializer if email_login() else LoginNameSerializer
 
 
 def check_new_password(value, user):
@@ -46,6 +81,18 @@ class ResetPasswordSerializer(serializers.Serializer):
     """Request of the reset link: only the email."""
 
     email = serializers.EmailField(max_length=254)
+
+
+class ResetPasswordNameSerializer(serializers.Serializer):
+    """Request of the reset link when the login field is not the email: only the username."""
+
+    def get_fields(self):
+        return {login_field(): _login_name_field(), **super().get_fields()}
+
+
+def reset_password_serializer_class():
+    """Serializer of the reset request for the base of the user."""
+    return ResetPasswordSerializer if email_login() else ResetPasswordNameSerializer
 
 
 class ResetPasswordConfirmSerializer(serializers.Serializer):

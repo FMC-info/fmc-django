@@ -23,11 +23,12 @@ from fmc_django.common.permissions import IsClient, PublicReadOnly
 from fmc_django.system.log.context import log_context
 
 from . import mfa, signals
+from .login_field import email_login, login_field, signal_arguments
 from .serializers import (
-    LoginSerializer,
     ResetPasswordConfirmSerializer,
-    ResetPasswordSerializer,
     SetPasswordSerializer,
+    login_serializer_class,
+    reset_password_serializer_class,
 )
 from .throttling import (
     LoginIpThrottle,
@@ -37,6 +38,14 @@ from .throttling import (
     PasswordResetIpThrottle,
     SequentialThrottlesMixin,
 )
+
+INVALID_EMAIL_LOGIN = _("Invalid email or password.")
+INVALID_USERNAME_LOGIN = _("Invalid username or password.")
+
+
+def invalid_login_message():
+    """The one generic answer of a failed login, naming the login field of the base of the user."""
+    return INVALID_EMAIL_LOGIN if email_login() else INVALID_USERNAME_LOGIN
 
 
 def email_context(request):
@@ -69,27 +78,28 @@ class CsrfCookieView(APIView):
 
 class LoginView(SequentialThrottlesMixin, APIView):
     """
-    POST email + password: create the Django session (HttpOnly cookie), answering 204.
+    POST login field (email or username, from the base of the user) + password: create the Django
+    session (HttpOnly cookie), answering 204.
     With a second factor to ask or to set up it answers 200 with `mfa_required`, `setup_required`,
     `methods` and `ticket`, and the session opens in `mfa_views`.
     """
 
     authentication_classes = [CsrfEnforcedSessionAuthentication]
     permission_classes = [AllowAny]
-    # Due limiti (D22): per IP e per email inviata, contro brute-force e botnet.
+    # Due limiti (D22): per IP e per nome inviato (email o nome utente), contro brute-force e botnet.
     throttle_classes = [LoginIpThrottle, LoginUserThrottle]
 
     def post(self, request):
-        serializer = LoginSerializer(data=request.data)
+        serializer = login_serializer_class()(data=request.data)
         serializer.is_valid(raise_exception=True)
-        email = serializer.validated_data["email"]
+        login_value = serializer.validated_data[login_field()]
         # authenticate() restituisce None per utente inesistente, password errata o
         # utente disattivato: un unico messaggio generico che non distingue i casi.
-        # `username` è il nome generico: il backend lo cerca nel USERNAME_FIELD del modello (email).
-        user = authenticate(request, username=email, password=serializer.validated_data["password"])
+        # `username` è il nome generico: il backend lo cerca nel USERNAME_FIELD del modello.
+        user = authenticate(request, username=login_value, password=serializer.validated_data["password"])
         if user is None:
-            signals.login_failed.send(type(self), request=request, email=email)
-            return Response({"detail": _("Invalid email or password.")}, status=status.HTTP_400_BAD_REQUEST)
+            signals.login_failed.send(type(self), request=request, **signal_arguments(login_value))
+            return Response({"detail": invalid_login_message()}, status=status.HTTP_400_BAD_REQUEST)
         # Doppia chiave (AU02, AU03): password giusta ma niente sessione, solo un ticket per il passo dopo.
         step = mfa.login_step(user)
         if step is not None:
@@ -159,21 +169,22 @@ class SetPasswordView(APIView):
 
 class ResetPasswordView(SequentialThrottlesMixin, APIView):
     """
-    POST email: send the reset link. Always answers 204, even if the email does not exist
-    (no user enumeration). Only active users with a usable password.
+    POST login field (email or username): send the reset link. Always answers 204, even if the
+    user does not exist or has no email (no user enumeration). Only active users with a usable
+    password and an email (`login_field.reset_recipient`).
     """
 
     authentication_classes = [CsrfEnforcedSessionAuthentication]
     permission_classes = [AllowAny]
-    # Due limiti (D22): per IP e per email inviata, che conta anche le email inesistenti.
+    # Due limiti (D22): per IP e per nome inviato, che conta anche i nomi inesistenti.
     throttle_classes = [PasswordResetIpThrottle, PasswordResetEmailThrottle]
 
     def post(self, request):
-        serializer = ResetPasswordSerializer(data=request.data)
+        serializer = reset_password_serializer_class()(data=request.data)
         serializer.is_valid(raise_exception=True)
-        # Stesso lavoro per ogni email: la ricerca dell'utente la fa il progetto dopo la risposta.
+        # Stesso lavoro per ogni nome: la ricerca dell'utente la fa il progetto dopo la risposta.
         signals.password_reset_requested.send(
-            type(self), email=serializer.validated_data["email"], **email_context(request)
+            type(self), **signal_arguments(serializer.validated_data[login_field()]), **email_context(request)
         )
         return Response(status=status.HTTP_204_NO_CONTENT)
 

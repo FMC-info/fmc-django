@@ -10,17 +10,22 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from fmc_django.auth import mfa, signals
+from fmc_django.auth.login_field import email_login
 
 
 class Command(BaseCommand):
     help = "Remove authenticator app, passkeys and backup codes of a user."
 
     def add_arguments(self, parser):
-        parser.add_argument("login", help="Value of the login field of the user (e.g. the email).")
+        parser.add_argument("login", help="Value of the login field of the user (the email or the username).")
 
     def handle(self, *args, **options):
         user_model = get_user_model()
-        lookup = {f"{user_model.USERNAME_FIELD}__iexact": options["login"]}
+        # The email without capitals (AU07); the username is exact, so "Mario" never reaches "mario".
+        if email_login():
+            lookup = {f"{user_model.USERNAME_FIELD}__iexact": options["login"]}
+        else:
+            lookup = {user_model.USERNAME_FIELD: user_model.normalize_username(options["login"])}
         user = user_model.objects.filter(**lookup).first()
         if user is None:
             raise CommandError("No user with that login.")

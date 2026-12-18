@@ -13,11 +13,12 @@ from rest_framework.test import APIClient
 from webauthn.helpers import bytes_to_base64url
 
 from fmc_django.auth import mfa, signals
-from fmc_django.auth.mfa_views import TICKET_ERROR
+from fmc_django.auth.mfa_views import TICKET_ERROR, TICKET_ERROR_USERNAME
 from fmc_django.auth.models import WebAuthnCredential
 from fmc_django.auth.throttling import MfaVerifyThrottle
 
 from .fake_passkey import FakePasskey
+from .modes import EMAIL_LOGIN, LOGIN
 from .test_mfa import current_code
 from .test_views import Recorder
 
@@ -47,7 +48,7 @@ class MfaLoginTests(TestCase):
         return self.client.post(url, data, format="json", HTTP_X_CSRFTOKEN=csrf)
 
     def password_step(self):
-        return self.post("/api/auth/login/", {"email": "a@example.it", "password": PASSWORD})
+        return self.post("/api/auth/login/", {LOGIN: "a@example.it", "password": PASSWORD})
 
     def logged_in(self):
         return "_auth_user_id" in self.client.session
@@ -109,7 +110,8 @@ class MfaLoginTests(TestCase):
         right = {"ticket": ticket, "method": "totp", "code": current_code(device)}
         response = self.post("/api/auth/mfa/verify/", right)
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json()["detail"], str(TICKET_ERROR))
+        # Il messaggio nomina il campo di accesso: email o nome utente.
+        self.assertEqual(response.json()["detail"], str(TICKET_ERROR if EMAIL_LOGIN else TICKET_ERROR_USERNAME))
         self.assertFalse(self.logged_in())
 
     def wrong_on_new_tickets(self, count):

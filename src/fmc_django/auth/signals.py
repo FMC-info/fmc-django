@@ -14,8 +14,11 @@ Argomenti:
 - `mfa_backup_codes_renewed`: `request`, `user`;
 - `mfa_reset`: `request`, `actor` (lo staff che sblocca), `user`, `removed` (righe tolte);
   `request` e `actor` valgono None dal comando `reset_mfa`;
-- `login_failed`: `request`, `email` (quella inviata: va cercata, mai scritta nel log);
-- `password_reset_requested`: `email`, `lang`, `protocol`;
+- `login_failed`: `request`, `email` (quella inviata: va cercata, mai scritta nel log); con l'accesso
+  per nome utente (`AbstractUsernameUser`) `login` al posto di `email`, il nome inviato;
+- `password_reset_requested`: `email`, `lang`, `protocol`; con l'accesso per nome utente `login` al
+  posto di `email`. Il link va solo a chi ha un'email: `login_field.reset_recipient(valore)` trova
+  l'utente attivo, con password usabile ed email, o None;
 - `password_changed_log`: `user`; per il log del cambio o del reset della password. Parte con
   `send()` dentro la transazione del cambio (L01): se il receiver fallisce, la password non cambia;
 - `password_changed`: `user`, `lang`, `protocol`; per l'email di conferma. Parte dopo il commit,
