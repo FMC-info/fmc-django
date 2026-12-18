@@ -5,6 +5,8 @@ without traces, otherwise 409 `user_has_traces` that proposes the deactivation; 
 temporary password and unlock of the second factor.
 """
 
+from unittest import mock
+
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase
@@ -20,6 +22,7 @@ from tests.models import Document, Folder
 from .modes import EMAIL_LOGIN, LOGIN, username_login_only
 from .test_temporary_password import make_user, stored_texts
 from .test_views import Recorder
+from .users_api import UserViewSet
 
 URL = "/api/manage/accounts/users/"
 
@@ -73,6 +76,16 @@ class CreationTests(UsersApiTestCase):
         self.assertTrue(all(password not in text for text in stored_texts()))
         # Letto dopo, l'utente non porta più la password.
         self.assertNotIn("temporary_password", self.as_user(self.staff).get(self.detail(user)).json())
+
+    def test_the_creation_goes_through_perform_create(self):
+        # Un progetto ridefinisce perform_create (es. per l'autore): la base non lo deve saltare.
+        with mock.patch.object(
+            UserViewSet, "perform_create", autospec=True, side_effect=lambda view, serializer: serializer.save()
+        ) as perform_create:
+            response = self.as_user(self.staff).post(URL, new_user_data("nuovo"), format="json")
+        self.assertEqual(response.status_code, 201)
+        perform_create.assert_called_once()
+        self.assertIn("temporary_password", response.json())
 
     @username_login_only
     def test_the_email_is_optional_and_unique_without_capitals(self):

@@ -26,7 +26,10 @@ def allowed(request):
         match = resolve(request.path_info)
     except Resolver404:
         return False
-    names = {*ALLOWED_URL_NAMES, *fmc_setting("FMC_AUTH_PASSWORD_CHANGE_ALLOWED")}
+    extra = fmc_setting("FMC_AUTH_PASSWORD_CHANGE_ALLOWED")
+    # Un nome solo scritto come testo ("auth-me") non diventa un insieme di lettere.
+    names = {*ALLOWED_URL_NAMES, *((extra,) if isinstance(extra, str) else extra)}
+    # Il nome senza namespace vale per ogni app che lo usa: i nomi dell'elenco devono essere unici nel progetto.
     return match.url_name in names or match.view_name in names
 
 

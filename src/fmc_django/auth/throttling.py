@@ -7,8 +7,8 @@ Gli scope (`login_ip`, `login_user`, `password_reset_ip`, `password_reset_email`
 # (l'email o il nome utente, secondo il campo di accesso) ferma chi prova un account da tanti
 # indirizzi (botnet) o riempie di link di reset la casella di un altro. Il contatore conta il nome
 # inviato anche se l'utente non esiste, senza query: la risposta non rivela quali account esistono.
-# La chiave è un hash, così nella cache non resta il nome. Nomi di classe e scope restano quelli
-# della 0.6.0 (`LoginUserThrottle`, `PasswordResetEmailThrottle`) anche con il nome utente.
+# La chiave è un hash, così nella cache non resta il nome. Nomi di classe e scope sono gli stessi con
+# l'email e con il nome utente (`LoginUserThrottle`, `PasswordResetEmailThrottle`).
 # Quello per utente limita il cambio password di chi ha rubato una sessione.
 
 import hashlib

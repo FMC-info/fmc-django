@@ -51,7 +51,7 @@ def invalid_login_message():
 def refuse_the_temporary_password(user, new_password):
     """400 on `new_password` when the user must leave the temporary password and sends it back.
 
-    Only with the change required: otherwise the change works as in 0.6.0.
+    Only with the change required: otherwise the same password is accepted, as it always was.
     """
     if passwords.requires_password_change(user) and user.check_password(new_password):
         raise serializers.ValidationError({"new_password": [_("Choose a password different from the temporary one.")]})

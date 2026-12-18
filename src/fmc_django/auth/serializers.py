@@ -1,7 +1,7 @@
 """Serializer delle viste di accesso e della password.
 
 Accesso e richiesta del reset chiedono il campo di accesso della base dell'Utente (`login_field`):
-con l'email `LoginSerializer` e `ResetPasswordSerializer`, quelli della 0.6.0; con il nome utente
+con l'email `LoginSerializer` e `ResetPasswordSerializer`, con il campo `email`; con il nome utente
 `LoginNameSerializer` e `ResetPasswordNameSerializer`, con il campo che si chiama come `USERNAME_FIELD`.
 """
 
@@ -31,6 +31,9 @@ class LoginNameField(serializers.CharField):
     """The username as sent, in Unicode NFKC form like the UsernameField of the Django forms."""
 
     def to_internal_value(self, data):
+        # Solo testo: CharField accetterebbe anche un numero JSON, che il limite per nome non conta.
+        if not isinstance(data, str):
+            self.fail("invalid")
         return unicodedata.normalize("NFKC", super().to_internal_value(data))
 
 

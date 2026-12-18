@@ -195,7 +195,7 @@ class FlowTests(TestCase):
         self.client.force_login(self.target)
         self.assertEqual(self.client.get("/api/auth/mfa/").status_code, 200)
         passwords.issue_temporary_password(self.staff, self.target, confirmed=True)
-        self.assertNotIn(self.client.get("/api/auth/mfa/").status_code, {200})
+        self.assertEqual(self.client.get("/api/auth/mfa/").status_code, 403)
         self.assertNotIn("_auth_user_id", self.client.session)
 
     def test_until_the_change_every_route_answers_403_with_the_code(self):
@@ -286,6 +286,9 @@ class MiddlewareListTests(TestCase):
         client.force_login(target)
         self.assertEqual(client.get("/api/health/").status_code, 403)
         with override_settings(FMC_AUTH_PASSWORD_CHANGE_ALLOWED=("health",)):
+            self.assertNotEqual(client.get("/api/health/").status_code, 403)
+        # Un nome solo scritto come testo vale come un elenco di un nome, non come un elenco di lettere.
+        with override_settings(FMC_AUTH_PASSWORD_CHANGE_ALLOWED="health"):
             self.assertNotEqual(client.get("/api/health/").status_code, 403)
 
     def test_without_the_block_nothing_changes(self):

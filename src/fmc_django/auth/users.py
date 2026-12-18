@@ -174,8 +174,8 @@ class UserManageViewSetBase(ManageViewSet):
         serializer.is_valid(raise_exception=True)
         # Utente e password provvisoria insieme (D39): senza password non resta un utente a metà.
         with transaction.atomic():
-            user = serializer.save()
-            password = set_temporary_password(user)
+            self.perform_create(serializer)
+            password = set_temporary_password(serializer.instance)
         data = {**serializer.data, "temporary_password": password}
         headers = self.get_success_headers(serializer.data)
         return without_cache(Response(data, status=status.HTTP_201_CREATED, headers=headers))

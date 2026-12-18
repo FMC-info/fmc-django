@@ -1,6 +1,6 @@
 """Campo di accesso: lo decide la base dell'Utente del progetto (`USERNAME_FIELD`, AU08), senza impostazioni.
 
-- `AbstractEmailUser`: si entra con l'email; viste, messaggi, segnali e limiti sono quelli della 0.6.0.
+- `AbstractEmailUser`: si entra con l'email; le viste chiedono `email`, i segnali portano `email`.
 - `AbstractUsernameUser` (o un altro `USERNAME_FIELD`): si entra con il nome utente; le viste lo chiedono
   sotto il nome del campo (`username`) e i segnali portano il valore inviato come `login`, mai `email`.
 
@@ -29,7 +29,7 @@ def normalize_login(value):
 
 
 def signal_arguments(value):
-    """Argument of the signals for the submitted login: `email` as in 0.6.0, otherwise `login`."""
+    """Argument of the signals for the submitted login: `email` with the email login, otherwise `login`."""
     return {"email": value} if email_login() else {"login": value}
 
 

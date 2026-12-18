@@ -123,6 +123,19 @@ class UsernameLoginTests(ClientMixin, TestCase):
             codes = [self.login(name, "nope-nope-nope").status_code for name in ("mario", "Mario", "MARIO")]
         self.assertEqual(codes, [400, 400, 429])
 
+    def test_a_number_is_not_a_username(self):
+        # Un numero JSON non avrebbe la chiave del limite per nome: si rifiuta come valore non valido.
+        rates = {**api_settings.DEFAULT_THROTTLE_RATES, "login_user": "1/hour", "password_reset_email": "1/hour"}
+        with (
+            mock.patch.object(LoginUserThrottle, "THROTTLE_RATES", rates),
+            mock.patch.object(PasswordResetEmailThrottle, "THROTTLE_RATES", rates),
+        ):
+            login = self.post("/api/auth/login/", {"username": 12345, "password": PASSWORD})
+            reset = self.post("/api/auth/users/reset_password/", {"username": 12345})
+        self.assertEqual((login.status_code, reset.status_code), (400, 400))
+        self.assertIn("username", login.json())
+        self.assertIn("username", reset.json())
+
     def test_the_reset_request_asks_for_the_username(self):
         recorder = Recorder(self, signals.password_reset_requested)
         self.assertEqual(self.post("/api/auth/users/reset_password/", {"username": "mario"}).status_code, 204)
