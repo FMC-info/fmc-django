@@ -472,7 +472,7 @@ class BlockedDeletionTests(RefusedRequestTestCase):
 
     def test_staff_reads_the_names_of_the_linked_records(self):
         for user in (self.staff, self.superuser):
-            with self.subTest(user=user.username):
+            with self.subTest(user=user.get_username()):
                 response = self.delete(user)
                 self.assertEqual(response.status_code, 400)
                 self.assertEqual(

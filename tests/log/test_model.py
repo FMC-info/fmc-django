@@ -37,7 +37,7 @@ DOMAINS = {"TST": "tests", "SYS": "system"}
 class ReceiverTests(TestCase):
     def test_receiver_is_connected_and_saves_the_row(self):
         self.assertTrue(audit_event.has_listeners())
-        user = get_user_model().objects.create_user(username="staff1", password="x-long-password")
+        user = get_user_model().objects.create_user("staff1", password="x-long-password")
         document = Document.objects.create(title="Offer")
         with log_context(user=user, path="/api/manage/documents/"):
             log_created("TST", document)
@@ -51,7 +51,7 @@ class ReceiverTests(TestCase):
         self.assertIsNotNone(log.created_at)
 
     def test_author_name_stays_when_the_user_is_deleted(self):
-        user = get_user_model().objects.create_user(username="staff2", password="x-long-password")
+        user = get_user_model().objects.create_user("staff2", password="x-long-password")
         with log_context(user=user):
             log_event(SENT, "create")
         user.delete()
@@ -257,7 +257,7 @@ class MiddlewareTests(TestCase):
             return HttpResponse()
 
         request = RequestFactory().get("/it/reset-password/", {"uid": "MQ", "token": "abc-123"})
-        request.user = get_user_model()(username="u1")
+        request.user = get_user_model()(**{get_user_model().USERNAME_FIELD: "u1"})
         LogContextMiddleware(view)(request)
         self.assertEqual(seen["path"], "/it/reset-password/")
         self.assertNotIn("abc-123", seen["path"])
@@ -265,7 +265,7 @@ class MiddlewareTests(TestCase):
 
     @override_settings(FMC_LOG_DOMAINS=DOMAINS)
     def test_user_who_logs_in_during_the_request(self):
-        user = get_user_model().objects.create_user(username="staff3", password="x-long-password")
+        user = get_user_model().objects.create_user("staff3", password="x-long-password")
 
         def view(request):
             str(request.user)  # l'utente anonimo è già stato letto

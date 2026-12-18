@@ -28,9 +28,9 @@ def current_code(device):
 class MfaRulesTests(TestCase):
     def setUp(self):
         users = get_user_model().objects
-        self.user = users.create_user(username="u@example.it", password="x")
-        self.staff = users.create_user(username="s@example.it", password="x", is_staff=True)
-        self.superuser = users.create_user(username="r@example.it", password="x", is_superuser=True)
+        self.user = users.create_user("u@example.it", password="x")
+        self.staff = users.create_user("s@example.it", password="x", is_staff=True)
+        self.superuser = users.create_user("r@example.it", password="x", is_superuser=True)
 
     def confirm_totp(self, user):
         device = mfa.start_totp(user)
@@ -109,7 +109,7 @@ class MfaRulesTests(TestCase):
 
     def test_uri_label_escapes_the_slash(self):
         device = mfa.start_totp(self.user)
-        self.user.username = "a/b@example.it"
+        setattr(self.user, self.user.USERNAME_FIELD, "a/b@example.it")
         self.assertIn("a%2Fb", mfa.totp_uri(device).split("?")[0])
 
     def test_rotation_of_the_encryption_key_covers_the_app_secret(self):
@@ -129,7 +129,7 @@ class MfaRulesTests(TestCase):
         self.assertTrue(mfa.use_backup_code(self.user, codes[0].lower().replace("-", " ")))
         self.assertFalse(mfa.use_backup_code(self.user, codes[0]))
         self.assertEqual(mfa.backup_codes_left(self.user), mfa.BACKUP_CODES - 1)
-        other = get_user_model().objects.create_user(username="o@example.it", password="x")
+        other = get_user_model().objects.create_user("o@example.it", password="x")
         self.assertFalse(mfa.use_backup_code(other, codes[1]))
         mfa.new_backup_codes(self.user)
         self.assertFalse(mfa.use_backup_code(self.user, codes[1]))  # i vecchi non valgono più

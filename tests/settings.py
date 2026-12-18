@@ -2,6 +2,9 @@
 
 Con FMC_TEST_DB=postgres i test girano su PostgreSQL (job della CI): solo lì `select_for_update`
 blocca davvero e girano i test di concorrenza, che su SQLite si saltano.
+
+L'utente è quello con l'accesso per email (`AbstractEmailUser`); la CI rifà tutte le prove con
+`tests.settings_username`, l'utente con l'accesso per nome utente (`AbstractUsernameUser`).
 """
 
 import os
@@ -33,8 +36,12 @@ INSTALLED_APPS = [
     "fmc_django.system.settings",
     "fmc_django.common.integrations.geocoding",
     "tests",
+    "tests.email_app",
+    "tests.username_app",
 ]
 ROOT_URLCONF = "tests.urls"
+# Accesso con l'email, come website_fmcinfo; `settings_username` rifà le prove con il nome utente.
+AUTH_USER_MODEL = "email_app.User"
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": ("rest_framework.authentication.SessionAuthentication",),
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",

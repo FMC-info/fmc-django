@@ -16,8 +16,8 @@ KEY = Fernet.generate_key().decode()
 class MethodSwitchedOffTests(TestCase):
     def setUp(self):
         users = get_user_model().objects
-        self.first = users.create_user(username="a", password="x-long-password-1")
-        self.second = users.create_user(username="b", password="x-long-password-1")
+        self.first = users.create_user("a", password="x-long-password-1")
+        self.second = users.create_user("b", password="x-long-password-1")
 
     def warnings(self):
         # Il controllo ha il tag database: gira solo se si passano i database.

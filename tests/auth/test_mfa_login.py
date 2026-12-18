@@ -38,7 +38,7 @@ SETTINGS = {
 class MfaLoginTests(TestCase):
     def setUp(self):
         cache.clear()
-        self.user = get_user_model().objects.create_user(username="a@example.it", password=PASSWORD)
+        self.user = get_user_model().objects.create_user("a@example.it", password=PASSWORD)
         self.client = APIClient(enforce_csrf_checks=True)
         self.client.get("/api/auth/csrf/")
 
@@ -234,7 +234,7 @@ class MfaLoginTests(TestCase):
     def test_other_users_are_not_blocked(self):
         self.with_totp()
         self.wrong_on_new_tickets(USER_MAX_FAILURES)
-        other = get_user_model().objects.create_user(username="b@example.it", password=PASSWORD)
+        other = get_user_model().objects.create_user("b@example.it", password=PASSWORD)
         self.assertFalse(mfa.user_blocked(other))
 
     def test_backup_code_opens_the_session(self):
@@ -370,7 +370,7 @@ class MfaUserLimitConcurrencyTests(TransactionTestCase):
 
     def setUp(self):
         cache.clear()
-        self.user = get_user_model().objects.create_user(username="a@example.it", password=PASSWORD)
+        self.user = get_user_model().objects.create_user("a@example.it", password=PASSWORD)
 
     @skipUnlessDBFeature("has_select_for_update")
     def test_two_wrong_codes_together_at_the_last_slot(self):

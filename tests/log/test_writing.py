@@ -93,7 +93,7 @@ class LogEventTests(WritingTestCase):
         self.assertNotIn("Mario", str(self.row))
 
     def test_author_comes_from_the_context(self):
-        user = get_user_model().objects.create_user(username="staff1", password="x-long-password")
+        user = get_user_model().objects.create_user("staff1", password="x-long-password")
         with log_context(user=user):
             log_event(SENT, "login")
         self.assertEqual((self.row["created_by"], self.row["created_by_name"]), (user, "staff1"))
@@ -244,7 +244,7 @@ class DiffTests(TestCase):
         )
 
     def test_user_password_never_appears(self):
-        user = get_user_model().objects.create_user(username="u1", password="first-long-password")
+        user = get_user_model().objects.create_user("u1", password="first-long-password")
         previous = get_user_model().objects.get(pk=user.pk)
         user.set_password("second-long-password")
         changes = diff_instances(previous, user)

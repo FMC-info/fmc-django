@@ -1,8 +1,12 @@
-"""Base astratta dell'Utente con login per email (AU07, AU08) e tabelle della doppia chiave (AU02).
+"""Basi astratte dell'Utente (AU07, AU08) e tabelle della doppia chiave (AU02).
 
-Il progetto eredita la base con `class Meta(AbstractEmailUser.Meta)`: senza, perde il vincolo
-sull'email in minuscolo. Il nome del vincolo usa i segnaposto, quindi un progetto che lo aveva
-già con lo stesso nome non genera migrazioni.
+Due basi, una per campo di accesso: `AbstractEmailUser` (si entra con l'email, obbligatoria) e
+`AbstractUsernameUser` (si entra con il nome utente; l'email è facoltativa e serve solo al recupero
+della password). Il campo di accesso delle viste lo decide la base scelta (`USERNAME_FIELD`).
+
+Il progetto eredita la base con `class Meta(AbstractEmailUser.Meta)` (o `AbstractUsernameUser.Meta`):
+senza, perde il vincolo sull'email in minuscolo. Il nome del vincolo usa i segnaposto, quindi un
+progetto che lo aveva già con lo stesso nome non genera migrazioni.
 
 Doppia chiave: nel database nessun segreto leggibile (D38). Il segreto del codice da app è
 cifrato (`EncryptedTextField`), i codici di riserva sono solo hash, delle passkey restano le
@@ -12,6 +16,7 @@ chiavi pubbliche.
 from django.conf import settings
 from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
 from django.contrib.auth.models import PermissionsMixin
+from django.contrib.auth.validators import UnicodeUsernameValidator
 from django.db import models, transaction
 from django.db.models.functions import Lower
 from django.utils.translation import gettext_lazy as _
@@ -86,6 +91,84 @@ class AbstractEmailUser(AbstractBaseUser, PermissionsMixin):
 
     def __str__(self):
         return self.email
+
+
+class UsernameUserManager(BaseUserManager):
+    """Manager of the username base: the natural key is the username, exact as in Django."""
+
+    def create_user(self, username, email=None, password=None, **extra_fields):
+        if not username:
+            raise ValueError(_("The username must be set"))
+        user = self.model(username=self.model.normalize_username(username), email=email, **extra_fields)
+        user.set_password(password)
+        user.save(using=self._db)
+        return user
+
+    def create_superuser(self, username, email=None, password=None, **extra_fields):
+        extra_fields.setdefault("is_staff", True)
+        extra_fields.setdefault("is_superuser", True)
+        return self.create_user(username, email, password, **extra_fields)
+
+
+class AbstractUsernameUser(AbstractBaseUser, PermissionsMixin):
+    """User who logs in with the username; the email is optional and only recovers the password."""
+
+    username_validator = UnicodeUsernameValidator()
+
+    # Testi identici a quelli di AbstractUser: la traduzione è già nel catalogo di Django.
+    username = models.CharField(
+        _("username"),
+        max_length=150,
+        unique=True,
+        help_text=_("Required. 150 characters or fewer. Letters, digits and @/./+/-/_ only."),
+        validators=[username_validator],
+        error_messages={"unique": _("A user with that username already exists.")},
+    )
+    # Facoltativa: NULL e non "" quando manca, così il vincolo di unicità lascia più utenti senza email.
+    email = models.EmailField(
+        verbose_name=_("Email"),
+        max_length=100,
+        null=True,
+        blank=True,
+        unique=True,
+        help_text=_("Optional, used only to recover the password. Must be unique."),
+    )
+    is_staff = models.BooleanField(
+        verbose_name=_("Staff"),
+        default=False,
+        help_text=_("Grants access to the admin interface."),
+    )
+    is_active = models.BooleanField(
+        verbose_name=_("Active"),
+        default=True,
+        help_text=_("Inactive users cannot log in."),
+    )
+
+    objects = UsernameUserManager()
+
+    USERNAME_FIELD = "username"
+    EMAIL_FIELD = "email"
+    REQUIRED_FIELDS = []
+
+    class Meta:
+        abstract = True
+        ordering = ["username"]
+        verbose_name = _("User")
+        verbose_name_plural = _("Users")
+        constraints = [
+            models.UniqueConstraint(Lower("email"), name="%(app_label)s_%(class)s_email_ci_unique"),
+        ]
+
+    def save(self, *args, **kwargs):
+        # Nome utente in forma Unicode normalizzata (NFKC) e email in minuscolo o NULL, comunque arrivino.
+        self.username = self.normalize_username(self.username)
+        self.email = normalize_email(self.email) or None
+        # Salvataggio e righe del log scritte da post_save in una transazione sola (D39, L17).
+        with transaction.atomic():
+            super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.username
 
 
 class TotpDevice(models.Model):

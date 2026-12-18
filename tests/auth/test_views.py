@@ -1,8 +1,8 @@
 """Access views of the package: session login with CSRF, logout, password change and reset (AU01, D22).
 
-I test usano auth.User con l'email come username: le viste chiamano authenticate(username=...),
-che il backend cerca nel USERNAME_FIELD di qualunque modello. I flussi completi (email, log,
-righe bloccate) li provano i progetti.
+Le viste chiamano authenticate(username=...), che il backend cerca nel USERNAME_FIELD di qualunque
+modello: "a@example.it" vale come email e come nome utente. I flussi completi (email, log, righe
+bloccate) li provano i progetti.
 """
 
 from unittest import mock
@@ -44,7 +44,7 @@ class Recorder:
 class AccessViewTests(TestCase):
     def setUp(self):
         cache.clear()
-        self.user = get_user_model().objects.create_user(username="a@example.it", password=PASSWORD)
+        self.user = get_user_model().objects.create_user("a@example.it", password=PASSWORD)
         self.client = APIClient(enforce_csrf_checks=True)
         self.client.get("/api/auth/csrf/")
         self.csrf = {"HTTP_X_CSRFTOKEN": self.client.cookies["csrftoken"].value}
@@ -245,7 +245,7 @@ class ThrottleTests(TestCase):
         self.assertEqual(codes, [204, 429])
 
     def test_password_change_is_limited_per_user(self):
-        user = get_user_model().objects.create_user(username="b@example.it", password=PASSWORD)
+        user = get_user_model().objects.create_user("b@example.it", password=PASSWORD)
         self.client.force_authenticate(user)
         rates = {**api_settings.DEFAULT_THROTTLE_RATES, "password_change": "1/hour"}
         data = {"current_password": "nope-nope-nope", "new_password": NEW_PASSWORD}
