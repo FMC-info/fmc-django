@@ -7,7 +7,7 @@ Codice comune dei progetti Django di FMC-info (regole K03-K09 di fmc-standards).
 Dalla release, a versione fissata (K04), in `requirements.txt`:
 
 ```
-fmc-django[exports,images] @ https://github.com/FMC-info/fmc-django/releases/download/v0.6.0/fmc_django-0.6.0-py3-none-any.whl
+fmc-django[exports,images] @ https://github.com/FMC-info/fmc-django/releases/download/v0.7.0/fmc_django-0.7.0-py3-none-any.whl
 ```
 
 Gli extra sono facoltativi: `exports` (openpyxl e reportlab) per gli elenchi in xlsx e PDF, `images` (pillow) per `AspectRatioValidator`. Senza extra: `fmc-django @ <stesso indirizzo>`.
@@ -72,9 +72,13 @@ class HourlySerializer(serializers.ModelSerializer):
 
 ## Accesso e doppia chiave
 
-In `INSTALLED_APPS` `"fmc_django.auth"`; il modello Utente del progetto eredita dalla base astratta di `fmc_django.auth.models`. Gli URL si includono sotto `/api/auth/`: `path("api/auth/", include("fmc_django.auth.urls"))`. Nei `DEFAULT_THROTTLE_RATES` servono gli scope `login_ip`, `login_user`, `password_reset_ip`, `password_reset_email`, `password_reset_confirm`, `password_change` e `mfa_verify`. Log ed email li collega il progetto ai segnali di `fmc_django.auth.signals`.
+In `INSTALLED_APPS` `"fmc_django.auth"`; il modello Utente del progetto eredita da una delle due basi astratte di `fmc_django.auth.models`, con `class Meta(<Base>.Meta)`: `AbstractEmailUser` (si entra con l'email) o `AbstractUsernameUser` (si entra con il nome utente; email facoltativa, unica senza maiuscole quando c'è, che serve solo al recupero della password). Il campo di accesso delle viste lo decide la base (`USERNAME_FIELD`): con il nome utente login e richiesta del reset chiedono `username` e i segnali `login_failed` e `password_reset_requested` portano `login` al posto di `email`; il receiver del reset trova l'utente con `login_field.reset_recipient(valore)`, che restituisce `None` per chi non ha l'email (la risposta della vista resta la stessa). Gli URL si includono sotto `/api/auth/`: `path("api/auth/", include("fmc_django.auth.urls"))`. Nei `DEFAULT_THROTTLE_RATES` servono gli scope `login_ip`, `login_user`, `password_reset_ip`, `password_reset_email`, `password_reset_confirm`, `password_change` e `mfa_verify`. Log ed email li collega il progetto ai segnali di `fmc_django.auth.signals`.
 
-La doppia chiave è spenta finché il `.env` non accende `MFA_TOTP_ACT` (serve anche `SETTINGS_ENCRYPTION_KEY`) o `MFA_PASSKEY_ACT` (servono `MFA_PASSKEY_RP_ID` e `MFA_PASSKEY_ORIGINS`); obbligo e metodi per gruppo con `MFA_REQUIRED_*` e `MFA_METHODS_*`. I codici sbagliati hanno un limite per ticket (5) e uno per utente su tutti i ticket: `MFA_USER_MAX_FAILURES` errori (default 10) in `MFA_USER_FAILURE_SECONDS` secondi (default 3600), poi 429 fino alla fine della finestra; valori minori di 1 fermano l'avvio con `fmc_auth.E004`. Spegnere un metodo (`MFA_TOTP_ACT` o `MFA_PASSKEY_ACT`) fa entrare con la sola password chi aveva solo quel metodo: è voluto, e il controllo `fmc_auth.W002` (tag `database`, quindi con `check --database default` o all'avvio dei test e di `migrate`) lo segnala con il numero di utenti coinvolti. Lo sblocco dello staff si monta sulla gestione utenti del progetto con `mfa.remove_all(user)` e il segnale `mfa_reset`.
+In `MIDDLEWARE`, subito dopo `AuthenticationMiddleware`, `"fmc_django.auth.middleware.PasswordChangeRequiredMiddleware"` (senza, il controllo `fmc_auth.W003`): chi entra con una password provvisoria data dallo staff riceve `403` con `code: "password_change_required"` su ogni rotta tranne cambio della password, uscita e cookie CSRF, finché non la cambia; altre rotte ammesse (es. il profilo) in `FMC_AUTH_PASSWORD_CHANGE_ALLOWED = ("auth-me",)`. La password provvisoria scade dopo `PASSWORD_RESET_TIMEOUT`.
+
+Gestione degli utenti dello staff (AU13): un viewset che eredita `fmc_django.auth.users.UserManageViewSetBase` (con il `queryset` del progetto e, se servono, i modelli da non contare come tracce in `traces_ignore`) e un serializer che eredita `UserManageSerializerBase` con `Meta.model` e `Meta.fields`, mai `password`. La creazione e l'azione `reset-password` restituiscono una volta sola `temporary_password` (`Cache-Control: no-store`); per chi ha l'email il reset risponde 409 finché non arriva `{"confirm": true}`; l'eliminazione di chi ha lasciato tracce risponde 409 con `code: "user_has_traces"` (si disattiva con `is_active: false`); `mfa-reset` toglie la doppia chiave. Il log del reset lo scrive il progetto dal segnale `temporary_password_issued` (frasi in `log_messages`).
+
+La doppia chiave è spenta finché il `.env` non accende `MFA_TOTP_ACT` (serve anche `SETTINGS_ENCRYPTION_KEY`) o `MFA_PASSKEY_ACT` (servono `MFA_PASSKEY_RP_ID` e `MFA_PASSKEY_ORIGINS`); obbligo e metodi per gruppo con `MFA_REQUIRED_*` e `MFA_METHODS_*`. I codici sbagliati hanno un limite per ticket (5) e uno per utente su tutti i ticket: `MFA_USER_MAX_FAILURES` errori (default 10) in `MFA_USER_FAILURE_SECONDS` secondi (default 3600), poi 429 fino alla fine della finestra; valori minori di 1 fermano l'avvio con `fmc_auth.E004`. Spegnere un metodo (`MFA_TOTP_ACT` o `MFA_PASSKEY_ACT`) fa entrare con la sola password chi aveva solo quel metodo: è voluto, e il controllo `fmc_auth.W002` (tag `database`, quindi con `check --database default` o all'avvio dei test e di `migrate`) lo segnala con il numero di utenti coinvolti. Lo sblocco dello staff è l'azione `mfa-reset` della gestione utenti; un progetto con la sua gestione lo monta con `mfa.remove_all(user)` e il segnale `mfa_reset`.
 
 ## Indirizzi e coordinate (Photon)
 
@@ -171,6 +175,8 @@ pip install -e ".[exports,images]" "ruff==0.14.5"
 python runtests.py
 ruff check . && ruff format --check .
 ```
+
+Le prove girano con l'utente della base con l'email (`tests.settings`, il default); la CI le rilancia con quello della base con il nome utente: `DJANGO_SETTINGS_MODULE=tests.settings_username python runtests.py` (su cmd `set DJANGO_SETTINGS_MODULE=tests.settings_username` prima; oppure `python -m django test tests --settings=tests.settings_username`).
 
 Per i test su PostgreSQL (come il job `test-postgres` della CI, l'unico dove girano i test di concorrenza): `FMC_TEST_DB=postgres` con `FMC_TEST_DB_NAME`, `FMC_TEST_DB_USER`, `FMC_TEST_DB_PASSWORD`, `FMC_TEST_DB_HOST`, `FMC_TEST_DB_PORT` (default `fmc_django`, `postgres`, vuota, `localhost`, `5432`) e `psycopg` installato.
 

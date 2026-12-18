@@ -212,6 +212,20 @@ class TranslationTests(TestCase):
             self.assertEqual(str(_("Authentication")), "Autenticazione")
             self.assertEqual(str(_("Invalid email or password.")), "Email o password non corretti.")
 
+    def test_the_texts_of_the_username_login_and_of_the_temporary_password_are_translated(self):
+        with translation.override("it"):
+            self.assertEqual(str(_("Invalid username or password.")), "Nome utente o password non corretti.")
+            self.assertEqual(
+                str(_("Change the temporary password before going on.")),
+                "Cambia la password provvisoria prima di continuare.",
+            )
+            self.assertEqual(
+                str(_("Temporary password given to user #%(user)s")) % {"user": 7},
+                "Password provvisoria data all'utente #7",
+            )
+            # Testi di AbstractUser: la traduzione è quella del catalogo di Django.
+            self.assertEqual(str(UsernameUser._meta.get_field("username").verbose_name), "nome utente")
+
 
 class HierarchyTests(TestCase):
     def user(self, pk, superuser=False):
