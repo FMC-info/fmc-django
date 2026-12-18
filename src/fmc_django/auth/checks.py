@@ -2,8 +2,10 @@
 
 Un metodo spento non chiede niente; acceso, si ferma con un errore chiaro se manca ciò che gli
 serve: il codice da app la chiave di cifratura (D38), la passkey dominio e indirizzi.
+`fmc_auth.W003`: manca il middleware del cambio obbligato della password provvisoria.
 """
 
+from django.conf import settings
 from django.core.checks import Error, Tags, Warning, register
 from django.core.exceptions import ImproperlyConfigured
 
@@ -77,6 +79,30 @@ def check_mfa_settings(app_configs, **kwargs):
             )
         )
     return errors
+
+
+FORCED_CHANGE_MIDDLEWARE = "fmc_django.auth.middleware.PasswordChangeRequiredMiddleware"
+AUTHENTICATION_MIDDLEWARE = "django.contrib.auth.middleware.AuthenticationMiddleware"
+
+
+@register()
+def check_forced_change_middleware(app_configs, **kwargs):
+    """W003: without the middleware (or before the authentication) a temporary password opens everything."""
+    middleware = list(settings.MIDDLEWARE)
+    present = FORCED_CHANGE_MIDDLEWARE in middleware
+    after_authentication = AUTHENTICATION_MIDDLEWARE not in middleware or (
+        present and middleware.index(FORCED_CHANGE_MIDDLEWARE) > middleware.index(AUTHENTICATION_MIDDLEWARE)
+    )
+    if present and after_authentication:
+        return []
+    return [
+        Warning(
+            f"{FORCED_CHANGE_MIDDLEWARE} is not in MIDDLEWARE after {AUTHENTICATION_MIDDLEWARE}: "
+            "who enters with a temporary password can use the site without changing it.",
+            hint="Add it to MIDDLEWARE right after AuthenticationMiddleware.",
+            id="fmc_auth.W003",
+        )
+    ]
 
 
 @register(Tags.database)

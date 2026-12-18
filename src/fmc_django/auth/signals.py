@@ -22,7 +22,11 @@ Argomenti:
 - `password_changed_log`: `user`; per il log del cambio o del reset della password. Parte con
   `send()` dentro la transazione del cambio (L01): se il receiver fallisce, la password non cambia;
 - `password_changed`: `user`, `lang`, `protocol`; per l'email di conferma. Parte dopo il commit,
-  con `send_robust()`: un errore della posta non annulla il cambio. Il log non va collegato qui.
+  con `send_robust()`: un errore della posta non annulla il cambio. Il log non va collegato qui;
+- `temporary_password_issued`: `request` (None fuori da una richiesta), `actor` (lo staff), `user`,
+  `with_email` (True: l'utente ha l'email e lo staff ha confermato); per il log. Parte con `send()`
+  dentro la transazione (L01): se il receiver fallisce, la password non cambia. Non porta mai la
+  password, che non va scritta da nessuna parte.
 `lang` e `protocol` servono ai link delle email, che si scrivono più tardi, senza la richiesta.
 
 `logged_out` parte dopo il logout, con `send_robust()`: se il log fallisce la sessione è comunque
@@ -38,6 +42,7 @@ logged_out = Signal()
 password_reset_requested = Signal()
 password_changed = Signal()
 password_changed_log = Signal()
+temporary_password_issued = Signal()
 mfa_failed = Signal()
 mfa_user_locked = Signal()
 mfa_method_added = Signal()

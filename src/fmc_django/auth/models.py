@@ -8,6 +8,9 @@ Il progetto eredita la base con `class Meta(AbstractEmailUser.Meta)` (o `Abstrac
 senza, perde il vincolo sull'email in minuscolo. Il nome del vincolo usa i segnaposto, quindi un
 progetto che lo aveva già con lo stesso nome non genera migrazioni.
 
+`PasswordChangeRequired` segna chi è entrato con una password provvisoria e deve cambiarla
+(`passwords.py`, `middleware.py`).
+
 Doppia chiave: nel database nessun segreto leggibile (D38). Il segreto del codice da app è
 cifrato (`EncryptedTextField`), i codici di riserva sono solo hash, delle passkey restano le
 chiavi pubbliche.
@@ -19,6 +22,7 @@ from django.contrib.auth.models import PermissionsMixin
 from django.contrib.auth.validators import UnicodeUsernameValidator
 from django.db import models, transaction
 from django.db.models.functions import Lower
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
 from fmc_django.common.fields import EncryptedTextField
@@ -169,6 +173,29 @@ class AbstractUsernameUser(AbstractBaseUser, PermissionsMixin):
 
     def __str__(self):
         return self.username
+
+
+class PasswordChangeRequired(models.Model):
+    """The user entered with a temporary password given by the staff and must change it first.
+
+    The password is not here: only its hash, on the user, as for every password. `created_at` is the
+    moment of the temporary password, which expires after PASSWORD_RESET_TIMEOUT.
+    """
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        verbose_name=_("user"),
+        on_delete=models.CASCADE,
+        related_name="fmc_password_change_required",
+    )
+    created_at = models.DateTimeField(_("created at"), default=timezone.now)
+
+    class Meta:
+        verbose_name = _("password change required")
+        verbose_name_plural = _("password changes required")
+
+    def __str__(self):
+        return f"PasswordChangeRequired #{self.pk}"
 
 
 class TotpDevice(models.Model):
