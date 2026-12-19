@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.0 (2026-12-18)
+## 0.7.0 (2026-12-19)
 Accesso con il nome utente accanto a quello con l'email, password provvisoria data dallo staff con il cambio obbligato al primo accesso, basi della gestione degli utenti. Con `AbstractEmailUser` (website_fmcinfo) accesso, recupero, messaggi, segnali e limiti restano quelli della 0.6.0. Tutto con i test, nella CI con tutte e due le basi su SQLite e PostgreSQL; traduzioni italiane dei testi nuovi.
 
 ### Moduli e nomi nuovi
