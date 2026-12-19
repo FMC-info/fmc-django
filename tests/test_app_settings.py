@@ -32,7 +32,7 @@ DOMAINS = {"SYS": "system"}
 class AppSettingsApiTests(TestCase):
     def setUp(self):
         users = get_user_model().objects
-        self.staff = users.create_user(username="staff", password="x-long-password-1", is_staff=True)
+        self.staff = users.create_user("staff", password="x-long-password-1", is_staff=True)
         self.client = APIClient()
         self.client.force_authenticate(self.staff)
 
@@ -41,7 +41,7 @@ class AppSettingsApiTests(TestCase):
         self.assertFalse(get_settings().mail_configured)
 
     def test_only_staff_reads_and_writes(self):
-        user = get_user_model().objects.create_user(username="client", password="x-long-password-1")
+        user = get_user_model().objects.create_user("client", password="x-long-password-1")
         client = APIClient()
         self.assertEqual(client.get(URL).status_code, 403)
         client.force_authenticate(user)

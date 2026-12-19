@@ -11,15 +11,23 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers, status
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
-from rest_framework.views import APIView
+
+from fmc_django.common.views import APIView
 
 from . import mfa, signals
+from .login_field import email_login
 from .throttling import MfaVerifyThrottle
 from .views import CsrfEnforcedSessionAuthentication
 
 BACKUP = "backup"
 TICKET_ERROR = _("The sign-in has expired: enter email and password again.")
+TICKET_ERROR_USERNAME = _("The sign-in has expired: enter username and password again.")
 CODE_ERROR = _("Invalid code.")
+
+
+def ticket_error():
+    """Message of an expired or used ticket, naming the login field of the base of the user."""
+    return TICKET_ERROR if email_login() else TICKET_ERROR_USERNAME
 
 
 class TicketSerializer(serializers.Serializer):
@@ -41,7 +49,7 @@ def ticket_user(ticket, purpose):
 
 
 def expired():
-    return Response({"detail": TICKET_ERROR}, status=status.HTTP_400_BAD_REQUEST)
+    return Response({"detail": ticket_error()}, status=status.HTTP_400_BAD_REQUEST)
 
 
 def too_many():

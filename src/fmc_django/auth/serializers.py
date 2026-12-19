@@ -1,4 +1,12 @@
-"""Serializer delle viste di accesso e della password."""
+"""Serializer delle viste di accesso e della password.
+
+Accesso e richiesta del reset chiedono il campo di accesso della base dell'Utente (`login_field`):
+con l'email `LoginSerializer` e `ResetPasswordSerializer`, con il campo `email`; con il nome utente
+`LoginNameSerializer` e `ResetPasswordNameSerializer`, con il campo che si chiama come `USERNAME_FIELD`.
+`PasswordChangeRequiredField` va nel serializer del profilo del progetto.
+"""
+
+import unicodedata
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
@@ -9,6 +17,8 @@ from django.utils.http import urlsafe_base64_decode
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
+from .login_field import email_login, login_field
+
 
 class LoginSerializer(serializers.Serializer):
     """Credentials of the session login (USERNAME_FIELD = email)."""
@@ -16,6 +26,56 @@ class LoginSerializer(serializers.Serializer):
     email = serializers.EmailField()
     # Password mai restituita e mai ritagliata (gli spazi fanno parte della password).
     password = serializers.CharField(write_only=True, trim_whitespace=False)
+
+
+class LoginNameField(serializers.CharField):
+    """The username as sent, in Unicode NFKC form like the UsernameField of the Django forms."""
+
+    def to_internal_value(self, data):
+        # Solo testo: CharField accetterebbe anche un numero JSON, che il limite per nome non conta.
+        if not isinstance(data, str):
+            self.fail("invalid")
+        return unicodedata.normalize("NFKC", super().to_internal_value(data))
+
+
+def _login_name_field():
+    max_length = get_user_model()._meta.get_field(login_field()).max_length
+    return LoginNameField(max_length=max_length)
+
+
+class LoginNameSerializer(serializers.Serializer):
+    """Credentials when the login field is not the email: the field is named as USERNAME_FIELD."""
+
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
+
+    def get_fields(self):
+        return {login_field(): _login_name_field(), **super().get_fields()}
+
+
+def login_serializer_class():
+    """Serializer of the login for the base of the user."""
+    return LoginSerializer if email_login() else LoginNameSerializer
+
+
+class PasswordChangeRequiredField(serializers.Field):
+    """Read-only flag for the profile serializer: True while the user must change a temporary password.
+
+    The frontend reads the profile during the forced change and opens the page of the change instead of
+    going back to the login. Declare it in the profile serializer as `password_change_required`.
+    """
+
+    def __init__(self, **kwargs):
+        # L'intero utente è la sorgente: il valore si ricava dalla tabella del cambio obbligato.
+        kwargs["source"] = "*"
+        kwargs["read_only"] = True
+        super().__init__(**kwargs)
+
+    def to_representation(self, user):
+        # Import qui: `passwords` carica i modelli, e un serializer del progetto può essere importato
+        # prima che le app siano pronte.
+        from .passwords import requires_password_change
+
+        return requires_password_change(user)
 
 
 def check_new_password(value, user):
@@ -46,6 +106,18 @@ class ResetPasswordSerializer(serializers.Serializer):
     """Request of the reset link: only the email."""
 
     email = serializers.EmailField(max_length=254)
+
+
+class ResetPasswordNameSerializer(serializers.Serializer):
+    """Request of the reset link when the login field is not the email: only the username."""
+
+    def get_fields(self):
+        return {login_field(): _login_name_field(), **super().get_fields()}
+
+
+def reset_password_serializer_class():
+    """Serializer of the reset request for the base of the user."""
+    return ResetPasswordSerializer if email_login() else ResetPasswordNameSerializer
 
 
 class ResetPasswordConfirmSerializer(serializers.Serializer):

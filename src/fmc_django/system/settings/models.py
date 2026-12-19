@@ -31,33 +31,49 @@ class AppSettings(models.Model):
     # Indirizzi e utente sono dati di persone: nel log delle modifiche solo oscurati (L10).
     gdpr_sensitive_fields = ["mail_username", "mail_from_email", "notify_recipients"]
 
-    mail_host = models.CharField(_("SMTP host"), max_length=200, blank=True, default="")
-    mail_port = models.PositiveIntegerField(_("SMTP port"), default=587, validators=[validate_smtp_port])
-    mail_username = models.CharField(_("SMTP user"), max_length=200, blank=True, default="")
-    mail_password = EncryptedTextField(_("SMTP password"), blank=True, default="")
-    mail_use_tls = models.BooleanField(_("Use STARTTLS"), default=True)
-    mail_use_ssl = models.BooleanField(_("Use SSL"), default=False)
+    mail_host = models.CharField(
+        _("SMTP host"), max_length=200, blank=True, default="", db_comment="Server that sends the application emails."
+    )
+    mail_port = models.PositiveIntegerField(
+        _("SMTP port"), default=587, validators=[validate_smtp_port], db_comment="Port of the SMTP server."
+    )
+    mail_username = models.CharField(
+        _("SMTP user"), max_length=200, blank=True, default="", db_comment="User of the application mailbox."
+    )
+    mail_password = EncryptedTextField(
+        _("SMTP password"), blank=True, default="", db_comment="Password of the application mailbox, encrypted."
+    )
+    mail_use_tls = models.BooleanField(
+        _("Use STARTTLS"), default=True, db_comment="True to secure the connection with STARTTLS."
+    )
+    mail_use_ssl = models.BooleanField(
+        _("Use SSL"), default=False, db_comment="True to secure the connection with SSL from the start."
+    )
     mail_from_email = models.EmailField(
         _("Sender"),
         max_length=254,
         blank=True,
         default="",
         help_text=_("Sender of the application emails. Empty: the system mailbox of the site."),
+        db_comment="Sender of the application emails, empty to use the system mailbox.",
     )
     notify_recipients = models.TextField(
         _("Notification recipients"),
         blank=True,
         default="",
         help_text=_("One email address per line. Empty: the system mailbox of the site."),
+        db_comment="Addresses that receive the notifications, one per line.",
     )
     simulate_send = models.BooleanField(
         _("Simulate sending"),
         default=False,
         help_text=_("The emails are really sent, but to the sender instead of the recipients."),
+        db_comment="True to send the emails to the sender instead of the recipients.",
     )
-    updated_at = models.DateTimeField(_("updated at"), auto_now=True)
+    updated_at = models.DateTimeField(_("updated at"), auto_now=True, db_comment="Last change of the settings.")
 
     class Meta:
+        db_table_comment = "Settings the staff can change, always a single row."
         verbose_name = _("Settings")
         verbose_name_plural = _("Settings")
         # STARTTLS e SSL insieme fanno fallire la connessione SMTP: vietati anche fuori dall'API.

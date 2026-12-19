@@ -8,10 +8,10 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import validate_email
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
-from rest_framework.generics import RetrieveUpdateAPIView
 
 from fmc_django.common.fields import encryption_available
 from fmc_django.common.permissions import IsStaff
+from fmc_django.common.views import RetrieveUpdateAPIView
 
 from .models import AppSettings, get_settings
 

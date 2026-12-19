@@ -13,11 +13,12 @@ from rest_framework.test import APIClient
 from webauthn.helpers import bytes_to_base64url
 
 from fmc_django.auth import mfa, signals
-from fmc_django.auth.mfa_views import TICKET_ERROR
+from fmc_django.auth.mfa_views import TICKET_ERROR, TICKET_ERROR_USERNAME
 from fmc_django.auth.models import WebAuthnCredential
 from fmc_django.auth.throttling import MfaVerifyThrottle
 
 from .fake_passkey import FakePasskey
+from .modes import EMAIL_LOGIN, LOGIN
 from .test_mfa import current_code
 from .test_views import Recorder
 
@@ -38,7 +39,7 @@ SETTINGS = {
 class MfaLoginTests(TestCase):
     def setUp(self):
         cache.clear()
-        self.user = get_user_model().objects.create_user(username="a@example.it", password=PASSWORD)
+        self.user = get_user_model().objects.create_user("a@example.it", password=PASSWORD)
         self.client = APIClient(enforce_csrf_checks=True)
         self.client.get("/api/auth/csrf/")
 
@@ -47,7 +48,7 @@ class MfaLoginTests(TestCase):
         return self.client.post(url, data, format="json", HTTP_X_CSRFTOKEN=csrf)
 
     def password_step(self):
-        return self.post("/api/auth/login/", {"email": "a@example.it", "password": PASSWORD})
+        return self.post("/api/auth/login/", {LOGIN: "a@example.it", "password": PASSWORD})
 
     def logged_in(self):
         return "_auth_user_id" in self.client.session
@@ -109,7 +110,8 @@ class MfaLoginTests(TestCase):
         right = {"ticket": ticket, "method": "totp", "code": current_code(device)}
         response = self.post("/api/auth/mfa/verify/", right)
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json()["detail"], str(TICKET_ERROR))
+        # Il messaggio nomina il campo di accesso: email o nome utente.
+        self.assertEqual(response.json()["detail"], str(TICKET_ERROR if EMAIL_LOGIN else TICKET_ERROR_USERNAME))
         self.assertFalse(self.logged_in())
 
     def wrong_on_new_tickets(self, count):
@@ -234,7 +236,7 @@ class MfaLoginTests(TestCase):
     def test_other_users_are_not_blocked(self):
         self.with_totp()
         self.wrong_on_new_tickets(USER_MAX_FAILURES)
-        other = get_user_model().objects.create_user(username="b@example.it", password=PASSWORD)
+        other = get_user_model().objects.create_user("b@example.it", password=PASSWORD)
         self.assertFalse(mfa.user_blocked(other))
 
     def test_backup_code_opens_the_session(self):
@@ -370,7 +372,7 @@ class MfaUserLimitConcurrencyTests(TransactionTestCase):
 
     def setUp(self):
         cache.clear()
-        self.user = get_user_model().objects.create_user(username="a@example.it", password=PASSWORD)
+        self.user = get_user_model().objects.create_user("a@example.it", password=PASSWORD)
 
     @skipUnlessDBFeature("has_select_for_update")
     def test_two_wrong_codes_together_at_the_last_slot(self):

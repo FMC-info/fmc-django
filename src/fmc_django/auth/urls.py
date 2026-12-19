@@ -18,6 +18,7 @@ from .mfa_manage_views import (
 from .mfa_views import MfaPasskeyLoginOptionsView, MfaVerifyView
 from .views import (
     CsrfCookieView,
+    LoginConfigView,
     LoginView,
     LogoutView,
     ResetPasswordConfirmView,
@@ -27,6 +28,7 @@ from .views import (
 
 urlpatterns = [
     path("csrf/", CsrfCookieView.as_view(), name="auth-csrf"),
+    path("config/", LoginConfigView.as_view(), name="auth-config"),
     path("login/", LoginView.as_view(), name="auth-login"),
     path("logout/", LogoutView.as_view(), name="auth-logout"),
     path("mfa/", MfaStatusView.as_view(), name="auth-mfa"),

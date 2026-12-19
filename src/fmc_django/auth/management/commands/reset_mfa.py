@@ -10,18 +10,22 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from fmc_django.auth import mfa, signals
+from fmc_django.auth.login_field import email_login
 
 
 class Command(BaseCommand):
     help = "Remove authenticator app, passkeys and backup codes of a user."
 
     def add_arguments(self, parser):
-        parser.add_argument("login", help="Value of the login field of the user (e.g. the email).")
+        parser.add_argument("login", help="Value of the login field of the user (the email or the username).")
 
     def handle(self, *args, **options):
         user_model = get_user_model()
-        lookup = {f"{user_model.USERNAME_FIELD}__iexact": options["login"]}
-        user = user_model.objects.filter(**lookup).first()
+        # Neither the email (AU07) nor the username tells capitals apart; the username is searched in NFKC form.
+        login = options["login"]
+        if not email_login():
+            login = user_model.normalize_username(login)
+        user = user_model.objects.filter(**{f"{user_model.USERNAME_FIELD}__iexact": login}).first()
         if user is None:
             raise CommandError("No user with that login.")
         # Sblocco e riga del log insieme (L01): se il log fallisce, i metodi restano.

@@ -10,7 +10,7 @@ from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.db import transaction
 from django.utils.translation import gettext_lazy as _
-from rest_framework import serializers, viewsets
+from rest_framework import serializers
 from rest_framework.decorators import action
 from rest_framework.exceptions import ErrorDetail, ValidationError
 from rest_framework.response import Response
@@ -18,6 +18,7 @@ from rest_framework.response import Response
 from fmc_django.common.filters import FilterMapMixin
 from fmc_django.common.paginations import CustomPagination
 from fmc_django.common.permissions import IsClient, IsStaff, PublicReadOnly
+from fmc_django.common.views import ModelViewSet, ReadOnlyModelViewSet
 from fmc_django.system.log import log_event
 
 # Facoltativo: i siti senza contenuti tradotti non hanno modeltranslation.
@@ -75,7 +76,7 @@ class FilterByMapMixin(FilterMapMixin):
         return total_order(super().filter_queryset(queryset))
 
 
-class ManageViewSet(FilterByMapMixin, viewsets.ModelViewSet):
+class ManageViewSet(FilterByMapMixin, ModelViewSet):
     """
     Management (admin) base: full CRUD for staff only, filterable. The lists are paginated with the
     `DEFAULT_PAGINATION_CLASS` of the project (REST_FRAMEWORK), not with a class of the package: without
@@ -174,7 +175,7 @@ class ReorderMixin:
         return Response([{"id": pk, "order": position} for position, pk in enumerate(ids, start=1)])
 
 
-class ManageReadViewSet(FilterByMapMixin, viewsets.ReadOnlyModelViewSet):
+class ManageReadViewSet(FilterByMapMixin, ReadOnlyModelViewSet):
     """
     Read-only variant for management data that cannot be edited (e.g. logs). Pagination is the
     `DEFAULT_PAGINATION_CLASS` of the project, as in `ManageViewSet`.
@@ -188,7 +189,7 @@ def client_company_id(user):
     return getattr(user, "company_id", None)
 
 
-class ClientReadViewSet(FilterByMapMixin, viewsets.ReadOnlyModelViewSet):
+class ClientReadViewSet(FilterByMapMixin, ReadOnlyModelViewSet):
     """
     Client base: read only, ALWAYS limited to the company of the user (staff and
     superuser included: they use the management endpoints). `company_lookup` is the ORM path from
@@ -209,7 +210,7 @@ class ClientReadViewSet(FilterByMapMixin, viewsets.ReadOnlyModelViewSet):
         return qs.filter(**{self.company_lookup: company_id})
 
 
-class PublicReadViewSet(viewsets.ReadOnlyModelViewSet):
+class PublicReadViewSet(ReadOnlyModelViewSet):
     """
     Public base: read only, paginated, only the active records. `active_lookups` are the
     paths that must be true (the record and, if hidden by a parent, the parents). The order is

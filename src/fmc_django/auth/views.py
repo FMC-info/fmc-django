@@ -17,17 +17,18 @@ from rest_framework.authentication import SessionAuthentication
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
-from rest_framework.views import APIView
 
 from fmc_django.common.permissions import IsClient, PublicReadOnly
+from fmc_django.common.views import APIView
 from fmc_django.system.log.context import log_context
 
-from . import mfa, signals
+from . import mfa, passwords, signals
+from .login_field import email_login, login_field, signal_arguments
 from .serializers import (
-    LoginSerializer,
     ResetPasswordConfirmSerializer,
-    ResetPasswordSerializer,
     SetPasswordSerializer,
+    login_serializer_class,
+    reset_password_serializer_class,
 )
 from .throttling import (
     LoginIpThrottle,
@@ -37,6 +38,23 @@ from .throttling import (
     PasswordResetIpThrottle,
     SequentialThrottlesMixin,
 )
+
+INVALID_EMAIL_LOGIN = _("Invalid email or password.")
+INVALID_USERNAME_LOGIN = _("Invalid username or password.")
+
+
+def invalid_login_message():
+    """The one generic answer of a failed login, naming the login field of the base of the user."""
+    return INVALID_EMAIL_LOGIN if email_login() else INVALID_USERNAME_LOGIN
+
+
+def refuse_the_temporary_password(user, new_password):
+    """400 on `new_password` when the user must leave the temporary password and sends it back.
+
+    Only with the change required: otherwise the same password is accepted, as it always was.
+    """
+    if passwords.requires_password_change(user) and user.check_password(new_password):
+        raise serializers.ValidationError({"new_password": [_("Choose a password different from the temporary one.")]})
 
 
 def email_context(request):
@@ -67,29 +85,50 @@ class CsrfCookieView(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+class LoginConfigView(APIView):
+    """GET: the login field of the project, `{"login_field": "email" | "username" | ...}`.
+
+    Public and read-only. The frontend reads it to show «Email» or «Username» on the login page and,
+    for a user who must change a temporary password, to open the page of the change instead of going
+    back to the login (the middleware lets this route through).
+    """
+
+    authentication_classes = []
+    permission_classes = [PublicReadOnly]
+
+    def get(self, request):
+        return Response({"login_field": login_field()})
+
+
 class LoginView(SequentialThrottlesMixin, APIView):
     """
-    POST email + password: create the Django session (HttpOnly cookie), answering 204.
+    POST login field (email or username, from the base of the user) + password: create the Django
+    session (HttpOnly cookie), answering 204.
     With a second factor to ask or to set up it answers 200 with `mfa_required`, `setup_required`,
     `methods` and `ticket`, and the session opens in `mfa_views`.
     """
 
     authentication_classes = [CsrfEnforcedSessionAuthentication]
     permission_classes = [AllowAny]
-    # Due limiti (D22): per IP e per email inviata, contro brute-force e botnet.
+    # Due limiti (D22): per IP e per nome inviato (email o nome utente), contro brute-force e botnet.
     throttle_classes = [LoginIpThrottle, LoginUserThrottle]
 
     def post(self, request):
-        serializer = LoginSerializer(data=request.data)
+        serializer = login_serializer_class()(data=request.data)
         serializer.is_valid(raise_exception=True)
-        email = serializer.validated_data["email"]
+        login_value = serializer.validated_data[login_field()]
         # authenticate() restituisce None per utente inesistente, password errata o
         # utente disattivato: un unico messaggio generico che non distingue i casi.
-        # `username` è il nome generico: il backend lo cerca nel USERNAME_FIELD del modello (email).
-        user = authenticate(request, username=email, password=serializer.validated_data["password"])
+        # `username` è il nome generico: il backend lo cerca nel USERNAME_FIELD del modello.
+        user = authenticate(request, username=login_value, password=serializer.validated_data["password"])
+        # Una password provvisoria scaduta vale come una password sbagliata: stesso messaggio, stesso segnale.
+        # Lo fa già `fmc_django.auth.backends.ModelBackend`; qui resta per il progetto che non l'ha messo
+        # in AUTHENTICATION_BACKENDS (W004), così almeno questa pagina di accesso è sempre protetta.
+        if user is not None and passwords.temporary_password_expired(user):
+            user = None
         if user is None:
-            signals.login_failed.send(type(self), request=request, email=email)
-            return Response({"detail": _("Invalid email or password.")}, status=status.HTTP_400_BAD_REQUEST)
+            signals.login_failed.send(type(self), request=request, **signal_arguments(login_value))
+            return Response({"detail": invalid_login_message()}, status=status.HTTP_400_BAD_REQUEST)
         # Doppia chiave (AU02, AU03): password giusta ma niente sessione, solo un ticket per il passo dopo.
         step = mfa.login_step(user)
         if step is not None:
@@ -143,11 +182,17 @@ class SetPasswordView(APIView):
         # con la stessa password attuale passa solo il primo.
         with transaction.atomic():
             user = get_user_model().objects.select_for_update().get(pk=request.user.pk)
-            if not user.check_password(serializer.validated_data["current_password"]):
+            # Una provvisoria scaduta non vale come password attuale, qualunque autenticazione abbia aperto
+            # la richiesta (il controllo sulla riga bloccata copre anche la scadenza avvenuta nel frattempo).
+            if passwords.temporary_password_expired(user) or not user.check_password(
+                serializer.validated_data["current_password"]
+            ):
                 # Sollevata e non restituita: il gestore delle eccezioni la scrive nel log (D20).
                 raise serializers.ValidationError({"current_password": [_("Invalid password.")]})
+            refuse_the_temporary_password(user, serializer.validated_data["new_password"])
             user.set_password(serializer.validated_data["new_password"])
             user.save()
+            passwords.clear_password_change(user)
             # Il log nella stessa transazione (L01): se non si scrive, la password non cambia.
             signals.password_changed_log.send(type(self), user=user)
         # L'email dopo il commit, da send_robust: un suo errore non annulla il cambio.
@@ -159,22 +204,23 @@ class SetPasswordView(APIView):
 
 class ResetPasswordView(SequentialThrottlesMixin, APIView):
     """
-    POST email: send the reset link. Always answers 204, even if the email does not exist
-    (no user enumeration). Only active users with a usable password.
+    POST login field (email or username): send the reset link. Always answers 204, even if the
+    user does not exist or has no email (no user enumeration). Only active users with a usable
+    password and an email (`login_field.reset_recipient`).
     """
 
     authentication_classes = [CsrfEnforcedSessionAuthentication]
     permission_classes = [AllowAny]
-    # Due limiti (D22): per IP e per email inviata, che conta anche le email inesistenti.
+    # Due limiti (D22): per IP e per nome inviato, che conta anche i nomi inesistenti.
     throttle_classes = [PasswordResetIpThrottle, PasswordResetEmailThrottle]
 
     def post(self, request):
-        serializer = ResetPasswordSerializer(data=request.data)
+        serializer = reset_password_serializer_class()(data=request.data)
         serializer.is_valid(raise_exception=True)
-        # Stesso lavoro per ogni email: la ricerca dell'utente la fa il progetto dopo la risposta.
-        signals.password_reset_requested.send(
-            type(self), email=serializer.validated_data["email"], **email_context(request)
-        )
+        # Stesso lavoro per ogni nome: con l'email la ricerca la fa il progetto dopo la risposta; con il nome
+        # utente una ricerca sola, sempre, che dà al segnale l'email a cui mandare il link (o None).
+        arguments = signal_arguments(serializer.validated_data[login_field()], reset=True)
+        signals.password_reset_requested.send(type(self), **arguments, **email_context(request))
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -196,10 +242,12 @@ class ResetPasswordConfirmView(APIView):
             # Utente eliminato nel frattempo o link già usato: lo stesso errore del link non valido.
             if user is None or not default_token_generator.check_token(user, serializer.validated_data["token"]):
                 raise serializers.ValidationError({"token": [_("Invalid or expired link.")]})
+            refuse_the_temporary_password(user, serializer.validated_data["new_password"])
             user.set_password(serializer.validated_data["new_password"])
             # Anche last_login entra nel token: il link diventa inutilizzabile una seconda volta.
             user.last_login = timezone.now()
             user.save()
+            passwords.clear_password_change(user)
             # Come nel cambio: log nella transazione (L01), email dopo il commit.
             signals.password_changed_log.send(type(self), user=user)
         signals.password_changed.send_robust(type(self), user=user, **email_context(request))

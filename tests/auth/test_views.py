@@ -1,8 +1,9 @@
 """Access views of the package: session login with CSRF, logout, password change and reset (AU01, D22).
 
-I test usano auth.User con l'email come username: le viste chiamano authenticate(username=...),
-che il backend cerca nel USERNAME_FIELD di qualunque modello. I flussi completi (email, log,
-righe bloccate) li provano i progetti.
+Le credenziali vanno sotto il campo di accesso del giro (`modes.LOGIN`): "email" con `tests.settings`,
+"username" con `tests.settings_username`; "a@example.it" vale come email e come nome utente. Le prove
+sugli argomenti dei segnali con `email` valgono solo per l'accesso con l'email; quelle del nome utente
+sono in `test_login_field.py`. I flussi completi (email, log, righe bloccate) li provano i progetti.
 """
 
 from unittest import mock
@@ -25,6 +26,8 @@ from fmc_django.auth.throttling import (
 )
 from fmc_django.system.log.context import current_context
 
+from .modes import LOGIN, email_login_only
+
 PASSWORD = "x-long-password-1"
 NEW_PASSWORD = "Another-long-Password-2!"
 
@@ -44,7 +47,7 @@ class Recorder:
 class AccessViewTests(TestCase):
     def setUp(self):
         cache.clear()
-        self.user = get_user_model().objects.create_user(username="a@example.it", password=PASSWORD)
+        self.user = get_user_model().objects.create_user("a@example.it", password=PASSWORD)
         self.client = APIClient(enforce_csrf_checks=True)
         self.client.get("/api/auth/csrf/")
         self.csrf = {"HTTP_X_CSRFTOKEN": self.client.cookies["csrftoken"].value}
@@ -54,37 +57,39 @@ class AccessViewTests(TestCase):
 
     def test_login_without_csrf_is_refused(self):
         response = APIClient(enforce_csrf_checks=True).post(
-            "/api/auth/login/", {"email": "a@example.it", "password": PASSWORD}, format="json"
+            "/api/auth/login/", {LOGIN: "a@example.it", "password": PASSWORD}, format="json"
         )
         self.assertEqual(response.status_code, 403)
 
     def test_login_opens_the_session_and_sends_the_signal(self):
         recorder = Recorder(self, signals.login_succeeded)
-        response = self.post("/api/auth/login/", {"email": "a@example.it", "password": PASSWORD})
+        response = self.post("/api/auth/login/", {LOGIN: "a@example.it", "password": PASSWORD})
         self.assertEqual(response.status_code, 204)
         self.assertIn("sessionid", self.client.cookies)
         self.assertEqual(recorder.calls[0]["user"], self.user)
 
+    @email_login_only
     def test_wrong_password_gives_one_generic_answer(self):
         recorder = Recorder(self, signals.login_failed)
-        wrong = self.post("/api/auth/login/", {"email": "a@example.it", "password": "nope-nope-nope"})
-        unknown = self.post("/api/auth/login/", {"email": "nobody@example.it", "password": PASSWORD})
+        wrong = self.post("/api/auth/login/", {LOGIN: "a@example.it", "password": "nope-nope-nope"})
+        unknown = self.post("/api/auth/login/", {LOGIN: "nobody@example.it", "password": PASSWORD})
         self.assertEqual(wrong.status_code, 400)
         self.assertEqual(wrong.json(), unknown.json())
         self.assertEqual([c["email"] for c in recorder.calls], ["a@example.it", "nobody@example.it"])
 
     def test_logout_sends_the_signal_and_closes_the_session(self):
         recorder = Recorder(self, signals.logged_out)
-        self.post("/api/auth/login/", {"email": "a@example.it", "password": PASSWORD})
+        self.post("/api/auth/login/", {LOGIN: "a@example.it", "password": PASSWORD})
         self.csrf = {"HTTP_X_CSRFTOKEN": self.client.cookies["csrftoken"].value}
         self.assertEqual(self.post("/api/auth/logout/", {}).status_code, 204)
         self.assertEqual(recorder.calls[0]["user"], self.user)
         self.assertEqual(self.post("/api/auth/logout/", {}).status_code, 403)
 
+    @email_login_only
     def test_reset_request_answers_the_same_for_unknown_emails(self):
         recorder = Recorder(self, signals.password_reset_requested)
-        known = self.post("/api/auth/users/reset_password/", {"email": "a@example.it"})
-        unknown = self.post("/api/auth/users/reset_password/", {"email": "nobody@example.it"})
+        known = self.post("/api/auth/users/reset_password/", {LOGIN: "a@example.it"})
+        unknown = self.post("/api/auth/users/reset_password/", {LOGIN: "nobody@example.it"})
         self.assertEqual((known.status_code, unknown.status_code), (204, 204))
         self.assertEqual(len(recorder.calls), 2)
         self.assertEqual(set(recorder.calls[0]) - {"signal"}, {"email", "lang", "protocol"})
@@ -105,7 +110,7 @@ class AccessViewTests(TestCase):
 
     def test_password_change_checks_the_current_password_and_logs_out(self):
         recorder = Recorder(self, signals.password_changed)
-        self.post("/api/auth/login/", {"email": "a@example.it", "password": PASSWORD})
+        self.post("/api/auth/login/", {LOGIN: "a@example.it", "password": PASSWORD})
         self.csrf = {"HTTP_X_CSRFTOKEN": self.client.cookies["csrftoken"].value}
         wrong = self.post(
             "/api/auth/users/set_password/", {"current_password": "nope-nope-nope", "new_password": NEW_PASSWORD}
@@ -132,7 +137,7 @@ class FailingReceiverTests(TestCase):
         self.addCleanup(signal.disconnect, dispatch_uid="failing-receiver")
 
     def sign_in(self):
-        self.post("/api/auth/login/", {"email": "a@example.it", "password": PASSWORD})
+        self.post("/api/auth/login/", {LOGIN: "a@example.it", "password": PASSWORD})
         self.csrf = {"HTTP_X_CSRFTOKEN": self.client.cookies["csrftoken"].value}
 
     def reset_data(self):
@@ -211,14 +216,14 @@ class ThrottleTests(TestCase):
         with mock.patch.object(LoginUserThrottle, "THROTTLE_RATES", rates):
             codes = [
                 self.client.post(
-                    "/api/auth/login/", {"email": "A@example.it", "password": "nope-nope-nope"}, format="json"
+                    "/api/auth/login/", {LOGIN: "A@example.it", "password": "nope-nope-nope"}, format="json"
                 ).status_code
                 for _ in range(3)
             ]
         self.assertEqual(codes, [400, 400, 429])
 
     def login(self, ip):
-        data = {"email": "a@example.it", "password": "nope-nope-nope"}
+        data = {LOGIN: "a@example.it", "password": "nope-nope-nope"}
         return self.client.post("/api/auth/login/", data, format="json", REMOTE_ADDR=ip).status_code
 
     def test_a_request_blocked_by_ip_does_not_consume_the_email_counter(self):
@@ -238,14 +243,14 @@ class ThrottleTests(TestCase):
         with mock.patch.object(PasswordResetIpThrottle, "THROTTLE_RATES", rates):
             codes = [
                 self.client.post(
-                    "/api/auth/users/reset_password/", {"email": f"u{i}@example.it"}, format="json"
+                    "/api/auth/users/reset_password/", {LOGIN: f"u{i}@example.it"}, format="json"
                 ).status_code
                 for i in range(2)
             ]
         self.assertEqual(codes, [204, 429])
 
     def test_password_change_is_limited_per_user(self):
-        user = get_user_model().objects.create_user(username="b@example.it", password=PASSWORD)
+        user = get_user_model().objects.create_user("b@example.it", password=PASSWORD)
         self.client.force_authenticate(user)
         rates = {**api_settings.DEFAULT_THROTTLE_RATES, "password_change": "1/hour"}
         data = {"current_password": "nope-nope-nope", "new_password": NEW_PASSWORD}

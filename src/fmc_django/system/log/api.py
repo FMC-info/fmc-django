@@ -13,11 +13,12 @@ from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.utils.translation import gettext_lazy as _
-from rest_framework import serializers, viewsets
+from rest_framework import serializers
 from rest_framework.exceptions import ErrorDetail, ValidationError
 from rest_framework.permissions import BasePermission
 
 from fmc_django.common.lookups import has_wildcards
+from fmc_django.common.views import ReadOnlyModelViewSet
 
 from .messages import describe_row
 from .models import Log
@@ -81,7 +82,7 @@ def _no_null_characters(param, value):
         raise ValidationError({param: [ErrorDetail(str(message), code=ProhibitNullCharactersValidator.code)]})
 
 
-class LogViewSet(viewsets.ReadOnlyModelViewSet):
+class LogViewSet(ReadOnlyModelViewSet):
     """
     Filters: service (domain), subsystem, type (severity), code, entity, object_id, action,
     created_by (user id), date_from and date_to (YYYY-MM-DD, included), search (text in summary,

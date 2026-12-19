@@ -17,15 +17,27 @@ class Severity(models.TextChoices):
 
 
 class Log(models.Model):
-    service = models.CharField(_("domain"), max_length=3)
-    subsystem = models.CharField(_("subsystem"), max_length=2)
-    code = models.CharField(_("code"), max_length=8)
-    type = models.CharField(_("severity"), max_length=1, choices=Severity.choices)
-    entity = models.CharField(_("table"), max_length=100, blank=True)
-    object_id = models.CharField(_("record id"), max_length=64, blank=True)
-    action = models.CharField(_("action"), max_length=30)
-    summary = models.CharField(_("summary"), max_length=SUMMARY_MAX_LENGTH)
-    detail = models.JSONField(_("detail"), default=dict)
+    service = models.CharField(_("domain"), max_length=3, db_comment="Domain of the project, three letters.")
+    subsystem = models.CharField(
+        _("subsystem"), max_length=2, db_comment="Technical area, two letters, such as DB for the database."
+    )
+    code = models.CharField(
+        _("code"), max_length=8, db_comment="Full code of the event: domain, subsystem, number and severity."
+    )
+    type = models.CharField(
+        _("severity"), max_length=1, choices=Severity.choices, db_comment="Severity of the event, one letter."
+    )
+    entity = models.CharField(
+        _("table"), max_length=100, blank=True, db_comment="Model the event is about, empty if none."
+    )
+    object_id = models.CharField(
+        _("record id"), max_length=64, blank=True, db_comment="Id of the record the event is about, empty if none."
+    )
+    action = models.CharField(_("action"), max_length=30, db_comment="What was done, such as create or delete.")
+    summary = models.CharField(
+        _("summary"), max_length=SUMMARY_MAX_LENGTH, db_comment="Readable description of the event."
+    )
+    detail = models.JSONField(_("detail"), default=dict, db_comment="Structured data, such as the changed fields.")
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         verbose_name=_("created by"),
@@ -33,13 +45,20 @@ class Log(models.Model):
         blank=True,
         on_delete=models.SET_NULL,
         related_name="+",
+        db_comment="Author of the event, empty for the system or a deleted user.",
     )
     # Il nome resta anche quando l'utente viene cancellato (L22).
-    created_by_name = models.CharField(_("created by (name)"), max_length=150, blank=True)
+    created_by_name = models.CharField(
+        _("created by (name)"),
+        max_length=150,
+        blank=True,
+        db_comment="Login name of the author, kept after the user is deleted.",
+    )
     # default e non auto_now_add: la copia dei log vecchi conserva la data originale.
-    created_at = models.DateTimeField(_("created at"), default=timezone.now)
+    created_at = models.DateTimeField(_("created at"), default=timezone.now, db_comment="When the event happened.")
 
     class Meta:
+        db_table_comment = "Audit log of the site, one row per event."
         verbose_name = _("log entry")
         verbose_name_plural = _("log entries")
         # pk in coda: ordine totale, due righe nello stesso istante non si scambiano fra le pagine.

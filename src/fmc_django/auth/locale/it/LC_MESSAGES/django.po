@@ -188,3 +188,92 @@ msgstr "Codici di riserva rinnovati per l'utente #%(user)s"
 #, python-format
 msgid "Two-factor methods of user #%(user)s removed (%(removed)s)"
 msgstr "Metodi della doppia chiave dell'utente #%(user)s tolti (%(removed)s)"
+
+msgid "The username must be set"
+msgstr "Il nome utente è obbligatorio"
+
+msgid "Optional, used only to recover the password. Must be unique."
+msgstr "Facoltativa, serve solo a recuperare la password. Deve essere unica."
+
+msgid "password change required"
+msgstr "cambio della password obbligatorio"
+
+msgid "password changes required"
+msgstr "cambi della password obbligatori"
+
+msgid "Invalid username or password."
+msgstr "Nome utente o password non corretti."
+
+msgid "The sign-in has expired: enter username and password again."
+msgstr "L'accesso è scaduto: inserisci di nuovo nome utente e password."
+
+msgid "Choose a password different from the temporary one."
+msgstr "Scegli una password diversa da quella provvisoria."
+
+msgid "Change the temporary password before going on."
+msgstr "Cambia la password provvisoria prima di continuare."
+
+msgid "Only the staff can give a temporary password."
+msgstr "Solo lo staff può dare una password provvisoria."
+
+msgid "You cannot give yourself a temporary password: use the password change."
+msgstr ""
+"Non puoi darti una password provvisoria: usa il cambio della password."
+
+msgid "Only a superuser can give a temporary password to a superuser."
+msgstr "Solo un superuser può dare una password provvisoria a un superuser."
+
+msgid ""
+"This user has an email and can recover the password alone: confirm to give "
+"a temporary password anyway."
+msgstr ""
+"Questo utente ha l'email e può recuperare la password da solo: conferma "
+"per dargli comunque una password provvisoria."
+
+#, python-format
+msgid "Temporary password given to user #%(user)s"
+msgstr "Password provvisoria data all'utente #%(user)s"
+
+#, python-format
+msgid "Temporary password given to user #%(user)s, who has an email (confirmed)"
+msgstr ""
+"Password provvisoria data all'utente #%(user)s, che ha l'email (confermata)"
+
+msgid ""
+"This user has already used the system and cannot be deleted: deactivate them "
+"instead."
+msgstr ""
+"Questo utente ha già usato il sistema e non si può eliminare: disattivalo."
+
+msgid "A user with that email already exists."
+msgstr "Esiste già un utente con questa email."
+
+msgid "Only a superuser can change a superuser."
+msgstr "Solo un superuser può modificare un superuser."
+
+msgid "Only a superuser can grant or remove the superuser status."
+msgstr "Solo un superuser può dare o togliere lo stato di superuser."
+
+msgid "Only a superuser can grant or remove the staff status."
+msgstr "Solo un superuser può dare o togliere l'accesso dello staff."
+
+msgid "You cannot deactivate your own account."
+msgstr "Non puoi disattivare il tuo account."
+
+msgid "You cannot remove your own superuser status. Ask another superuser."
+msgstr ""
+"Non puoi toglierti da solo lo stato di superuser. Chiedi a un altro superuser."
+
+msgid "You cannot change your own access data here. Ask another staff member."
+msgstr ""
+"Non puoi cambiare qui i tuoi dati di accesso. Chiedi a un altro membro dello "
+"staff."
+
+msgid "You cannot delete your own account."
+msgstr "Non puoi eliminare il tuo account."
+
+msgid "Only a superuser can delete a superuser."
+msgstr "Solo un superuser può eliminare un superuser."
+
+msgid "You cannot reset your own second factor."
+msgstr "Non puoi sbloccare la tua doppia chiave."

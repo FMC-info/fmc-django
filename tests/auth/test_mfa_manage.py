@@ -19,6 +19,7 @@ from fmc_django.auth.mfa_manage_views import TOO_MANY
 from fmc_django.auth.models import BackupCode, TotpDevice, WebAuthnCredential
 
 from .fake_passkey import FakePasskey
+from .modes import LOGIN
 from .test_mfa import current_code
 from .test_views import Recorder
 
@@ -37,7 +38,7 @@ BASE = "/api/auth/mfa/"
 class MfaTestCase(TestCase):
     def setUp(self):
         cache.clear()
-        self.user = get_user_model().objects.create_user(username="a@example.it", password=PASSWORD)
+        self.user = get_user_model().objects.create_user("a@example.it", password=PASSWORD)
         self.client = APIClient(enforce_csrf_checks=True)
         self.client.get("/api/auth/csrf/")
 
@@ -52,7 +53,7 @@ class MfaTestCase(TestCase):
 
     def sign_in(self):
         response = self.client.post(
-            "/api/auth/login/", {"email": "a@example.it", "password": PASSWORD}, format="json", **self.csrf()
+            "/api/auth/login/", {LOGIN: "a@example.it", "password": PASSWORD}, format="json", **self.csrf()
         )
         self.client.get("/api/auth/csrf/")  # login() ruota il token CSRF
         return response
@@ -217,7 +218,7 @@ class MfaRemovalTests(MfaTestCase):
         self.assertTrue(WebAuthnCredential.objects.exists())
 
     def test_passkey_of_another_user_is_not_found(self):
-        other = get_user_model().objects.create_user(username="o@example.it", password=PASSWORD)
+        other = get_user_model().objects.create_user("o@example.it", password=PASSWORD)
         row = WebAuthnCredential.objects.create(user=other, credential_id="x", public_key="k")
         self.sign_in()
         self.assertEqual(self.delete(f"passkeys/{row.pk}/").status_code, 404)

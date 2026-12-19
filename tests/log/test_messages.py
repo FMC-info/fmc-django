@@ -538,7 +538,7 @@ class MalformedRowTests(TestCase):
                     summary="UPDATE | x",
                     detail=detail,
                 )
-        staff = get_user_model().objects.create_user(username="staff", password="x-long-password", is_staff=True)
+        staff = get_user_model().objects.create_user("staff", password="x-long-password", is_staff=True)
         api = APIClient()
         api.force_authenticate(staff)
         response = api.get(URL, {"page_size": 100})
@@ -550,7 +550,7 @@ class MalformedRowTests(TestCase):
 
 class ApiTests(TestCase):
     def setUp(self):
-        self.staff = get_user_model().objects.create_user(username="staff", password="x-long-password", is_staff=True)
+        self.staff = get_user_model().objects.create_user("staff", password="x-long-password", is_staff=True)
         self.api = APIClient()
         self.api.force_authenticate(self.staff)
         track(self, Document, DOCUMENT_MESSAGES)

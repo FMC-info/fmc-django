@@ -34,9 +34,9 @@ def make_log(**fields):
 class LogApiTests(TestCase):
     def setUp(self):
         users = get_user_model().objects
-        self.staff = users.create_user(username="staff", password="x-long-password", is_staff=True)
-        self.superuser = users.create_user(username="root", password="x-long-password", is_superuser=True)
-        self.client_user = users.create_user(username="client", password="x-long-password")
+        self.staff = users.create_user("staff", password="x-long-password", is_staff=True)
+        self.superuser = users.create_user("root", password="x-long-password", is_superuser=True)
+        self.client_user = users.create_user("client", password="x-long-password")
         self.api = APIClient()
 
     def get(self, user=None, **params):
@@ -155,7 +155,7 @@ class LogApiWildcardTests(TestCase):
     """The filter `code` with `*` and `%`, and the values that used to be a 500 (fmc-django 0.5.0)."""
 
     def setUp(self):
-        self.staff = get_user_model().objects.create_user(username="staff", password="x-long-password", is_staff=True)
+        self.staff = get_user_model().objects.create_user("staff", password="x-long-password", is_staff=True)
         self.api = APIClient(raise_request_exception=False)
         self.api.force_authenticate(self.staff)
         self.acc_db01 = make_log()

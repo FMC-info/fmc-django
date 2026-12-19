@@ -2,6 +2,9 @@
 
 Con FMC_TEST_DB=postgres i test girano su PostgreSQL (job della CI): solo lì `select_for_update`
 blocca davvero e girano i test di concorrenza, che su SQLite si saltano.
+
+L'utente è quello con l'accesso per email (`AbstractEmailUser`); la CI rifà tutte le prove con
+`tests.settings_username`, l'utente con l'accesso per nome utente (`AbstractUsernameUser`).
 """
 
 import os
@@ -22,6 +25,8 @@ if os.environ.get("FMC_TEST_DB") == "postgres":
     }
 else:
     DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}}
+    # D62: SQLite keeps no comments, and Django warns once per table and column.
+    SILENCED_SYSTEM_CHECKS = ["fields.W163", "models.W046"]
 INSTALLED_APPS = [
     "django.contrib.auth",
     "django.contrib.contenttypes",
@@ -33,8 +38,12 @@ INSTALLED_APPS = [
     "fmc_django.system.settings",
     "fmc_django.common.integrations.geocoding",
     "tests",
+    "tests.email_app",
+    "tests.username_app",
 ]
 ROOT_URLCONF = "tests.urls"
+# Accesso con l'email, come website_fmcinfo; `settings_username` rifà le prove con il nome utente.
+AUTH_USER_MODEL = "email_app.User"
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": ("rest_framework.authentication.SessionAuthentication",),
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
@@ -57,7 +66,9 @@ MIDDLEWARE = [
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "fmc_django.auth.middleware.PasswordChangeRequiredMiddleware",
 ]
+AUTHENTICATION_BACKENDS = ["fmc_django.auth.backends.ModelBackend"]
 CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"

@@ -1,4 +1,8 @@
-"""Run the package tests with Django's own test runner, like the projects do."""
+"""Run the package tests with Django's own test runner, like the projects do.
+
+DJANGO_SETTINGS_MODULE chooses the base of the user: `tests.settings` (email login, the default) or
+`tests.settings_username` (username login). The CI runs both.
+"""
 
 import os
 import sys

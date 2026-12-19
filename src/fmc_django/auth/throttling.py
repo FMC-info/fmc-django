@@ -1,18 +1,21 @@
-"""Throttles of login and password flows: per client IP, per submitted email, per user (D22).
+"""Throttles of login and password flows: per client IP, per submitted login, per user (D22).
 
 Gli scope (`login_ip`, `login_user`, `password_reset_ip`, `password_reset_email`,
 `password_change`, `password_reset_confirm`, `mfa_verify`) hanno il rate nei settings del progetto.
 """
-# Il limite per IP ferma chi prova molte richieste da un computer solo; quello per email ferma chi
-# prova un account da tanti indirizzi (botnet) o riempie di link di reset la casella di un altro.
-# Il contatore per email conta il nome inviato anche se l'utente non esiste, senza query: la
-# risposta non rivela quali account esistono. La chiave è un hash, così nella cache non resta
-# l'indirizzo email. Quello per utente limita il cambio password di chi ha rubato una sessione.
+# Il limite per IP ferma chi prova molte richieste da un computer solo; quello per nome inviato
+# (l'email o il nome utente, secondo il campo di accesso) ferma chi prova un account da tanti
+# indirizzi (botnet) o riempie di link di reset la casella di un altro. Il contatore conta il nome
+# inviato anche se l'utente non esiste, senza query: la risposta non rivela quali account esistono.
+# La chiave è un hash, così nella cache non resta il nome. Nomi di classe e scope sono gli stessi con
+# l'email e con il nome utente (`LoginUserThrottle`, `PasswordResetEmailThrottle`).
+# Quello per utente limita il cambio password di chi ha rubato una sessione.
 
 import hashlib
-import unicodedata
 
 from rest_framework.throttling import SimpleRateThrottle
+
+from .login_field import login_field, normalize_login
 
 
 class SequentialThrottlesMixin:
@@ -30,16 +33,17 @@ class _IpThrottle(SimpleRateThrottle):
         return self.cache_format % {"scope": self.scope, "ident": self.get_ident(request)}
 
 
-class _EmailThrottle(SimpleRateThrottle):
+class _LoginThrottle(SimpleRateThrottle):
+    """Per submitted login: the value under the login field of the user (email or username)."""
+
     def get_cache_key(self, request, view):
         data = request.data
         if not isinstance(data, dict):
             return None  # il serializer risponderà 400
-        email = data.get("email")
-        if not isinstance(email, str) or not email.strip():
+        value = data.get(login_field())
+        if not isinstance(value, str) or not value.strip():
             return None
-        normalized = unicodedata.normalize("NFKC", email).strip().lower()
-        ident = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+        ident = hashlib.sha256(normalize_login(value).encode("utf-8")).hexdigest()
         return self.cache_format % {"scope": self.scope, "ident": ident}
 
 
@@ -47,7 +51,7 @@ class LoginIpThrottle(_IpThrottle):
     scope = "login_ip"
 
 
-class LoginUserThrottle(_EmailThrottle):
+class LoginUserThrottle(_LoginThrottle):
     scope = "login_user"
 
 
@@ -55,7 +59,9 @@ class PasswordResetIpThrottle(_IpThrottle):
     scope = "password_reset_ip"
 
 
-class PasswordResetEmailThrottle(_EmailThrottle):
+class PasswordResetEmailThrottle(_LoginThrottle):
+    """Per submitted login of the reset request (the email, or the username with that base)."""
+
     scope = "password_reset_email"
 
 
