@@ -122,6 +122,8 @@ class LoginView(SequentialThrottlesMixin, APIView):
         # `username` è il nome generico: il backend lo cerca nel USERNAME_FIELD del modello.
         user = authenticate(request, username=login_value, password=serializer.validated_data["password"])
         # Una password provvisoria scaduta vale come una password sbagliata: stesso messaggio, stesso segnale.
+        # Lo fa già `fmc_django.auth.backends.ModelBackend`; qui resta per il progetto che non l'ha messo
+        # in AUTHENTICATION_BACKENDS (W004), così almeno questa pagina di accesso è sempre protetta.
         if user is not None and passwords.temporary_password_expired(user):
             user = None
         if user is None:
@@ -180,7 +182,11 @@ class SetPasswordView(APIView):
         # con la stessa password attuale passa solo il primo.
         with transaction.atomic():
             user = get_user_model().objects.select_for_update().get(pk=request.user.pk)
-            if not user.check_password(serializer.validated_data["current_password"]):
+            # Una provvisoria scaduta non vale come password attuale, qualunque autenticazione abbia aperto
+            # la richiesta (il controllo sulla riga bloccata copre anche la scadenza avvenuta nel frattempo).
+            if passwords.temporary_password_expired(user) or not user.check_password(
+                serializer.validated_data["current_password"]
+            ):
                 # Sollevata e non restituita: il gestore delle eccezioni la scrive nel log (D20).
                 raise serializers.ValidationError({"current_password": [_("Invalid password.")]})
             refuse_the_temporary_password(user, serializer.validated_data["new_password"])

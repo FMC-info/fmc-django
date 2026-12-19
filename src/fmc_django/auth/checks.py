@@ -3,11 +3,13 @@
 Un metodo spento non chiede niente; acceso, si ferma con un errore chiaro se manca ciò che gli
 serve: il codice da app la chiave di cifratura (D38), la passkey dominio e indirizzi.
 `fmc_auth.W003`: manca il middleware del cambio obbligato della password provvisoria.
+`fmc_auth.W004`: manca il backend che fa rispettare la scadenza della password provvisoria.
 """
 
 from django.conf import settings
 from django.core.checks import Error, Tags, Warning, register
 from django.core.exceptions import ImproperlyConfigured
+from django.utils.module_loading import import_string
 
 from fmc_django.common.fields import encryption_available
 from fmc_django.common.settings import fmc_setting
@@ -101,6 +103,36 @@ def check_forced_change_middleware(app_configs, **kwargs):
             "who enters with a temporary password can use the site without changing it.",
             hint="Add it to MIDDLEWARE right after AuthenticationMiddleware.",
             id="fmc_auth.W003",
+        )
+    ]
+
+
+PACKAGE_BACKEND = "fmc_django.auth.backends.ModelBackend"
+
+
+def _uses_package_backend(path):
+    """True for the backend of the package or a subclass of it (a path that cannot be imported is not one)."""
+    if path == PACKAGE_BACKEND:
+        return True
+    from .backends import ModelBackend
+
+    try:
+        return issubclass(import_string(path), ModelBackend)
+    except (ImportError, TypeError):
+        return False
+
+
+@register()
+def check_expiry_backend(app_configs, **kwargs):
+    """W004: without the backend of the package an expired temporary password still opens a session."""
+    if any(_uses_package_backend(path) for path in settings.AUTHENTICATION_BACKENDS):
+        return []
+    return [
+        Warning(
+            f"{PACKAGE_BACKEND} is not in AUTHENTICATION_BACKENDS: an expired temporary password "
+            "still opens a session from the login pages other than the one of the package.",
+            hint=f'Set AUTHENTICATION_BACKENDS = ["{PACKAGE_BACKEND}"].',
+            id="fmc_auth.W004",
         )
     ]
 

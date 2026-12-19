@@ -10,17 +10,19 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 from django.apps import apps
-from django.contrib.auth import get_user_model
+from django.contrib.auth import authenticate, get_user_model
+from django.contrib.auth import views as django_auth_views
 from django.core.cache import cache
 from django.core.checks import run_checks
 from django.core.exceptions import ImproperlyConfigured
 from django.db import models
 from django.http import HttpResponse
-from django.test import RequestFactory, TestCase, override_settings
+from django.test import Client, RequestFactory, TestCase, override_settings
 from django.urls import NoReverseMatch, URLResolver, get_resolver, resolve, reverse
+from django.urls import path as url_path
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
-from rest_framework.test import APIClient
+from rest_framework.test import APIClient, APIRequestFactory, force_authenticate
 
 from fmc_django.auth import log_messages, passwords, signals
 from fmc_django.auth.hierarchy import can_reset_password
@@ -31,7 +33,9 @@ from fmc_django.auth.middleware import (
     PasswordChangeRequiredMiddleware,
 )
 from fmc_django.auth.models import PasswordChangeRequired
+from fmc_django.auth.views import SetPasswordView
 from fmc_django.common.exceptions import ConfirmationRequired
+from tests.urls import urlpatterns as test_urlpatterns
 
 from .modes import EMAIL_LOGIN, LOGIN, username_login_only
 from .test_views import Recorder
@@ -49,6 +53,20 @@ DJANGO_VALIDATORS = [
 ]
 MIDDLEWARE = "fmc_django.auth.middleware.PasswordChangeRequiredMiddleware"
 AUTHENTICATION = "django.contrib.auth.middleware.AuthenticationMiddleware"
+PACKAGE_BACKEND = "fmc_django.auth.backends.ModelBackend"
+DJANGO_BACKEND = "django.contrib.auth.backends.ModelBackend"
+# Pagina di accesso di Django (come quella dell'admin): un'altra porta per la stessa password.
+LOGIN_TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "OPTIONS": {"loaders": [("django.template.loaders.locmem.Loader", {"registration/login.html": "login"})]},
+    }
+]
+urlpatterns = [
+    url_path("accounts/login/", django_auth_views.LoginView.as_view(), name="django-login"),
+    *test_urlpatterns,
+]
+THIS_URLCONF = __name__
 
 
 def make_user(name, email=None, **extra):
@@ -464,3 +482,127 @@ class CheckTests(TestCase):
         others = [name for name in settings.MIDDLEWARE if name not in {MIDDLEWARE, AUTHENTICATION}]
         with override_settings(MIDDLEWARE=[*others, MIDDLEWARE, AUTHENTICATION]):
             self.assertEqual(len(self.warnings()), 1)
+
+
+class BackendCheckTests(TestCase):
+    """The expiry lives in the authentication backend of the package: a project must use it."""
+
+    def warnings(self):
+        return [m for m in run_checks() if m.id == "fmc_auth.W004"]
+
+    def test_a_warning_with_the_backend_of_django(self):
+        with override_settings(AUTHENTICATION_BACKENDS=[DJANGO_BACKEND]):
+            self.assertEqual(len(self.warnings()), 1)
+
+    def test_no_warning_with_the_backend_of_the_package(self):
+        with override_settings(AUTHENTICATION_BACKENDS=[PACKAGE_BACKEND]):
+            self.assertEqual(self.warnings(), [])
+
+
+class ExpiredPasswordAndTheSessionTests(TestCase):
+    """The temporary password that expires cannot become a definitive one from any road (AU06, D23)."""
+
+    def setUp(self):
+        cache.clear()
+        self.staff = make_user("staff", is_staff=True)
+        self.target = make_user("mario", email="m@example.it")
+        self.password = passwords.issue_temporary_password(self.staff, self.target, confirmed=True)
+        # L'oggetto in memoria deve avere il nuovo hash, come l'utente che la vista legge dalla sessione.
+        self.target.refresh_from_db()
+
+    def age(self, seconds):
+        PasswordChangeRequired.objects.filter(user=self.target).update(
+            created_at=timezone.now() - timedelta(seconds=seconds)
+        )
+
+    def assert_password_unchanged(self):
+        fresh = get_user_model().objects.get(pk=self.target.pk)
+        self.assertFalse(fresh.check_password(NEW_PASSWORD))
+        self.assertTrue(fresh.check_password(self.password))
+        self.assertTrue(passwords.requires_password_change(fresh))
+
+    @override_settings(PASSWORD_RESET_TIMEOUT=60)
+    def test_a_session_opened_before_the_expiry_stops_working_after_it(self):
+        client = APIClient()
+        login = client.post(
+            "/api/auth/login/", {LOGIN: self.target.get_username(), "password": self.password}, format="json"
+        )
+        self.assertEqual(login.status_code, 204)
+        # Prima della scadenza l'utente c'è, bloccato dal cambio obbligato.
+        before = client.get("/api/auth/mfa/")
+        self.assertEqual(before.status_code, 403)
+        self.assertEqual(before.json()["code"], "password_change_required")
+
+        self.age(61)
+
+        # Dopo la scadenza la stessa sessione è anonima: non è più l'utente bloccato.
+        after = client.get("/api/auth/mfa/")
+        self.assertIn(after.status_code, (401, 403))
+        self.assertNotEqual(after.json().get("code"), "password_change_required")
+        changed = client.post(
+            "/api/auth/users/set_password/",
+            {"current_password": self.password, "new_password": NEW_PASSWORD},
+            format="json",
+        )
+        self.assertNotEqual(changed.status_code, 204)
+        self.assert_password_unchanged()
+
+    @override_settings(PASSWORD_RESET_TIMEOUT=60)
+    def test_the_view_refuses_an_expired_password_even_when_the_request_arrives_authenticated(self):
+        self.age(61)
+        request = APIRequestFactory().post(
+            "/api/auth/users/set_password/",
+            {"current_password": self.password, "new_password": NEW_PASSWORD},
+            format="json",
+        )
+        # La sessione serve al logout del ramo riuscito: senza, la vista dell'errore non sarebbe un 204.
+        request.session = self.client.session
+        # `force_authenticate` salta i backend: la vista deve difendersi da sola.
+        force_authenticate(request, user=self.target)
+        response = SetPasswordView.as_view()(request)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("current_password", response.data)
+        self.assert_password_unchanged()
+
+    @override_settings(PASSWORD_RESET_TIMEOUT=60)
+    def test_the_view_accepts_the_temporary_password_before_the_expiry(self):
+        # Prova che il rifiuto sopra è dovuto alla scadenza e non a come si monta la richiesta.
+        self.age(50)
+        request = APIRequestFactory().post(
+            "/api/auth/users/set_password/",
+            {"current_password": self.password, "new_password": NEW_PASSWORD},
+            format="json",
+        )
+        request.session = self.client.session
+        force_authenticate(request, user=self.target)
+        response = SetPasswordView.as_view()(request)
+        self.assertEqual(response.status_code, 204)
+        self.assertTrue(get_user_model().objects.get(pk=self.target.pk).check_password(NEW_PASSWORD))
+
+    @override_settings(PASSWORD_RESET_TIMEOUT=60, ROOT_URLCONF=THIS_URLCONF, TEMPLATES=LOGIN_TEMPLATES)
+    def test_the_login_page_of_django_refuses_an_expired_password(self):
+        self.age(61)
+        client = Client()
+        response = client.post("/accounts/login/", {"username": self.target.get_username(), "password": self.password})
+        self.assertNotEqual(response.status_code, 302, "the expired temporary password opened a session")
+        self.assertNotIn("_auth_user_id", client.session)
+
+    @override_settings(PASSWORD_RESET_TIMEOUT=60, ROOT_URLCONF=THIS_URLCONF, TEMPLATES=LOGIN_TEMPLATES)
+    def test_the_login_page_of_django_accepts_the_password_before_the_expiry(self):
+        # Prova che il rifiuto sopra è dovuto alla scadenza e non alla pagina montata male.
+        self.age(50)
+        client = Client()
+        response = client.post("/accounts/login/", {"username": self.target.get_username(), "password": self.password})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(client.session["_auth_user_id"], str(self.target.pk))
+
+    @override_settings(PASSWORD_RESET_TIMEOUT=60)
+    def test_authenticate_refuses_an_expired_password(self):
+        self.age(61)
+        self.assertIsNone(authenticate(username=self.target.get_username(), password=self.password))
+
+    @override_settings(PASSWORD_RESET_TIMEOUT=60)
+    def test_authenticate_accepts_the_password_before_the_expiry(self):
+        self.age(50)
+        user = authenticate(username=self.target.get_username(), password=self.password)
+        self.assertEqual(user, self.target)
