@@ -16,8 +16,7 @@ from django.core.cache import cache
 from django.core.checks import run_checks
 from django.core.exceptions import ImproperlyConfigured
 from django.db import models
-from django.http import HttpResponse
-from django.test import Client, RequestFactory, TestCase, override_settings
+from django.test import Client, TestCase, override_settings
 from django.urls import NoReverseMatch, URLResolver, get_resolver, resolve, reverse
 from django.urls import path as url_path
 from django.utils import timezone
@@ -30,7 +29,6 @@ from fmc_django.auth.middleware import (
     ALLOWED_URL_NAMES,
     PASSWORD_CHANGE_REQUIRED,
     READ_ONLY_URL_NAMES,
-    PasswordChangeRequiredMiddleware,
 )
 from fmc_django.auth.models import PasswordChangeRequired
 from fmc_django.auth.views import SetPasswordView
@@ -336,16 +334,17 @@ class MiddlewareListTests(TestCase):
 
     def test_the_list_does_not_grow_without_updating_this_test(self):
         """Every named route of the URLconf, asked with a blocked user: only the expected names pass."""
-        staff = make_user("staff", is_staff=True)
-        target = make_user("mario", email="m@example.it")
-        passwords.issue_temporary_password(staff, target, confirmed=True)
+        root = make_user("root", is_staff=True, is_superuser=True)
+        # Un superuser: i permessi delle rotte di gestione lo fanno passare, quindi ogni 403 viene dal blocco.
+        target = make_user("mario", email="m@example.it", is_staff=True, is_superuser=True)
+        passwords.issue_temporary_password(root, target, confirmed=True)
         target.refresh_from_db()
         always = {"auth-set-password", "auth-logout", "auth-csrf", "auth-config"}
         reading_only = always | {"auth-me"}
         routes = named_routes()
         self.assertTrue(reading_only <= set(routes), "an expected route is not in the URLconf")
-        middleware = PasswordChangeRequiredMiddleware(lambda request: HttpResponse("ok"))
-        factory = RequestFactory()
+        # Le viste DRF le ferma la vista stessa, non il middleware: la richiesta attraversa tutta la pila,
+        # con la sessione dell'utente bloccato (uno per rotta, perché il logout chiude la sessione).
         for method, expected in (
             ("GET", reading_only),
             ("HEAD", reading_only),
@@ -357,9 +356,9 @@ class MiddlewareListTests(TestCase):
         ):
             passing = set()
             for name, path in routes.items():
-                request = factory.generic(method, path)
-                request.user = target
-                if middleware(request).status_code != 403:
+                client = Client()
+                client.force_login(target)
+                if client.generic(method, path).status_code != 403:
                     passing.add(name)
             with self.subTest(method=method):
                 self.assertEqual(passing, expected)

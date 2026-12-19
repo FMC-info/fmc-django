@@ -5,11 +5,15 @@ serve: il codice da app la chiave di cifratura (D38), la passkey dominio e indir
 `fmc_auth.W003`: manca il middleware del cambio obbligato della password provvisoria.
 `fmc_auth.W004`: il backend che fa rispettare la scadenza della password provvisoria manca o non è il primo.
 `fmc_auth.W005`: un'autenticazione DRF diversa dalla sessione e il middleware del cambio obbligato manca.
+`fmc_auth.E005`: una vista DRF dell'URLconf non ha il blocco del cambio obbligato (basi di `common.views`).
 """
+
+import functools
 
 from django.conf import settings
 from django.core.checks import Error, Tags, Warning, register
 from django.core.exceptions import ImproperlyConfigured
+from django.urls import get_resolver
 from django.utils.module_loading import import_string
 
 from fmc_django.common.fields import encryption_available
@@ -133,11 +137,100 @@ def check_other_authentication(app_configs, **kwargs):
         Warning(
             f"DEFAULT_AUTHENTICATION_CLASSES has an authentication other than the session ({names}) "
             f"and {FORCED_CHANGE_MIDDLEWARE} is not in MIDDLEWARE after {AUTHENTICATION_MIDDLEWARE}: "
-            "who has a temporary password can use the API with that authentication without changing it.",
+            "the DRF views are stopped by the bases of fmc_django.common.views (error fmc_auth.E005 for the "
+            "views that do not use them), but the pages that are not DRF stay open to who has a temporary "
+            "password.",
             hint="Add the middleware to MIDDLEWARE right after AuthenticationMiddleware.",
             id="fmc_auth.W005",
         )
     ]
+
+
+# Quanto si scende nei decoratori e nei partial per ritrovare la classe di una vista.
+MAX_WRAPPING_DEPTH = 8
+
+
+def _view_classes(callback, seen, depth=0):
+    """The DRF view classes behind a route callback, through decorators, `functools.partial` and closures.
+
+    DRF puts `cls` on the view; a decorator written with `functools.wraps` carries it along (`__wrapped__`), one
+    written without it hides it in the cells of its closure.
+    """
+    from rest_framework.views import APIView
+
+    if depth > MAX_WRAPPING_DEPTH or id(callback) in seen:
+        return
+    seen.add(id(callback))
+    view_class = getattr(callback, "cls", None)
+    if isinstance(view_class, type) and issubclass(view_class, APIView):
+        yield view_class
+        return
+    inner = []
+    if isinstance(callback, functools.partial):
+        inner.append(callback.func)
+    inner.append(getattr(callback, "__wrapped__", None))
+    for cell in getattr(callback, "__closure__", None) or ():
+        try:
+            inner.append(cell.cell_contents)
+        except ValueError:  # cella ancora vuota
+            continue
+    for item in inner:
+        if callable(item) and not isinstance(item, type):
+            yield from _view_classes(item, seen, depth + 1)
+
+
+def _routes(patterns, prefix=""):
+    """(path, callback) of every route of the URLconf, walking the includes."""
+    for entry in patterns:
+        route = f"{prefix}{entry.pattern}"
+        if hasattr(entry, "url_patterns"):
+            yield from _routes(entry.url_patterns, route)
+        else:
+            yield route, entry.callback
+
+
+@register(Tags.urls)
+def check_unprotected_drf_views(app_configs, **kwargs):
+    """E005: a DRF view of the URLconf without the block of the forced change inside it.
+
+    The block is in the bases of `fmc_django.common.views`, so a view that does not inherit from them lets a user
+    with a temporary password use the API with an authentication other than the session. The mixin must come
+    before `APIView` in the MRO: written after it, it does nothing. Django runs the checks with `check`,
+    `runserver` and the tests, not when gunicorn starts alone: the error stops the work before the release.
+    """
+    from fmc_django.common.views import is_protected
+
+    if not getattr(settings, "ROOT_URLCONF", None):
+        return []
+    try:
+        routes = list(_routes(get_resolver().url_patterns))
+    except Exception:
+        # Un URLconf che non si importa lo segnalano già i controlli di Django.
+        return []
+    errors = []
+    seen_classes = set()
+    seen_callbacks = set()
+    for route, callback in routes:
+        for view_class in _view_classes(callback, seen_callbacks):
+            if view_class in seen_classes or is_protected(view_class):
+                continue
+            seen_classes.add(view_class)
+            name = f"{view_class.__module__}.{view_class.__name__}"
+            hint = (
+                "Inherit from the bases of fmc_django.common.views (APIView, ModelViewSet, api_view...), or put "
+                "fmc_django.common.views.ForcedChangeMixin before the DRF class for a view of a third party."
+            )
+            if view_class.__name__ == "APIRootView" and view_class.__module__ == "rest_framework.routers":
+                hint = "Set include_root_view = False on the router, or use a root view that has ForcedChangeMixin."
+            errors.append(
+                Error(
+                    f"The DRF view {name} (route {route!r}) does not stop a user who must change the temporary "
+                    "password: with an authentication other than the session the user can use the API.",
+                    hint=hint,
+                    id="fmc_auth.E005",
+                )
+            )
+    return errors
 
 
 PACKAGE_BACKEND = "fmc_django.auth.backends.ModelBackend"
