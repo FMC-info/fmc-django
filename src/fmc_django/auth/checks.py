@@ -6,6 +6,7 @@ serve: il codice da app la chiave di cifratura (D38), la passkey dominio e indir
 `fmc_auth.W004`: il backend che fa rispettare la scadenza della password provvisoria manca o non è il primo.
 `fmc_auth.W005`: un'autenticazione DRF diversa dalla sessione e il middleware del cambio obbligato manca.
 `fmc_auth.E005`: una vista DRF dell'URLconf non ha il blocco del cambio obbligato (basi di `common.views`).
+`fmc_auth.E006`, `fmc_auth.E007`: in produzione `DEBUG` acceso o email d'errore in HTML (variabili locali visibili).
 """
 
 import functools
@@ -14,6 +15,7 @@ from django.conf import settings
 from django.core.checks import Error, Tags, Warning, register
 from django.core.exceptions import ImproperlyConfigured
 from django.urls import get_resolver
+from django.utils.log import AdminEmailHandler
 from django.utils.module_loading import import_string
 
 from fmc_django.common.fields import encryption_available
@@ -272,6 +274,48 @@ def check_expiry_backend(app_configs, **kwargs):
             id="fmc_auth.W004",
         )
     ]
+
+
+def _sends_html_error_mails(handler):
+    """True for a logging handler that mails the HTML report of Django, with the local variables."""
+    if not isinstance(handler, dict) or not handler.get("include_html"):
+        return False
+    target = handler.get("()") or handler.get("class")
+    if isinstance(target, str):
+        try:
+            target = import_string(target)
+        except ImportError:
+            return False
+    return isinstance(target, type) and issubclass(target, AdminEmailHandler)
+
+
+@register()
+def check_error_reports(app_configs, **kwargs):
+    """E006, E007: in production no error report shows the local variables, where a temporary password may be."""
+    if getattr(settings, "SETTINGS_MODULE", None) != fmc_setting("FMC_PRODUCTION_SETTINGS_MODULE"):
+        return []
+    errors = []
+    if settings.DEBUG:
+        errors.append(
+            Error(
+                "DEBUG is on in the production settings: the error pages show the local variables, "
+                "where a valid temporary password may be.",
+                hint="Set DEBUG = False in the production settings.",
+                id="fmc_auth.E006",
+            )
+        )
+    handlers = (getattr(settings, "LOGGING", None) or {}).get("handlers") or {}
+    for name, handler in handlers.items():
+        if _sends_html_error_mails(handler):
+            errors.append(
+                Error(
+                    f"The logging handler {name!r} mails the HTML error report, which shows the local variables: "
+                    "a valid temporary password may be among them.",
+                    hint='Remove "include_html" from the handler, or set it to False.',
+                    id="fmc_auth.E007",
+                )
+            )
+    return errors
 
 
 @register(Tags.database)

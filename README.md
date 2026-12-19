@@ -96,6 +96,8 @@ Cosa deve fare un progetto, in quest'ordine:
    | Controllo | Cosa dice |
    |---|---|
    | `fmc_auth.E005` (errore) | una vista DRF delle URL non eredita dalle basi del pacchetto: lì chi ha la password provvisoria non è bloccato con un'autenticazione diversa dalla sessione |
+   | `fmc_auth.E006` (errore) | solo con i settings di produzione (`FMC_PRODUCTION_SETTINGS_MODULE`): `DEBUG` è acceso, quindi le pagine d'errore mostrano le variabili locali, dove può esserci una password provvisoria valida |
+   | `fmc_auth.E007` (errore) | solo con i settings di produzione: un handler di `LOGGING` manda le email d'errore in HTML (`include_html`), con le stesse variabili |
    | `fmc_auth.W003` (avviso) | il middleware manca o sta prima di `AuthenticationMiddleware`: le pagine non DRF, e le viste DRF che rispondono prima del controllo delle basi, restano aperte a chi ha la password provvisoria |
    | `fmc_auth.W004` (avviso) | il backend del pacchetto manca o non è il primo: una password provvisoria scaduta apre ancora la sessione |
    | `fmc_auth.W005` (avviso) | come W003, con un'autenticazione DRF di default diversa dalla sessione |
