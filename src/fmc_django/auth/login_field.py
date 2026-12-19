@@ -28,9 +28,28 @@ def normalize_login(value):
     return unicodedata.normalize("NFKC", value).strip().lower()
 
 
-def signal_arguments(value):
-    """Argument of the signals for the submitted login: `email` with the email login, otherwise `login`."""
-    return {"email": value} if email_login() else {"login": value}
+def signal_arguments(value, reset=False):
+    """Arguments of the signals for the submitted login.
+
+    With the email login only `email`, the value sent. With the username login `login`, the value sent,
+    and `email`: for a failed login the email of the user with that name (active or not, for the log),
+    for a reset request the email of `reset_recipient` (where the link goes); None when there is none.
+    """
+    if email_login():
+        return {"email": value}
+    user = reset_recipient(value) if reset else _user_of(value)
+    email = getattr(user, get_user_model().get_email_field_name(), None) if user is not None else None
+    return {"login": value, "email": email or None}
+
+
+def _user_of(value):
+    """The user with the submitted username (NFKC, without capitals, active or not), or None."""
+    user_model = get_user_model()
+    value = (value or "").strip()
+    if not value:
+        return None
+    lookup = {f"{login_field()}__iexact": user_model.normalize_username(value)}
+    return user_model._default_manager.filter(**lookup).first()
 
 
 def reset_recipient(value):

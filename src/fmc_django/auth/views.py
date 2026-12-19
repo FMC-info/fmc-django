@@ -211,10 +211,10 @@ class ResetPasswordView(SequentialThrottlesMixin, APIView):
     def post(self, request):
         serializer = reset_password_serializer_class()(data=request.data)
         serializer.is_valid(raise_exception=True)
-        # Stesso lavoro per ogni nome: la ricerca dell'utente la fa il progetto dopo la risposta.
-        signals.password_reset_requested.send(
-            type(self), **signal_arguments(serializer.validated_data[login_field()]), **email_context(request)
-        )
+        # Stesso lavoro per ogni nome: con l'email la ricerca la fa il progetto dopo la risposta; con il nome
+        # utente una ricerca sola, sempre, che dà al segnale l'email a cui mandare il link (o None).
+        arguments = signal_arguments(serializer.validated_data[login_field()], reset=True)
+        signals.password_reset_requested.send(type(self), **arguments, **email_context(request))
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

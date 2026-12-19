@@ -15,10 +15,11 @@ Argomenti:
 - `mfa_reset`: `request`, `actor` (lo staff che sblocca), `user`, `removed` (righe tolte);
   `request` e `actor` valgono None dal comando `reset_mfa`;
 - `login_failed`: `request`, `email` (quella inviata: va cercata, mai scritta nel log); con l'accesso
-  per nome utente (`AbstractUsernameUser`) `login` al posto di `email`, il nome inviato;
-- `password_reset_requested`: `email`, `lang`, `protocol`; con l'accesso per nome utente `login` al
-  posto di `email`. Il link va solo a chi ha un'email: `login_field.reset_recipient(valore)` trova
-  l'utente attivo, con password usabile ed email, o None;
+  per nome utente (`AbstractUsernameUser`) `login`, il nome inviato, ed `email`, quella dell'utente con
+  quel nome (attivo o no) o None;
+- `password_reset_requested`: `email`, `lang`, `protocol`; con l'accesso per nome utente `login`, il
+  nome inviato, ed `email`, quella a cui mandare il link (`login_field.reset_recipient`: utente attivo,
+  con password usabile ed email) o None: con None non parte niente, e la risposta è la stessa;
 - `password_changed_log`: `user`; per il log del cambio o del reset della password. Parte con
   `send()` dentro la transazione del cambio (L01): se il receiver fallisce, la password non cambia;
 - `password_changed`: `user`, `lang`, `protocol`; per l'email di conferma. Parte dopo il commit,
