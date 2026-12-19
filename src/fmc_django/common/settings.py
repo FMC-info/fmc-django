@@ -51,8 +51,9 @@ DEFAULTS = {
     "MFA_USER_FAILURE_SECONDS": 3600,
     # Nome mostrato nell'app del codice (issuer dell'URI otpauth://).
     "MFA_TOTP_ISSUER": "",
-    # Nomi di rotta in più che chi ha la password provvisoria può chiamare prima del cambio (es. il profilo,
-    # "auth-me"), oltre a cambio della password, uscita e cookie CSRF (PasswordChangeRequiredMiddleware).
+    # Nomi di rotta del progetto in più, con ogni metodo, che chi ha la password provvisoria può chiamare prima
+    # del cambio. Il middleware ammette già da solo cambio della password, uscita, cookie CSRF, configurazione
+    # dell'accesso e la sola lettura del profilo "auth-me" (PasswordChangeRequiredMiddleware).
     "FMC_AUTH_PASSWORD_CHANGE_ALLOWED": (),
     # Indirizzi e coordinate (fmc_django.common.integrations.geocoding): interruttore spento di default (E05);
     # il progetto lo accende dal .env. Il fornitore è `photon`, l'unico che c'è.

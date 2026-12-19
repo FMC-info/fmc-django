@@ -85,6 +85,21 @@ class CsrfCookieView(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+class LoginConfigView(APIView):
+    """GET: the login field of the project, `{"login_field": "email" | "username" | ...}`.
+
+    Public and read-only. The frontend reads it to show «Email» or «Username» on the login page and,
+    for a user who must change a temporary password, to open the page of the change instead of going
+    back to the login (the middleware lets this route through).
+    """
+
+    authentication_classes = []
+    permission_classes = [PublicReadOnly]
+
+    def get(self, request):
+        return Response({"login_field": login_field()})
+
+
 class LoginView(SequentialThrottlesMixin, APIView):
     """
     POST login field (email or username, from the base of the user) + password: create the Django

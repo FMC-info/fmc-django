@@ -15,15 +15,21 @@ from django.core.cache import cache
 from django.core.checks import run_checks
 from django.core.exceptions import ImproperlyConfigured
 from django.db import models
-from django.test import TestCase, override_settings
-from django.urls import resolve, reverse
+from django.http import HttpResponse
+from django.test import RequestFactory, TestCase, override_settings
+from django.urls import NoReverseMatch, URLResolver, get_resolver, resolve, reverse
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.test import APIClient
 
 from fmc_django.auth import log_messages, passwords, signals
 from fmc_django.auth.hierarchy import can_reset_password
-from fmc_django.auth.middleware import ALLOWED_URL_NAMES, PASSWORD_CHANGE_REQUIRED
+from fmc_django.auth.middleware import (
+    ALLOWED_URL_NAMES,
+    PASSWORD_CHANGE_REQUIRED,
+    READ_ONLY_URL_NAMES,
+    PasswordChangeRequiredMiddleware,
+)
 from fmc_django.auth.models import PasswordChangeRequired
 from fmc_django.common.exceptions import ConfirmationRequired
 
@@ -268,14 +274,77 @@ class FlowTests(TestCase):
         self.assertNotIn("_auth_user_id", self.client.session)
 
 
+def named_routes():
+    """Every named route of the URLconf of the tests, as {name: path}, walking the includes."""
+    names = []
+
+    def walk(resolver, namespace):
+        for entry in resolver.url_patterns:
+            if isinstance(entry, URLResolver):
+                walk(entry, f"{namespace}{entry.namespace}:" if entry.namespace else namespace)
+            elif entry.name:
+                names.append(f"{namespace}{entry.name}")
+
+    walk(get_resolver(), "")
+    routes = {}
+    for name in names:
+        # Le rotte con un parametro (`<int:pk>`) si ricavano con un valore qualunque.
+        for kwargs in ({}, {"pk": 1}):
+            try:
+                routes[name] = reverse(name, kwargs=kwargs)
+                break
+            except NoReverseMatch:
+                continue
+        else:
+            raise AssertionError(f"cannot build a path for the route {name!r}")
+    return routes
+
+
 class MiddlewareListTests(TestCase):
     def test_the_allowed_routes(self):
         # Un nome sbagliato qui bloccherebbe tutti gli utenti con la password provvisoria.
-        self.assertEqual(ALLOWED_URL_NAMES, ("auth-set-password", "auth-logout", "auth-csrf"))
+        self.assertEqual(ALLOWED_URL_NAMES, ("auth-set-password", "auth-logout", "auth-csrf", "auth-config"))
+        self.assertEqual(READ_ONLY_URL_NAMES, ("auth-me",))
         views = {name: resolve(reverse(name)).func.view_class.__name__ for name in ALLOWED_URL_NAMES}
         self.assertEqual(
-            views, {"auth-set-password": "SetPasswordView", "auth-logout": "LogoutView", "auth-csrf": "CsrfCookieView"}
+            views,
+            {
+                "auth-set-password": "SetPasswordView",
+                "auth-logout": "LogoutView",
+                "auth-csrf": "CsrfCookieView",
+                "auth-config": "LoginConfigView",
+            },
         )
+
+    def test_the_list_does_not_grow_without_updating_this_test(self):
+        """Every named route of the URLconf, asked with a blocked user: only the expected names pass."""
+        staff = make_user("staff", is_staff=True)
+        target = make_user("mario", email="m@example.it")
+        passwords.issue_temporary_password(staff, target, confirmed=True)
+        target.refresh_from_db()
+        always = {"auth-set-password", "auth-logout", "auth-csrf", "auth-config"}
+        reading_only = always | {"auth-me"}
+        routes = named_routes()
+        self.assertTrue(reading_only <= set(routes), "an expected route is not in the URLconf")
+        middleware = PasswordChangeRequiredMiddleware(lambda request: HttpResponse("ok"))
+        factory = RequestFactory()
+        for method, expected in (
+            ("GET", reading_only),
+            ("HEAD", reading_only),
+            ("OPTIONS", reading_only),
+            ("POST", always),
+            ("PUT", always),
+            ("PATCH", always),
+            ("DELETE", always),
+        ):
+            passing = set()
+            for name, path in routes.items():
+                request = factory.generic(method, path)
+                request.user = target
+                if middleware(request).status_code != 403:
+                    passing.add(name)
+            with self.subTest(method=method):
+                self.assertEqual(passing, expected)
 
     def test_the_project_adds_its_routes(self):
         staff = make_user("staff", is_staff=True)
@@ -296,6 +365,83 @@ class MiddlewareListTests(TestCase):
         client.force_login(make_user("mario", email="m@example.it"))
         self.assertEqual(client.get("/api/auth/mfa/").status_code, 200)
         self.assertEqual(APIClient().get("/api/health/").status_code, 200)
+
+
+class ProfileAndConfigDuringTheChangeTests(TestCase):
+    """What the frontend needs to open the page of the change: the profile (read) and the login config."""
+
+    ME = "/api/auth/users/me/"
+    CONFIG = "/api/auth/config/"
+    NEW_LOGIN = "changed@example.it" if EMAIL_LOGIN else "changed"
+
+    def setUp(self):
+        cache.clear()
+        self.staff = make_user("staff", is_staff=True)
+        self.target = make_user("mario", email="m@example.it")
+        self.client = APIClient()
+
+    def blocked(self):
+        password = passwords.issue_temporary_password(self.staff, self.target, confirmed=True)
+        response = self.client.post(
+            "/api/auth/login/", {LOGIN: self.target.get_username(), "password": password}, format="json"
+        )
+        self.assertEqual(response.status_code, 204)
+        return password
+
+    def test_the_blocked_user_reads_the_profile_with_the_flag_on(self):
+        self.blocked()
+        response = self.client.get(self.ME)
+        self.assertEqual(response.status_code, 200)
+        self.assertIs(response.json()["password_change_required"], True)
+        self.assertEqual(response.json()[LOGIN], self.target.get_username())
+
+    def test_the_blocked_user_cannot_edit_the_profile(self):
+        self.blocked()
+        before = self.client.get(self.ME).json()
+        for method in ("patch", "put"):
+            with self.subTest(method=method):
+                response = getattr(self.client, method)(self.ME, {LOGIN: self.NEW_LOGIN}, format="json")
+                self.assertEqual(response.status_code, 403)
+                self.assertEqual(response.json()["code"], "password_change_required")
+        self.assertEqual(self.client.get(self.ME).json(), before)
+        self.target.refresh_from_db()
+        self.assertNotEqual(self.target.get_username(), self.NEW_LOGIN)
+
+    def test_the_blocked_user_reads_the_login_config(self):
+        self.blocked()
+        response = self.client.get(self.CONFIG)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"login_field": LOGIN})
+
+    def test_without_the_block_the_flag_is_off_and_the_profile_is_editable(self):
+        self.client.force_login(self.target)
+        self.assertIs(self.client.get(self.ME).json()["password_change_required"], False)
+        response = self.client.patch(self.ME, {LOGIN: self.NEW_LOGIN}, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()[LOGIN], self.NEW_LOGIN)
+
+    def test_the_flag_turns_off_after_the_change(self):
+        password = self.blocked()
+        changed = self.client.post(
+            "/api/auth/users/set_password/", {"current_password": password, "new_password": NEW_PASSWORD}, format="json"
+        )
+        self.assertEqual(changed.status_code, 204)
+        # Il cambio chiude la sessione: si rientra con la password nuova.
+        self.client.post(
+            "/api/auth/login/", {LOGIN: self.target.get_username(), "password": NEW_PASSWORD}, format="json"
+        )
+        self.assertIs(self.client.get(self.ME).json()["password_change_required"], False)
+
+    def test_the_config_is_public_and_says_only_the_login_field(self):
+        response = APIClient().get(self.CONFIG)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"login_field": LOGIN})
+
+    def test_the_config_accepts_only_reading(self):
+        client = APIClient()
+        for method in ("post", "put", "patch", "delete"):
+            with self.subTest(method=method):
+                self.assertEqual(getattr(client, method)(self.CONFIG).status_code, 405)
 
 
 class CheckTests(TestCase):

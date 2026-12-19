@@ -2,8 +2,11 @@
 
 Va in MIDDLEWARE dopo `AuthenticationMiddleware` (controllo `fmc_auth.W003`). Per un utente collegato
 che deve cambiare la password ogni altra richiesta riceve 403 JSON con `code: "password_change_required"`:
-il frontend lo riconosce e apre la pagina del cambio. Ammesse: cambio della password, uscita e cookie
-CSRF (`ALLOWED_URL_NAMES`), più i nomi di `FMC_AUTH_PASSWORD_CHANGE_ALLOWED` del progetto (es. il profilo).
+il frontend lo riconosce e apre la pagina del cambio. Ammesse con ogni metodo: cambio della password,
+uscita, cookie CSRF e configurazione pubblica del campo di accesso (`ALLOWED_URL_NAMES`), più i nomi di
+`FMC_AUTH_PASSWORD_CHANGE_ALLOWED` del progetto. Ammessa solo in lettura (GET, HEAD, OPTIONS) la lettura
+del profilo, `auth-me` (`READ_ONLY_URL_NAMES`): il frontend ne ha bisogno per sapere che il cambio è
+obbligato, mentre la modifica del profilo resta bloccata.
 """
 
 from django.http import JsonResponse
@@ -14,8 +17,12 @@ from fmc_django.common.settings import fmc_setting
 
 from .passwords import requires_password_change
 
-# Un nome sbagliato qui bloccherebbe ogni utente con la password provvisoria: lo controlla un test.
-ALLOWED_URL_NAMES = ("auth-set-password", "auth-logout", "auth-csrf")
+# Un nome sbagliato qui bloccherebbe ogni utente con la password provvisoria, e un nome in più apre una
+# breccia nel blocco: un test elenca ogni rotta e fallisce se l'elenco cambia senza aggiornarlo.
+ALLOWED_URL_NAMES = ("auth-set-password", "auth-logout", "auth-csrf", "auth-config")
+# Rotte del progetto (il profilo) ammesse solo con metodi che non scrivono.
+READ_ONLY_URL_NAMES = ("auth-me",)
+SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
 CODE = "password_change_required"
 PASSWORD_CHANGE_REQUIRED = _("Change the temporary password before going on.")
 
@@ -29,6 +36,8 @@ def allowed(request):
     extra = fmc_setting("FMC_AUTH_PASSWORD_CHANGE_ALLOWED")
     # Un nome solo scritto come testo ("auth-me") non diventa un insieme di lettere.
     names = {*ALLOWED_URL_NAMES, *((extra,) if isinstance(extra, str) else extra)}
+    if request.method in SAFE_METHODS:
+        names.update(READ_ONLY_URL_NAMES)
     # Il nome senza namespace vale per ogni app che lo usa: i nomi dell'elenco devono essere unici nel progetto.
     return match.url_name in names or match.view_name in names
 

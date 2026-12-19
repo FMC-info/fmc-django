@@ -3,6 +3,7 @@
 Accesso e richiesta del reset chiedono il campo di accesso della base dell'Utente (`login_field`):
 con l'email `LoginSerializer` e `ResetPasswordSerializer`, con il campo `email`; con il nome utente
 `LoginNameSerializer` e `ResetPasswordNameSerializer`, con il campo che si chiama come `USERNAME_FIELD`.
+`PasswordChangeRequiredField` va nel serializer del profilo del progetto.
 """
 
 import unicodedata
@@ -54,6 +55,27 @@ class LoginNameSerializer(serializers.Serializer):
 def login_serializer_class():
     """Serializer of the login for the base of the user."""
     return LoginSerializer if email_login() else LoginNameSerializer
+
+
+class PasswordChangeRequiredField(serializers.Field):
+    """Read-only flag for the profile serializer: True while the user must change a temporary password.
+
+    The frontend reads the profile during the forced change and opens the page of the change instead of
+    going back to the login. Declare it in the profile serializer as `password_change_required`.
+    """
+
+    def __init__(self, **kwargs):
+        # L'intero utente è la sorgente: il valore si ricava dalla tabella del cambio obbligato.
+        kwargs["source"] = "*"
+        kwargs["read_only"] = True
+        super().__init__(**kwargs)
+
+    def to_representation(self, user):
+        # Import qui: `passwords` carica i modelli, e un serializer del progetto può essere importato
+        # prima che le app siano pronte.
+        from .passwords import requires_password_change
+
+        return requires_password_change(user)
 
 
 def check_new_password(value, user):
