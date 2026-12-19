@@ -54,10 +54,15 @@ class EmailUserTests(TestCase):
 
 
 class AbstractEmailUserFrozenTests(TestCase):
-    """The email base is the one of website_fmcinfo: fields, Meta, manager and constraint as in 0.6.0."""
+    """The email base is the one of website_fmcinfo: fields, Meta, manager and constraint as in 0.6.0.
+
+    Only the database comments (D62) are new: they are left out here and checked in test_db_comments.
+    """
 
     def test_fields_are_those_of_0_6_0(self):
         fields = {f.name: f.deconstruct()[1:] for f in AbstractEmailUser._meta.local_fields}
+        for _path, _args, options in fields.values():
+            options.pop("db_comment")
         self.assertEqual(
             fields["email"],
             (
@@ -93,6 +98,7 @@ class AbstractEmailUserFrozenTests(TestCase):
     def test_meta_manager_and_login_fields_are_those_of_0_6_0(self):
         attrs = dict(AbstractEmailUser._meta.original_attrs)
         constraints = attrs.pop("constraints")
+        attrs.pop("db_table_comment")
         self.assertEqual(
             attrs, {"verbose_name": "User", "verbose_name_plural": "Users", "ordering": ["email"], "abstract": True}
         )

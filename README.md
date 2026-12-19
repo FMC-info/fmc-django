@@ -90,7 +90,7 @@ Cosa deve fare un progetto, in quest'ordine:
 1. **Viste DRF sulle basi del pacchetto.** Al posto di `from rest_framework.views import APIView`, `from rest_framework import generics, viewsets` e `from rest_framework.decorators import api_view` si importa da `fmc_django.common.views` (stessi nomi); `@action`, `@permission_classes` e gli altri decoratori restano quelli di DRF. Vale anche per le basi copiate nel progetto (es. `common/viewsets.py`). Nei router `include_root_view = False`. Finché manca una vista, `manage.py check` dà l'errore `fmc_auth.E005` con percorso e classe.
 2. **Backend**: `AUTHENTICATION_BACKENDS = ["fmc_django.auth.backends.ModelBackend"]`, primo se ce ne sono altri. Le sessioni aperte con il backend di Django cadono: gli utenti rientrano una volta.
 3. **Middleware**: `"fmc_django.auth.middleware.PasswordChangeRequiredMiddleware"` subito dopo `"django.contrib.auth.middleware.AuthenticationMiddleware"`.
-4. **Migrazione**: `python manage.py migrate fmc_auth` (una tabella nuova, niente altro).
+4. **Migrazioni**: `python manage.py makemigrations <app dell'Utente>` (solo i commenti delle colonne della base, D62), poi `python manage.py migrate` (la tabella del cambio obbligato e i commenti delle tabelle del pacchetto). SQLite non salva i commenti e Django avvisa per ogni colonna: nei settings di sviluppo e dei test con SQLite `SILENCED_SYSTEM_CHECKS = ["fields.W163", "models.W046"]`, mai in quelli di produzione.
 5. `python manage.py check` senza errori né avvisi `fmc_auth`:
 
    | Controllo | Cosa dice |

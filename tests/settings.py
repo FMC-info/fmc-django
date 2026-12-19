@@ -25,6 +25,8 @@ if os.environ.get("FMC_TEST_DB") == "postgres":
     }
 else:
     DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}}
+    # D62: SQLite keeps no comments, and Django warns once per table and column.
+    SILENCED_SYSTEM_CHECKS = ["fields.W163", "models.W046"]
 INSTALLED_APPS = [
     "django.contrib.auth",
     "django.contrib.contenttypes",
