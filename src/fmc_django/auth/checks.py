@@ -4,6 +4,7 @@ Un metodo spento non chiede niente; acceso, si ferma con un errore chiaro se man
 serve: il codice da app la chiave di cifratura (D38), la passkey dominio e indirizzi.
 `fmc_auth.W003`: manca il middleware del cambio obbligato della password provvisoria.
 `fmc_auth.W004`: manca il backend che fa rispettare la scadenza della password provvisoria.
+`fmc_auth.W005`: un'autenticazione DRF diversa dalla sessione e il middleware del cambio obbligato manca.
 """
 
 from django.conf import settings
@@ -87,15 +88,20 @@ FORCED_CHANGE_MIDDLEWARE = "fmc_django.auth.middleware.PasswordChangeRequiredMid
 AUTHENTICATION_MIDDLEWARE = "django.contrib.auth.middleware.AuthenticationMiddleware"
 
 
-@register()
-def check_forced_change_middleware(app_configs, **kwargs):
-    """W003: without the middleware (or before the authentication) a temporary password opens everything."""
+def _forced_change_middleware_in_place():
+    """True when the middleware is in MIDDLEWARE and not before the authentication one."""
     middleware = list(settings.MIDDLEWARE)
     present = FORCED_CHANGE_MIDDLEWARE in middleware
     after_authentication = AUTHENTICATION_MIDDLEWARE not in middleware or (
         present and middleware.index(FORCED_CHANGE_MIDDLEWARE) > middleware.index(AUTHENTICATION_MIDDLEWARE)
     )
-    if present and after_authentication:
+    return present and after_authentication
+
+
+@register()
+def check_forced_change_middleware(app_configs, **kwargs):
+    """W003: without the middleware (or before the authentication) a temporary password opens everything."""
+    if _forced_change_middleware_in_place():
         return []
     return [
         Warning(
@@ -103,6 +109,33 @@ def check_forced_change_middleware(app_configs, **kwargs):
             "who enters with a temporary password can use the site without changing it.",
             hint="Add it to MIDDLEWARE right after AuthenticationMiddleware.",
             id="fmc_auth.W003",
+        )
+    ]
+
+
+@register()
+def check_other_authentication(app_configs, **kwargs):
+    """W005: another DRF authentication besides the session, and no middleware that blocks the forced change."""
+    from rest_framework.authentication import SessionAuthentication
+    from rest_framework.settings import api_settings
+
+    # Vede solo le classi di default: una vista che dichiara le sue non si può leggere da qui.
+    try:
+        classes = api_settings.DEFAULT_AUTHENTICATION_CLASSES
+    except ImportError:
+        # Una classe che non si importa la segnala DRF alla prima richiesta.
+        return []
+    others = [cls for cls in classes if not issubclass(cls, SessionAuthentication)]
+    if not others or _forced_change_middleware_in_place():
+        return []
+    names = ", ".join(sorted(f"{cls.__module__}.{cls.__qualname__}" for cls in others))
+    return [
+        Warning(
+            f"DEFAULT_AUTHENTICATION_CLASSES has an authentication other than the session ({names}) "
+            f"and {FORCED_CHANGE_MIDDLEWARE} is not in MIDDLEWARE after {AUTHENTICATION_MIDDLEWARE}: "
+            "who has a temporary password can use the API with that authentication without changing it.",
+            hint="Add the middleware to MIDDLEWARE right after AuthenticationMiddleware.",
+            id="fmc_auth.W005",
         )
     ]
 

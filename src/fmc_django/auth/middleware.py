@@ -7,11 +7,22 @@ uscita, cookie CSRF e configurazione pubblica del campo di accesso (`ALLOWED_URL
 `FMC_AUTH_PASSWORD_CHANGE_ALLOWED` del progetto. Ammessa solo in lettura (GET, HEAD, OPTIONS) la lettura
 del profilo, `auth-me` (`READ_ONLY_URL_NAMES`): il frontend ne ha bisogno per sapere che il cambio è
 obbligato, mentre la modifica del profilo resta bloccata.
+
+Il blocco vale anche dentro DRF con qualunque autenticazione (Basic, token, una propria), con lo stesso
+elenco: `process_view` autentica la richiesta con gli autenticatori della vista che sta per rispondere,
+prima del suo dispatch, e guarda quell'utente e non solo quello della sessione. Un errore di
+autenticazione si lascia alla vista, che lo ripete e risponde come sempre (401 o 403 di DRF, senza il
+codice del cambio). Gli autenticatori girano quindi due volte: una qui, una nella vista (con Basic anche
+la verifica della password). Il controllo `fmc_auth.W005` avvisa se il progetto usa un'altra
+autenticazione senza il middleware.
 """
 
 from django.http import JsonResponse
 from django.urls import Resolver404, resolve
 from django.utils.translation import gettext_lazy as _
+from rest_framework.exceptions import APIException
+from rest_framework.request import Request
+from rest_framework.views import APIView
 
 from fmc_django.common.settings import fmc_setting
 
@@ -42,6 +53,33 @@ def allowed(request):
     return match.url_name in names or match.view_name in names
 
 
+def blocked_response():
+    return JsonResponse({"detail": str(PASSWORD_CHANGE_REQUIRED), "code": CODE}, status=403)
+
+
+def drf_user(request, view_func, view_args, view_kwargs):
+    """The user that the DRF view would authenticate for the request, or None (anonymous or error)."""
+    view_class = getattr(view_func, "cls", None)
+    if not (isinstance(view_class, type) and issubclass(view_class, APIView)):
+        return None
+    # Come fa DRF: la vista nasce con gli argomenti di as_view() e di @action, così gli autenticatori
+    # dichiarati dalla vista o dall'azione sono quelli veri e non quelli di default.
+    view = view_class(**getattr(view_func, "initkwargs", {}))
+    view.request, view.args, view.kwargs = request, view_args, view_kwargs
+    drf_request = Request(request, authenticators=view.get_authenticators())
+    # Il ciclo di DRF scritto qui e non `Request.user`: la proprietà riscriverebbe `request.user` di Django
+    # (anche con `AnonymousUser` dopo un errore) prima che la vista l'abbia deciso lei.
+    for authenticator in drf_request.authenticators:
+        try:
+            result = authenticator.authenticate(drf_request)
+        except APIException:
+            # L'errore lo ripete e lo risponde la vista, così resta quello di DRF (401 o 403 senza il codice).
+            return None
+        if result is not None:
+            return result[0]
+    return None
+
+
 class PasswordChangeRequiredMiddleware:
     def __init__(self, get_response):
         self.get_response = get_response
@@ -50,5 +88,22 @@ class PasswordChangeRequiredMiddleware:
         user = getattr(request, "user", None)
         # Prima il controllo sulla rotta, poi la query: le rotte ammesse non leggono la tabella.
         if user is not None and user.is_authenticated and not allowed(request) and requires_password_change(user):
-            return JsonResponse({"detail": str(PASSWORD_CHANGE_REQUIRED), "code": CODE}, status=403)
+            return blocked_response()
         return self.get_response(request)
+
+    def process_view(self, request, view_func, view_args, view_kwargs):
+        # Una vista di DRF può autenticare con altro dalla sessione (Basic, token): l'utente di Django non
+        # basta e va guardato chi la vista userà davvero. Anche con la sessione collegata: un'autenticazione
+        # messa prima della sessione vince su di lei.
+        if allowed(request):
+            return None
+        user = drf_user(request, view_func, view_args, view_kwargs)
+        if user is None or not user.is_authenticated:
+            return None
+        session_user = getattr(request, "user", None)
+        # Lo stesso utente della sessione l'ha già controllato `__call__`: niente seconda query.
+        if session_user is not None and session_user.is_authenticated and session_user.pk == user.pk:
+            return None
+        if requires_password_change(user):
+            return blocked_response()
+        return None
