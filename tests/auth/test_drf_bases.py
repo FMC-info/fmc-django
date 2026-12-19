@@ -1,16 +1,17 @@
 """The forced password change inside DRF: the bases of the package, the fail-closed rule and the check E005.
 
-Written before the code. The block lives where DRF has already authenticated the user (`perform_authentication`
-of `fmc_django.common.views.ForcedChangeMixin`), so it holds with any authentication class; the middleware stays
-only for the pages that are not DRF. Covered here:
+Written before the code. The middleware stops the user of the session on every route; the bases of the views
+(`perform_authentication` of `fmc_django.common.views.ForcedChangeMixin`) stop the user found by any other
+authentication, and the session when the middleware is missing. Covered here:
 - every base of `fmc_django.common.views` has the mixin before the DRF class, and every view the package mounts
   inherits from it;
 - an `APIView`, a `ViewSet` and an `api_view` function of the package refuse a blocked user with 403 and the code,
   before permissions, throttles and the choice of the method; an ordinary user and an anonymous one enter;
 - any error while checking stops the request (fail closed), in DRF and in a page that is not DRF;
 - the authentication errors stay those of DRF (401, 403, 415) and the method of the view never runs;
-- the middleware still blocks pages, unknown paths and DRF views without the mixin, and the authenticator of a
+- the middleware blocks pages, unknown paths and DRF views with or without the mixin, and the authenticator of a
   DRF view runs once per request;
+- the answer is remembered on the request, tied to the user: session and token of two users are two questions;
 - `fmc_auth.E005` (an Error) names every DRF view without the protection and stays quiet for the others;
 - without `fmc_django.auth` installed the mixin checks nothing and does not fail.
 
@@ -39,7 +40,7 @@ from django.core.cache import cache
 from django.core.checks import run_checks
 from django.db import DatabaseError
 from django.http import HttpResponse
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.urls import URLResolver, include, path
 from django.views import View
 from django.views.generic import RedirectView
@@ -58,6 +59,7 @@ from rest_framework.views import APIView
 
 import fmc_django
 from fmc_django.auth import passwords
+from fmc_django.auth.models import PasswordChangeRequired
 
 from .test_temporary_password import make_user
 
@@ -712,7 +714,7 @@ class AuthenticationErrorsTests(BlockedTestCase):
         self.assertEqual(TRACE.executed, [], "the method of the view ran after the error of the authentication")
 
 
-# --- 5. Il middleware resta per ciò che non è DRF ----------------------------------------------------------------
+# --- 5. Il middleware ferma la sessione su ogni rotta --------------------------------------------------------------
 
 
 class MiddlewareTests(BlockedTestCase):
@@ -767,6 +769,177 @@ class MiddlewareTests(BlockedTestCase):
                 TRACE.reset()
                 self.assert_blocked(client.get(url))
                 self.assertLessEqual(len(TRACE.authentications), 1, TRACE.authentications)
+
+
+# --- 5b. Sessione e autenticatori della vista: due utenti, una risposta per utente ------------------------------------
+
+PACKAGE_MIDDLEWARE = "fmc_django.auth.middleware.PasswordChangeRequiredMiddleware"
+
+
+class SessionAndTokenOfTwoUsersTests(BlockedTestCase):
+    """The middleware stops the user of the session, the view stops the one its authenticators find."""
+
+    def setUp(self):
+        super().setUp()
+        self.free = make_user("free", email="free@example.it")
+        self.mount(*probe_patterns())
+
+    def both(self, session_user, token_user):
+        """A client with the cookie of one user and the token of another."""
+        return self.session(session_user, **{HEADER: str(token_user.pk)})
+
+    @staticmethod
+    def questions():
+        """Counts the calls of the question 'must this user change the password?' made by the decision."""
+        return mock.patch(
+            "fmc_django.auth.forced_change.requires_password_change", wraps=passwords.requires_password_change
+        )
+
+    def test_a_blocked_token_user_is_stopped_although_the_session_user_is_free(self):
+        for url in PROBES:
+            with self.subTest(url=url):
+                # La prova di controllo: stessa sessione, token di un utente libero, la vista risponde.
+                TRACE.reset()
+                entered = self.both(self.plain, self.free).get(url)
+                self.assertEqual(entered.status_code, 200, entered.content)
+                self.assertEqual(entered.json(), {"user": self.free.pk})
+                self.assertEqual(len(TRACE.executed), 1)
+                # Il token di un utente bloccato: la risposta ricordata della sessione non vale per lui.
+                for method in ("get", "delete"):
+                    TRACE.reset()
+                    self.assert_blocked(getattr(self.both(self.plain, self.blocked), method)(url))
+                    self.assertEqual((TRACE.executed, TRACE.permissions, TRACE.throttles), ([], [], []))
+
+    def test_a_blocked_session_stops_whatever_token_comes_with_it(self):
+        for url in PROBES:
+            with self.subTest(url=url):
+                # La prova di controllo: lo stesso token con una sessione libera entra.
+                TRACE.reset()
+                self.assertEqual(self.both(self.plain, self.free).get(url).status_code, 200)
+                TRACE.reset()
+                self.assert_blocked(self.both(self.blocked, self.free).get(url))
+                # Ferma il middleware prima di DRF: nessun autenticatore, nessun permesso, nessun metodo.
+                self.assertEqual(TRACE.authentications, [])
+                self.assertEqual((TRACE.executed, TRACE.permissions, TRACE.throttles), ([], [], []))
+
+    def test_the_question_is_asked_once_when_the_user_is_the_same(self):
+        for url in PROBES:
+            with self.subTest(url=url), self.questions() as question:
+                self.assertEqual(self.both(self.plain, self.plain).get(url).status_code, 200)
+                self.assertEqual(question.call_count, 1)
+
+    def test_the_question_is_asked_twice_when_the_user_is_another(self):
+        cases = ((self.plain, self.free, 200), (self.plain, self.blocked, 403))
+        for url in PROBES:
+            for session_user, token_user, expected in cases:
+                with self.subTest(url=url, token=token_user.get_username()), self.questions() as question:
+                    self.assertEqual(self.both(session_user, token_user).get(url).status_code, expected)
+                    self.assertEqual(question.call_count, 2)
+
+    def test_a_blocked_session_is_asked_about_once_and_never_reaches_the_view(self):
+        with self.questions() as question:
+            self.assert_blocked(self.both(self.blocked, self.free).get(PROBES[0]))
+        self.assertEqual(question.call_count, 1)
+
+    def test_the_middleware_asks_about_the_session_user_even_if_the_view_authenticates_nobody(self):
+        with self.questions() as question:
+            response = self.session(self.plain).get(PROBES[0])
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(question.call_count, 1)
+
+    def test_an_anonymous_request_asks_nothing(self):
+        with self.questions() as question:
+            self.assertEqual(self.token().get(PROBES[0]).status_code, 200)
+        self.assertEqual(question.call_count, 0)
+
+    def test_two_requests_in_a_row_do_not_share_the_answer(self):
+        for url in PROBES:
+            with self.subTest(url=url):
+                client = self.both(self.plain, self.free)
+                self.assertEqual(client.get(url).status_code, 200)
+                # Il blocco arriva fra una richiesta e l'altra: la seconda lo vede.
+                passwords.issue_temporary_password(self.root, self.free, confirmed=True)
+                self.assert_blocked(client.get(url))
+                # E al contrario: tolto il blocco, la terza entra.
+                passwords.clear_password_change(self.free)
+                self.assertEqual(client.get(url).status_code, 200)
+
+    def test_two_requests_in_a_row_of_the_same_user_do_not_share_the_answer(self):
+        client = self.both(self.plain, self.plain)
+        self.assertEqual(client.get(PROBES[0]).status_code, 200)
+        # La riga si crea senza toccare la password: la sessione resta valida e la domanda va rifatta.
+        PasswordChangeRequired.objects.create(user=self.plain)
+        self.assert_blocked(client.get(PROBES[0]))
+        PasswordChangeRequired.objects.filter(user=self.plain).delete()
+        self.assertEqual(client.get(PROBES[0]).status_code, 200)
+
+
+class RememberedAnswerTests(BlockedTestCase):
+    """`is_blocked` keeps the answer on the request, tied to the user it was asked for."""
+
+    def setUp(self):
+        super().setUp()
+        self.mount(*probe_patterns())
+        self.current_blocked = get_user_model().objects.get(pk=self.blocked.pk)
+
+    def test_the_answer_of_a_user_is_not_the_answer_of_another(self):
+        from fmc_django.auth.forced_change import is_blocked
+
+        for first, second in ((self.current_blocked, self.plain), (self.plain, self.current_blocked)):
+            with self.subTest(first=first.get_username()):
+                request = RequestFactory().get(PLAIN_PAGE)
+                self.assertEqual(is_blocked(request, first), first is self.current_blocked)
+                self.assertEqual(is_blocked(request, second), second is self.current_blocked)
+
+    def test_the_same_user_on_the_same_request_asks_once_and_a_new_request_asks_again(self):
+        from fmc_django.auth.forced_change import is_blocked
+
+        with mock.patch(
+            "fmc_django.auth.forced_change.requires_password_change", wraps=passwords.requires_password_change
+        ) as question:
+            request = RequestFactory().get(PLAIN_PAGE)
+            self.assertTrue(is_blocked(request, self.current_blocked))
+            self.assertTrue(is_blocked(request, self.current_blocked))
+            self.assertEqual(question.call_count, 1)
+            self.assertTrue(is_blocked(RequestFactory().get(PLAIN_PAGE), self.current_blocked))
+            self.assertEqual(question.call_count, 2)
+
+    def test_it_does_not_remember_a_failure_as_an_answer(self):
+        from fmc_django.auth.forced_change import is_blocked
+
+        request = RequestFactory().get(PLAIN_PAGE)
+        with self.assertLogs("fmc_django", level="ERROR"), broken_check():
+            self.assertTrue(is_blocked(request, self.plain))
+        # Senza l'errore lo stesso utente libero, sulla stessa richiesta, non resta bloccato.
+        self.assertFalse(is_blocked(request, self.plain))
+
+
+class WithoutTheMiddlewareTests(BlockedTestCase):
+    """Without the middleware the bases of the views stop the blocked session by themselves."""
+
+    def setUp(self):
+        super().setUp()
+        self.mount(*probe_patterns())
+        names = [name for name in settings.MIDDLEWARE if name != PACKAGE_MIDDLEWARE]
+        override = override_settings(MIDDLEWARE=names)
+        override.enable()
+        self.addCleanup(override.disable)
+
+    def test_a_blocked_session_is_stopped_by_the_view_of_the_package(self):
+        # La prova di controllo: la stessa vista per chi non è bloccato.
+        self.assertEqual(self.session(self.plain).get("/session/").status_code, 200)
+        TRACE.reset()
+        self.assert_blocked(self.session(self.blocked).get("/session/"))
+        self.assertEqual(TRACE.executed, [])
+        # L'autenticatore gira una volta sola: la domanda sta dopo di lui, nella vista.
+        self.assertEqual(TRACE.authentications, ["session"])
+
+    def test_the_question_is_asked_once(self):
+        with mock.patch(
+            "fmc_django.auth.forced_change.requires_password_change", wraps=passwords.requires_password_change
+        ) as question:
+            self.assert_blocked(self.session(self.blocked).get("/session/"))
+        self.assertEqual(question.call_count, 1)
 
 
 # --- 6. fmc_auth.E005 ----------------------------------------------------------------------------------------------

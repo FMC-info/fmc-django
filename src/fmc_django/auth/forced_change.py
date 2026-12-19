@@ -1,8 +1,9 @@
 """The decision of the forced password change: which routes stay open and who is blocked.
 
-One list and one question for both places that block: the bases of the DRF views
-(`fmc_django.common.views.ForcedChangeMixin`, inside DRF, with any authentication) and the middleware (the pages
-that are not DRF).
+One list and one question for both places that block: the middleware, which stops the user of the session on
+every request, and the bases of the DRF views (`fmc_django.common.views.ForcedChangeMixin`), which stop the user
+that their authenticators find (Basic, token) and the session when the middleware is missing. The answer of the
+question is kept on the request, so the second place does not ask the database again.
 
 Ammesse con ogni metodo: cambio della password, uscita, cookie CSRF e configurazione pubblica del campo di
 accesso (`ALLOWED_URL_NAMES`), più i nomi di `FMC_AUTH_PASSWORD_CHANGE_ALLOWED` del progetto. Ammessa solo in
@@ -22,7 +23,6 @@ from rest_framework.exceptions import PermissionDenied
 
 from fmc_django.common.exceptions import _traceback_without_text
 from fmc_django.common.settings import fmc_setting
-from fmc_django.common.views import is_protected
 
 from .passwords import requires_password_change
 
@@ -35,6 +35,8 @@ ALLOWED_URL_NAMES = ("auth-set-password", "auth-logout", "auth-csrf", "auth-conf
 READ_ONLY_URL_NAMES = ("auth-me",)
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
 CODE = "password_change_required"
+# Attributo privato della HttpRequest: (pk dell'utente, risposta di requires_password_change).
+REMEMBERED = "_fmc_password_change_asked"
 PASSWORD_CHANGE_REQUIRED = _("Change the temporary password before going on.")
 
 
@@ -64,34 +66,32 @@ def blocked_response():
     return JsonResponse({"detail": str(PASSWORD_CHANGE_REQUIRED), "code": CODE}, status=403)
 
 
-def decided_by_the_view(request):
-    """True when the route leads to a DRF view that has the mixin and authenticates: it decides, with its user."""
-    try:
-        match = resolve(request.path_info)
-    except Resolver404:
-        return False
-    view_class = getattr(match.func, "cls", None)
-    if not (isinstance(view_class, type) and is_protected(view_class)):
-        return False
-    # Come DRF: gli argomenti di as_view() e di @action vincono sulla classe.
-    initkwargs = getattr(match.func, "initkwargs", None) or {}
-    return bool(initkwargs.get("authentication_classes", view_class.authentication_classes))
+def _must_change(request, user):
+    """The answer of `requires_password_change(user)`, asked once per request and user."""
+    # La Request di DRF avvolge quella di Django: la memoria sta su quest'ultima, la stessa che vede il middleware.
+    http_request = getattr(request, "_request", request)
+    remembered = getattr(http_request, REMEMBERED, None)
+    # Legata all'utente: se la vista ne autentica un altro, la risposta della sessione non vale per lui.
+    if remembered is not None and remembered[0] == user.pk:
+        return remembered[1]
+    answer = bool(requires_password_change(user))
+    # Un errore sale prima di qui: non si ricorda mai.
+    setattr(http_request, REMEMBERED, (user.pk, answer))
+    return answer
 
 
-def is_blocked(request, user, *, leave_to_the_view=False):
+def is_blocked(request, user):
     """True when `user` must change the temporary password and the route is not in the list.
 
-    False for an anonymous user or None (the question is never asked). With `leave_to_the_view` a DRF view that
-    has the mixin and authenticates is left to it: it sees the user its authenticators give, not only the session.
-    Any error while checking counts as blocked and is written in the console, without personal data.
+    False for an anonymous user or None (the question is never asked). The answer of the database is kept on the
+    request for that user: the middleware and the view of DRF ask once. Any error while checking counts as
+    blocked and is written in the console, without personal data.
     """
     try:
         if user is None or not user.is_authenticated:
             return False
-        if leave_to_the_view and decided_by_the_view(request):
-            return False
         # Prima il controllo sulla rotta, poi la query: le rotte ammesse non leggono la tabella.
-        return not allowed(request) and bool(requires_password_change(user))
+        return not allowed(request) and _must_change(request, user)
     except Exception as error:
         # Solo frame e tipo: il testo di un errore può contenere dati dell'utente o del database.
         logger.error("Forced password change check failed, the request is stopped:\n%s", _traceback_without_text(error))

@@ -1,15 +1,14 @@
-"""Cambio obbligato della password provvisoria per le pagine che non sono DRF: finché non c'è, solo le rotte dell'elenco rispondono.
+"""Cambio obbligato della password provvisoria: finché non c'è, per l'utente della sessione rispondono solo le rotte dell'elenco.
 
 Va in MIDDLEWARE dopo `AuthenticationMiddleware` (controllo `fmc_auth.W003`). Per un utente collegato
 che deve cambiare la password ogni altra richiesta riceve 403 JSON con `code: "password_change_required"`:
 il frontend lo riconosce e apre la pagina del cambio. L'elenco delle rotte ammesse e la decisione stanno in
 `forced_change`; i nomi si importano anche da qui.
 
-Dentro DRF il blocco lo fa la vista (`fmc_django.common.views.ForcedChangeMixin`), con l'utente che i suoi
-autenticatori hanno davvero trovato (Basic, token, uno per azione): il middleware lascia a lei le viste che
-hanno il mixin e autenticano. Decide invece il middleware per le pagine che non sono DRF, i percorsi che non
-esistono, le viste DRF senza il mixin e quelle senza autenticatori (come `health/`), con l'utente della sessione.
-Qualunque errore nel controllo ferma la richiesta.
+Ferma ogni richiesta della sessione, qualunque sia la risorsa e senza guardare cosa fa la vista: pagine non DRF,
+percorsi che non esistono, viste DRF con o senza il mixin. Le basi delle viste
+(`fmc_django.common.views.ForcedChangeMixin`) restano per le altre autenticazioni (Basic, token) e per la
+sessione quando il middleware manca. Qualunque errore nel controllo ferma la richiesta.
 """
 
 from .forced_change import (
@@ -42,6 +41,6 @@ class PasswordChangeRequiredMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
-        if is_blocked(request, getattr(request, "user", None), leave_to_the_view=True):
+        if is_blocked(request, getattr(request, "user", None)):
             return blocked_response()
         return self.get_response(request)

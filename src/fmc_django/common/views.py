@@ -2,15 +2,15 @@
 
 Index: the mixin; the bases of DRF with the mixin in front; the `api_view` of the package; `is_protected`.
 
-A user who still has to change the temporary password must not use the API with any authentication. The block
-lives where DRF has already authenticated the user, with the authenticators and the parsers of the view itself
-(session, Basic, a token in a header or in the body, one chosen per action): `perform_authentication` runs after
-them and before permissions, throttles and the choice of the method, so a blocked user gets 403 with
-`code: "password_change_required"` and nothing of the view runs.
+A user who still has to change the temporary password must not use the API with any authentication. The
+middleware `fmc_django.auth.middleware.PasswordChangeRequiredMiddleware` stops the user of the session on every
+route. The mixin covers what the middleware cannot see: the user found by the authenticators of the view (Basic,
+a token in a header or in the body, one chosen per action), after `perform_authentication` and before
+permissions, throttles and the method, with 403 `code: "password_change_required"`; and the session when the
+middleware is missing. The two share one answer of the database per request.
 
 Every DRF view of a project inherits from these bases (or from `ForcedChangeMixin` put before the DRF class,
-for a view of a third party). The check `fmc_auth.E005` gives an error for a view that does not; the middleware
-`fmc_django.auth.middleware.PasswordChangeRequiredMiddleware` stays for the pages that are not DRF. The Django
+for a view of a third party). The check `fmc_auth.E005` gives an error for a view that does not. The Django
 checks run with `check`, `runserver` and the tests, not when gunicorn starts alone.
 
 Without `fmc_django.auth` in INSTALLED_APPS the mixin checks nothing.
