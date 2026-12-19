@@ -3,7 +3,7 @@
 Un metodo spento non chiede niente; acceso, si ferma con un errore chiaro se manca ciò che gli
 serve: il codice da app la chiave di cifratura (D38), la passkey dominio e indirizzi.
 `fmc_auth.W003`: manca il middleware del cambio obbligato della password provvisoria.
-`fmc_auth.W004`: manca il backend che fa rispettare la scadenza della password provvisoria.
+`fmc_auth.W004`: il backend che fa rispettare la scadenza della password provvisoria manca o non è il primo.
 `fmc_auth.W005`: un'autenticazione DRF diversa dalla sessione e il middleware del cambio obbligato manca.
 """
 
@@ -157,14 +157,25 @@ def _uses_package_backend(path):
 
 @register()
 def check_expiry_backend(app_configs, **kwargs):
-    """W004: without the backend of the package an expired temporary password still opens a session."""
-    if any(_uses_package_backend(path) for path in settings.AUTHENTICATION_BACKENDS):
+    """W004: the backend of the package must be the first one, or an expired temporary password still opens a session."""
+    backends = list(settings.AUTHENTICATION_BACKENDS)
+    if backends and _uses_package_backend(backends[0]):
         return []
+    # Dietro un altro backend non decide mai: quello prima accetta la password scaduta.
+    if any(_uses_package_backend(path) for path in backends):
+        message = (
+            f"{PACKAGE_BACKEND} is in AUTHENTICATION_BACKENDS but it is not the first: the backends before it "
+            "accept an expired temporary password and the package never decides."
+        )
+    else:
+        message = (
+            f"{PACKAGE_BACKEND} is not in AUTHENTICATION_BACKENDS: an expired temporary password "
+            "still opens a session from the login pages other than the one of the package."
+        )
     return [
         Warning(
-            f"{PACKAGE_BACKEND} is not in AUTHENTICATION_BACKENDS: an expired temporary password "
-            "still opens a session from the login pages other than the one of the package.",
-            hint=f'Set AUTHENTICATION_BACKENDS = ["{PACKAGE_BACKEND}"].',
+            message,
+            hint=f'Set AUTHENTICATION_BACKENDS = ["{PACKAGE_BACKEND}"], with the package backend in the first place.',
             id="fmc_auth.W004",
         )
     ]
