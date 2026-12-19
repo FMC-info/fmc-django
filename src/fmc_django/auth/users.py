@@ -21,7 +21,7 @@ Il log lo scrive il progetto: le modifiche dal suo tracciamento del modello, il 
 segnali `temporary_password_issued` e `mfa_reset`, nella stessa transazione.
 """
 
-from django.db import connections, transaction
+from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils.cache import add_never_cache_headers
 from django.utils.translation import gettext_lazy as _
@@ -208,15 +208,18 @@ class UserManageViewSetBase(ManageViewSet):
         return without_cache(Response(data, status=status.HTTP_201_CREATED, headers=headers))
 
     def lock_object(self, target):
-        """The row of `target` read again with `select_for_update`, from the `get_queryset()` of the project.
+        """Lock the row of `target` by id, then read it again from the `get_queryset()` of the project.
 
         Call it inside `transaction.atomic()`, after `get_object()` (that keeps permissions and 404): 404 if
-        the row has gone meanwhile.
+        the row has gone meanwhile or is no longer one of the users the project shows. The object returned
+        keeps the annotations of the project queryset.
         """
         queryset = self.get_queryset()
-        # `of` evita il blocco sul lato nullable di un join del progetto, dove PostgreSQL rifiuta FOR UPDATE.
-        options = {"of": ("self",)} if connections[queryset.db].features.has_select_for_update_of else {}
-        return get_object_or_404(queryset.select_for_update(**options), pk=target.pk)
+        # Il blocco va sulla sola tabella utenti, per id: sul queryset del progetto PostgreSQL rifiuta
+        # FOR UPDATE con GROUP BY (un conteggio) o con un join sul lato nullable.
+        get_object_or_404(queryset.model._base_manager.using(queryset.db).select_for_update(), pk=target.pk)
+        # Poi la lettura vera, senza blocco: filtri e annotazioni del progetto decidono cosa mostra.
+        return get_object_or_404(queryset, pk=target.pk)
 
     def update(self, request, *args, **kwargs):
         partial = kwargs.pop("partial", False)
