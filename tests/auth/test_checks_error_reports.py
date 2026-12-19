@@ -15,6 +15,11 @@ class ProjectHandler(AdminEmailHandler):
     """Handler of a project that starts from the one of Django."""
 
 
+def other_handler(**options):
+    """Factory of a handler that has nothing to do with the one of Django."""
+    return logging.NullHandler()
+
+
 def logging_with(**handler):
     return {"version": 1, "handlers": {"mail_admins": handler}}
 
@@ -45,7 +50,7 @@ class DebugInProductionTests(SimpleTestCase):
 
 class HtmlErrorMailTests(SimpleTestCase):
     def check(self, module, **handler):
-        # override_settings does not configure the logging again: only the check reads this dictionary.
+        # From Django 6.1 override_settings configures the logging again: the handlers must be real.
         with override_settings(SETTINGS_MODULE=module, LOGGING=logging_with(**handler)):
             return found("fmc_auth.E007")
 
@@ -66,7 +71,7 @@ class HtmlErrorMailTests(SimpleTestCase):
 
     def test_other_handlers_are_not_looked_at(self):
         self.assertEqual(self.check(PROD, **{"class": "logging.StreamHandler"}), [])
-        self.assertEqual(self.check(PROD, **{"()": logging_with, "include_html": True}), [])
+        self.assertEqual(self.check(PROD, **{"()": other_handler, "include_html": True}), [])
 
     def test_development_is_free(self):
         self.assertEqual(self.check(DEV, **{"class": DJANGO_HANDLER, "include_html": True}), [])

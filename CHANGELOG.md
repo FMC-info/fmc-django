@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.1 (2026-12-19)
+- Dipendenze: Django ammesso fino alla 6.1 (`Django>=6.0,<6.2`). La CI prova la 6.0.0, l'ultima 6.0 e l'ultima 6.1 su SQLite, l'ultima 6.0 e l'ultima 6.1 su PostgreSQL 17. Nessuna modifica al codice del pacchetto, nessuna migrazione.
+- Da sapere per i progetti che passano a Django 6.1: la posta resta configurata con `EMAIL_*`. Con `MAILERS` la posta applicativa (`app_mail()`) si ferma con un `RuntimeError`; con `EMAIL_*` funziona e Django scrive solo avvisi di deprecazione (`RemovedInDjango2028Warning`).
+- Test: in quelli di `fmc_auth.E007` un gestore di log finto è ora un gestore vero, perché Django 6.1 riconfigura il log quando un test cambia `LOGGING`.
+
 ## 0.7.0 (2026-12-19)
 Accesso con il nome utente accanto a quello con l'email, password provvisoria data dallo staff con il cambio obbligato al primo accesso, basi della gestione degli utenti. Con `AbstractEmailUser` (website_fmcinfo) accesso, recupero, messaggi, segnali e limiti restano quelli della 0.6.0. Tutto con i test, nella CI con tutte e due le basi su SQLite e PostgreSQL; traduzioni italiane dei testi nuovi.
 
