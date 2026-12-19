@@ -21,14 +21,16 @@ from django.core.cache import cache
 from django.core.checks import run_checks
 from django.core.exceptions import PermissionDenied
 from django.db.models import Count, QuerySet
+from django.http import Http404
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import include, path
 from django.utils import timezone
 from rest_framework import serializers
+from rest_framework.exceptions import NotFound
 from rest_framework.routers import SimpleRouter
 from rest_framework.test import APIClient
 
-from fmc_django.auth import passwords
+from fmc_django.auth import passwords, signals
 from fmc_django.auth.backends import ModelBackend as PackageBackend
 from fmc_django.auth.models import BackupCode, PasswordChangeRequired
 from tests.auth.users_api import UserSerializer, UserViewSet
@@ -401,3 +403,65 @@ class LockOnAUserOutOfTheQuerysetTests(LockedRowTestCase):
                 else:
                     response = self.api.post(self.url("deleted", target, "mfa-reset/"))
                 self.assertEqual(response.status_code, 404, getattr(response, "content", b""))
+
+
+class LockOnTheTemporaryPasswordTests(LockedRowTestCase):
+    """`reset-password` locks the row like the other writes: by id, then from the queryset of the project."""
+
+    def setUp(self):
+        super().setUp()
+        self.issued = []
+        self.addCleanup(signals.temporary_password_issued.disconnect, self.record, dispatch_uid=f"{__name__}.record")
+        signals.temporary_password_issued.connect(self.record, weak=False, dispatch_uid=f"{__name__}.record")
+
+    def record(self, sender, **kwargs):
+        self.issued.append(kwargs["user"].pk)
+
+    def reset(self, prefix, target):
+        return self.api.post(self.url(prefix, target, "reset-password/"), {"confirm": True}, format="json")
+
+    def test_a_user_deactivated_after_the_read_gets_no_temporary_password(self):
+        target = make_user("target")
+        before = User.objects.get(pk=target.pk).password
+        response = self.reset("deactivated", target)
+        self.assertEqual(response.status_code, 404, getattr(response, "content", b""))
+        self.assertEqual(User.objects.get(pk=target.pk).password, before)
+        self.assertFalse(PasswordChangeRequired.objects.filter(user=target).exists())
+        self.assertEqual(self.issued, [], "the signal went out for a user the project does not show")
+
+    def test_it_works_with_a_count_in_the_queryset_of_the_project(self):
+        target = make_user("target")
+        self.groups_of(target, 2)
+        before = User.objects.get(pk=target.pk).password
+        response = self.reset("counted", target)
+        self.assertEqual(response.status_code, 200, getattr(response, "content", b""))
+        temporary = response.json()["temporary_password"]
+        changed = User.objects.get(pk=target.pk)
+        self.assertNotEqual(changed.password, before)
+        self.assertTrue(changed.check_password(temporary), "the new password does not work")
+        self.assertFalse(changed.check_password(PASSWORD))
+        self.assertTrue(PasswordChangeRequired.objects.filter(user=target).exists())
+        self.assertEqual(self.issued, [target.pk])
+
+    def test_the_lock_of_the_reset_is_never_taken_on_a_query_with_group_by(self):
+        # Come per le altre scritture: SQLite non rivela l'errore di PostgreSQL, si guarda cosa si blocca.
+        original = QuerySet.select_for_update
+        calls = []
+
+        def spy(queryset, *args, **kwargs):
+            calls.append(queryset.query.group_by)
+            return original(queryset, *args, **kwargs)
+
+        target = make_user("target")
+        with mock.patch.object(QuerySet, "select_for_update", spy):
+            self.assertEqual(self.reset("counted", target).status_code, 200)
+        self.assertTrue(calls, "the row is not locked")
+        self.assertEqual([group for group in calls if group], [], "the lock is taken with GROUP BY")
+
+    def test_a_package_function_called_for_a_user_already_deleted_is_a_404(self):
+        ghost = make_user("ghost")
+        User.objects.filter(pk=ghost.pk).delete()
+        with self.assertRaises((Http404, NotFound)):
+            passwords.issue_temporary_password(self.staff, ghost, confirmed=True)
+        self.assertFalse(PasswordChangeRequired.objects.filter(user_id=ghost.pk).exists())
+        self.assertEqual(self.issued, [])

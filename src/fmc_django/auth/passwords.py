@@ -21,7 +21,7 @@ from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.db import transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import NotFound, PermissionDenied
 
 from fmc_django.common.exceptions import ConfirmationRequired
 
@@ -80,13 +80,18 @@ def issue_temporary_password(actor, user, confirmed=False, request=None):
 
     Hierarchy (AU06): only the staff, never on oneself, a superuser only from another superuser
     (PermissionDenied, 403). A user with an email recovers the password alone: without `confirmed`
-    the answer is ConfirmationRequired (409). The `temporary_password_issued` signal goes inside the
-    transaction (L01): if the log row is not written, the password does not change.
+    the answer is ConfirmationRequired (409). A user who is gone meanwhile gives NotFound (404). The
+    `temporary_password_issued` signal goes inside the transaction (L01): if the log row is not written, the
+    password does not change.
     """
     user_model = get_user_model()
     with transaction.atomic():
         # Riga bloccata (D39): due reset contemporanei non lasciano due password valide in successione.
-        target = user_model._default_manager.select_for_update().get(pk=user.pk)
+        # `_base_manager` come `lock_object`: un manager di default filtrato non cambia l'esito.
+        try:
+            target = user_model._base_manager.select_for_update().get(pk=user.pk)
+        except user_model.DoesNotExist:
+            raise NotFound from None
         # Le tre condizioni di can_reset_password, una per volta per dire il motivo.
         if not (actor.is_staff or actor.is_superuser):
             raise PermissionDenied(NOT_STAFF)

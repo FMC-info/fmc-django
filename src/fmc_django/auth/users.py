@@ -254,12 +254,16 @@ class UserManageViewSetBase(ManageViewSet):
     @action(detail=True, methods=["post"], url_path="reset-password")
     def reset_password(self, request, *args, **kwargs):
         """Temporary password, shown once: 409 `confirm_required` for a user with an email without `confirm`."""
-        target = self.get_object()
+        found = self.get_object()
         body = ConfirmSerializer(data=request.data)
         body.is_valid(raise_exception=True)
-        password = issue_temporary_password(
-            request.user, target, confirmed=body.validated_data["confirm"], request=request
-        )
+        # Come `mfa_reset`: riga bloccata dal queryset del progetto (404 se è sparita o non è più fra quelli che
+        # mostra), password e riga del log nella stessa transazione.
+        with transaction.atomic():
+            target = self.lock_object(found)
+            password = issue_temporary_password(
+                request.user, target, confirmed=body.validated_data["confirm"], request=request
+            )
         return without_cache(Response({"temporary_password": password}))
 
     @action(detail=True, methods=["post"], url_path="mfa-reset")
