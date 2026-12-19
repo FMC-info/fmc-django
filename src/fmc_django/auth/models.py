@@ -5,8 +5,8 @@ Due basi, una per campo di accesso: `AbstractEmailUser` (si entra con l'email, o
 della password). Il campo di accesso delle viste lo decide la base scelta (`USERNAME_FIELD`).
 
 Il progetto eredita la base con `class Meta(AbstractEmailUser.Meta)` (o `AbstractUsernameUser.Meta`):
-senza, perde il vincolo sull'email in minuscolo. Il nome del vincolo usa i segnaposto, quindi un
-progetto che lo aveva già con lo stesso nome non genera migrazioni.
+senza, perde i vincoli sull'email e, con il nome utente, sul nome utente senza maiuscole. I nomi dei
+vincoli usano i segnaposto, quindi un progetto che li aveva già con lo stesso nome non genera migrazioni.
 
 `PasswordChangeRequired` segna chi è entrato con una password provvisoria e deve cambiarla
 (`passwords.py`, `middleware.py`).
@@ -98,7 +98,12 @@ class AbstractEmailUser(AbstractBaseUser, PermissionsMixin):
 
 
 class UsernameUserManager(BaseUserManager):
-    """Manager of the username base: the natural key is the username, exact as in Django."""
+    """Manager of the username base: the natural key is the username, without telling capitals apart."""
+
+    def get_by_natural_key(self, username):
+        # Come l'email, il nome utente non distingue le maiuscole: "MARIO" entra come "Mario". La forma
+        # NFKC è quella con cui il modello lo salva, quindi un nome a larghezza piena si ritrova.
+        return self.get(username__iexact=self.model.normalize_username(username))
 
     def create_user(self, username, email=None, password=None, **extra_fields):
         if not username:
@@ -115,7 +120,11 @@ class UsernameUserManager(BaseUserManager):
 
 
 class AbstractUsernameUser(AbstractBaseUser, PermissionsMixin):
-    """User who logs in with the username; the email is optional and only recovers the password."""
+    """User who logs in with the username; the email is optional and only recovers the password.
+
+    The username is stored as written (NFKC only) and is unique without telling capitals apart, as the
+    email: the database refuses "Mario" next to "mario".
+    """
 
     username_validator = UnicodeUsernameValidator()
 
@@ -161,6 +170,7 @@ class AbstractUsernameUser(AbstractBaseUser, PermissionsMixin):
         verbose_name_plural = _("Users")
         constraints = [
             models.UniqueConstraint(Lower("email"), name="%(app_label)s_%(class)s_email_ci_unique"),
+            models.UniqueConstraint(Lower("username"), name="%(app_label)s_%(class)s_username_ci_unique"),
         ]
 
     def save(self, *args, **kwargs):

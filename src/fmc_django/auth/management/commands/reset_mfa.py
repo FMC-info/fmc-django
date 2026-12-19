@@ -21,12 +21,11 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         user_model = get_user_model()
-        # The email without capitals (AU07); the username is exact, so "Mario" never reaches "mario".
-        if email_login():
-            lookup = {f"{user_model.USERNAME_FIELD}__iexact": options["login"]}
-        else:
-            lookup = {user_model.USERNAME_FIELD: user_model.normalize_username(options["login"])}
-        user = user_model.objects.filter(**lookup).first()
+        # Neither the email (AU07) nor the username tells capitals apart; the username is searched in NFKC form.
+        login = options["login"]
+        if not email_login():
+            login = user_model.normalize_username(login)
+        user = user_model.objects.filter(**{f"{user_model.USERNAME_FIELD}__iexact": login}).first()
         if user is None:
             raise CommandError("No user with that login.")
         # Sblocco e riga del log insieme (L01): se il log fallisce, i metodi restano.

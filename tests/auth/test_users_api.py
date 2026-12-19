@@ -143,6 +143,27 @@ class UpdateTests(UsersApiTestCase):
         self.assertIn(LOGIN, response.json())
 
 
+@username_login_only
+class UsernameCaseTests(UsersApiTestCase):
+    """The username is unique without capitals: a clash is a 400 on the field, never an IntegrityError."""
+
+    def test_creating_a_case_variant_is_refused(self):
+        make_user("mario")
+        before = get_user_model().objects.count()
+        response = self.as_user(self.staff).post(URL, {"username": "MARIO"}, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("username", response.json())
+        self.assertEqual(get_user_model().objects.count(), before)
+
+    def test_renaming_to_a_case_variant_is_refused(self):
+        make_user("mario")
+        response = self.as_user(self.staff).patch(self.detail(self.plain), {"username": "Mario"}, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("username", response.json())
+        self.plain.refresh_from_db()
+        self.assertEqual(self.plain.username, "plain")
+
+
 class DeletionTests(UsersApiTestCase):
     def test_a_user_without_traces_is_deleted(self):
         user = make_user("fresh")

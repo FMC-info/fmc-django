@@ -37,18 +37,19 @@ def reset_recipient(value):
     """Active user with a usable password and an email for the submitted login, or None.
 
     For the receiver of `password_reset_requested`: with the email login the email without capitals
-    (AU07), with the username login the exact username (NFKC, as the login). A user without an email
-    gets None: the reset link has nowhere to go, and the answer of the view is the same anyway.
+    (AU07), with the username login the username in NFKC form, also without capitals (as the login). A
+    user without an email gets None: the reset link has nowhere to go, and the answer of the view is the
+    same anyway.
     """
     user_model = get_user_model()
     field = login_field()
     value = (value or "").strip()
     if not value:
         return None
-    if email_login():
-        lookup = {f"{field}__iexact": value}
-    else:
-        lookup = {field: user_model.normalize_username(value)}
+    if not email_login():
+        value = user_model.normalize_username(value)
+    # Il nome utente è unico senza distinguere le maiuscole (vincolo del database): `.first()` trova l'unico.
+    lookup = {f"{field}__iexact": value}
     user = user_model._default_manager.filter(is_active=True, **lookup).first()
     if user is None or not user.has_usable_password():
         return None

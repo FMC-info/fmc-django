@@ -90,6 +90,10 @@ class UsernameLoginTests(ClientMixin, TestCase):
         self.assertEqual(self.login("mario").status_code, 204)
         self.assertEqual(int(self.client.session["_auth_user_id"]), self.mario.pk)
 
+    def test_the_login_ignores_the_capitals_of_the_username(self):
+        self.assertEqual(self.login("MARIO").status_code, 204)
+        self.assertEqual(int(self.client.session["_auth_user_id"]), self.mario.pk)
+
     def test_the_username_is_normalized_like_in_django(self):
         # "ｍ" a larghezza piena: come UsernameField dei form di Django (NFKC).
         self.assertEqual(self.login("\uff4dario").status_code, 204)
@@ -158,9 +162,10 @@ class UsernameLoginTests(ClientMixin, TestCase):
         self.assertEqual(login_field.reset_recipient(" \uff4dario "), self.mario)
         self.assertIsNone(login_field.reset_recipient("luigi"))
         self.assertIsNone(login_field.reset_recipient("nobody"))
-        # L'email non trova l'utente e il nome utente distingue le maiuscole.
+        # L'email non trova l'utente; il nome utente non distingue le maiuscole.
         self.assertIsNone(login_field.reset_recipient("m@example.it"))
-        self.assertIsNone(login_field.reset_recipient("Mario"))
+        self.assertEqual(login_field.reset_recipient("MARIO"), self.mario)
+        self.assertEqual(login_field.reset_recipient("Mario"), self.mario)
         self.mario.is_active = False
         self.mario.save()
         self.assertIsNone(login_field.reset_recipient("mario"))
@@ -183,8 +188,7 @@ class UsernameLoginTests(ClientMixin, TestCase):
         self.assertEqual(ticket_error(), TICKET_ERROR_USERNAME)
         self.assertIn("username", str(TICKET_ERROR_USERNAME))
 
-    def test_reset_mfa_finds_the_exact_username(self):
-        other = get_user_model().objects.create_user("Mario", password=PASSWORD)
+    def test_reset_mfa_finds_the_username_without_capitals(self):
         with mock.patch("fmc_django.auth.mfa.remove_all", return_value=0) as remove_all:
-            call_command("reset_mfa", "Mario", stdout=StringIO())
-        remove_all.assert_called_once_with(other)
+            call_command("reset_mfa", "MARIO", stdout=StringIO())
+        remove_all.assert_called_once_with(self.mario)

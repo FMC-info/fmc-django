@@ -126,13 +126,14 @@ class UserManageSerializerBase(serializers.ModelSerializer):
         return attrs
 
     def _check_the_login(self, attrs, target):
-        """The username in NFKC form, as the model saves it, and unique in that form (400, never IntegrityError)."""
+        """The username in NFKC form, as the model saves it, and unique without capitals (400, never IntegrityError)."""
         field = login_field()
         model = self.Meta.model
         if field not in attrs or field == model.get_email_field_name():
             return
         attrs[field] = model.normalize_username(attrs[field])
-        taken = model._default_manager.filter(**{field: attrs[field]})
+        # iexact come il vincolo Lower() del database: qui un 400 sul campo prima di arrivarci.
+        taken = model._default_manager.filter(**{f"{field}__iexact": attrs[field]})
         if target is not None:
             taken = taken.exclude(pk=target.pk)
         if taken.exists():

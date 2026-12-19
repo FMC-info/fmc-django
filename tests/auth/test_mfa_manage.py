@@ -19,7 +19,7 @@ from fmc_django.auth.mfa_manage_views import TOO_MANY
 from fmc_django.auth.models import BackupCode, TotpDevice, WebAuthnCredential
 
 from .fake_passkey import FakePasskey
-from .modes import LOGIN, email_login_only
+from .modes import LOGIN
 from .test_mfa import current_code
 from .test_views import Recorder
 
@@ -182,8 +182,6 @@ class MfaLimitsAndFailuresTests(MfaTestCase):
                 self.register_passkey()
         self.assertFalse(WebAuthnCredential.objects.exists())
 
-    # Con il nome utente la ricerca è esatta: la prova è in test_login_field.py.
-    @email_login_only
     def test_reset_command(self):
         self.sign_in()
         self.setup_totp()

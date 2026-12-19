@@ -128,7 +128,10 @@ class UsernameUserTests(TestCase):
             ("username", "email", []),
         )
         self.assertEqual(UsernameUser._meta.ordering, ["username"])
-        self.assertEqual([c.name for c in UsernameUser._meta.constraints], ["username_app_user_email_ci_unique"])
+        self.assertEqual(
+            [c.name for c in UsernameUser._meta.constraints],
+            ["username_app_user_email_ci_unique", "username_app_user_username_ci_unique"],
+        )
         self.assertIs(type(AbstractUsernameUser._meta.managers[0]), UsernameUserManager)
         email = UsernameUser._meta.get_field("email")
         self.assertEqual((email.max_length, email.null, email.blank, email.unique), (100, True, True, True))
@@ -165,6 +168,20 @@ class UsernameUserTests(TestCase):
         with self.assertRaises(IntegrityError), transaction.atomic():
             UsernameUser.objects.create_user("mario", password=PASSWORD)
 
+    def test_a_case_variant_of_the_username_is_refused_by_the_database(self):
+        UsernameUser.objects.create_user("Mario", password=PASSWORD)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            UsernameUser.objects.create_user("mario", password=PASSWORD)
+        other = UsernameUser.objects.create_user("luigi", password=PASSWORD)
+        # update() salta save(): resta solo il vincolo su Lower('username').
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            UsernameUser.objects.filter(pk=other.pk).update(username="MARIO")
+        self.assertEqual(UsernameUser.objects.count(), 2)
+
+    def test_the_username_is_stored_as_written(self):
+        UsernameUser.objects.create_user("Mario", password=PASSWORD)
+        self.assertEqual(UsernameUser.objects.get().username, "Mario")
+
     def test_the_username_is_normalized_nfkc(self):
         # "ｍ" a larghezza piena diventa "m": due nomi che si leggono uguali non sono due account.
         user = UsernameUser.objects.create_user("\uff4dario", password=PASSWORD)
@@ -184,9 +201,15 @@ class UsernameUserTests(TestCase):
     def test_the_natural_key_is_the_username(self):
         user = UsernameUser.objects.create_user("mario", email="m@example.it", password=PASSWORD)
         self.assertEqual(UsernameUser.objects.get_by_natural_key("mario"), user)
-        # Il nome utente distingue le maiuscole, come in Django; l'email non è una chiave di accesso.
+        # Il nome utente non distingue le maiuscole, come l'email; l'email non è una chiave di accesso.
+        self.assertEqual(UsernameUser.objects.get_by_natural_key("MARIO"), user)
         with self.assertRaises(UsernameUser.DoesNotExist):
             UsernameUser.objects.get_by_natural_key("m@example.it")
+
+    def test_the_natural_key_finds_the_name_written_with_capitals(self):
+        user = UsernameUser.objects.create_user("Mario", password=PASSWORD)
+        self.assertEqual(UsernameUser.objects.get_by_natural_key("MARIO"), user)
+        self.assertEqual(UsernameUser.objects.get_by_natural_key("mario").username, "Mario")
 
     def test_create_user_without_username_fails(self):
         with self.assertRaises(ValueError):
