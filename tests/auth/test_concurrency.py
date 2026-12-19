@@ -19,7 +19,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.test import APIClient
 
 from fmc_django.auth import passwords, signals, users
-from fmc_django.auth.models import PasswordChangeRequired
+from fmc_django.auth.models import BackupCode, PasswordChangeRequired
 from tests.models import Document
 
 from .test_temporary_password import PASSWORD, make_user
@@ -165,6 +165,52 @@ class SimultaneousTemporaryPasswordTests(TransactionTestCase):
         self.assertTrue(target.is_superuser)
         self.assertTrue(target.check_password(PASSWORD))
         self.assertFalse(PasswordChangeRequired.objects.filter(user=self.target).exists())
+
+
+@skipUnlessDBFeature("has_select_for_update")
+class MfaResetWhileAPromotionIsInFlightTests(TransactionTestCase):
+    """A superuser promotes a user while a staff member unlocks their second factor: the unlock must refuse.
+
+    The promotion is written and held open for WAIT seconds; the staff request starts right after the
+    write, reads the user as it was and then meets the row: it must see the superuser and stop.
+    """
+
+    def setUp(self):
+        self.staff = make_user("staff", is_staff=True)
+        self.target = make_user("target", email="t@example.it")
+        BackupCode.objects.create(user=self.target, code_hash="2" * 64)
+
+    def test_the_unlock_does_not_remove_the_methods_of_a_user_promoted_meanwhile(self):
+        promoted = threading.Event()
+        never = threading.Event()
+
+        def promote():
+            with transaction.atomic():
+                get_user_model().objects.filter(pk=self.target.pk).update(is_superuser=True, is_staff=True)
+                promoted.set()
+                # Con il blocco lo sblocco resta fermo sulla riga fino alla fine di questa attesa.
+                never.wait(timeout=WAIT)
+
+        def unlock():
+            api = APIClient()
+            api.force_authenticate(get_user_model().objects.get(pk=self.staff.pk))
+            return api.post(f"{URL}{self.target.pk}/mfa-reset/", {}, format="json")
+
+        promoter, unlocker = Worker(promote, "promoter"), Worker(unlock, "unlocker")
+        launch(promoter, unlocker)
+        promoter.release()
+        self.assertTrue(promoted.wait(JOIN))
+        unlocker.release()
+        finish(self, promoter, unlocker)
+
+        self.assertIsNone(promoter.error)
+        self.assertIsNone(unlocker.error)
+        self.assertTrue(get_user_model().objects.get(pk=self.target.pk).is_superuser)
+        self.assertTrue(
+            BackupCode.objects.filter(user=self.target).exists(),
+            f"a staff member unlocked a superuser (answer {unlocker.result.status_code})",
+        )
+        self.assertEqual(unlocker.result.status_code, 403)
 
 
 def create_document(target):

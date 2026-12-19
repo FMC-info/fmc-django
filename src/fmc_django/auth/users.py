@@ -21,14 +21,16 @@ Il log lo scrive il progetto: le modifiche dal suo tracciamento del modello, il 
 segnali `temporary_password_issued` e `mfa_reset`, nella stessa transazione.
 """
 
-from django.contrib.auth import get_user_model
-from django.db import transaction
+from django.db import connections, transaction
+from django.shortcuts import get_object_or_404
 from django.utils.cache import add_never_cache_headers
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers, status
 from rest_framework.decorators import action
 from rest_framework.exceptions import APIException, PermissionDenied
 from rest_framework.response import Response
+from rest_framework.serializers import raise_errors_on_nested_writes
+from rest_framework.utils import model_meta
 
 from fmc_django.common.viewsets import ManageViewSet
 
@@ -139,6 +141,30 @@ class UserManageSerializerBase(serializers.ModelSerializer):
         if taken.exists():
             raise serializers.ValidationError({field: [_("A user with that username already exists.")]})
 
+    def update(self, instance, validated_data):
+        """Write only the fields of the body, the many-to-many with `.set()` as `ModelSerializer` does.
+
+        Saving the whole row would write back the old value of a field another request changed meanwhile
+        (a promotion to superuser, a deactivation) that this edit never meant to touch.
+        """
+        raise_errors_on_nested_writes("update", self, validated_data)
+        relations = model_meta.get_field_info(instance).relations
+        concrete = {field.name for field in instance._meta.concrete_fields}
+        changed, many_to_many = [], []
+        for name, value in validated_data.items():
+            if name in relations and relations[name].to_many:
+                many_to_many.append((name, value))
+                continue
+            setattr(instance, name, value)
+            if name in concrete:
+                changed.append(name)
+        # Il modello normalizza nome ed email in memoria: con `update_fields` si scrivono solo quelli nel corpo.
+        if changed:
+            instance.save(update_fields=changed)
+        for name, value in many_to_many:
+            getattr(instance, name).set(value)
+        return instance
+
     @staticmethod
     def _refuse_own_credentials_change(attrs, target):
         """On oneself login field and email do not change here: another staff member changes them.
@@ -181,15 +207,42 @@ class UserManageViewSetBase(ManageViewSet):
         headers = self.get_success_headers(serializer.data)
         return without_cache(Response(data, status=status.HTTP_201_CREATED, headers=headers))
 
+    def lock_object(self, target):
+        """The row of `target` read again with `select_for_update`, from the `get_queryset()` of the project.
+
+        Call it inside `transaction.atomic()`, after `get_object()` (that keeps permissions and 404): 404 if
+        the row has gone meanwhile.
+        """
+        queryset = self.get_queryset()
+        # `of` evita il blocco sul lato nullable di un join del progetto, dove PostgreSQL rifiuta FOR UPDATE.
+        options = {"of": ("self",)} if connections[queryset.db].features.has_select_for_update_of else {}
+        return get_object_or_404(queryset.select_for_update(**options), pk=target.pk)
+
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop("partial", False)
+        instance = self.get_object()
+        # Gerarchia, validazione e scrittura sulla stessa riga bloccata (D39): l'oggetto letto da
+        # `get_object()` può essere già vecchio (una promozione a superuser nel frattempo) e non lo si usa.
+        with transaction.atomic():
+            locked = self.lock_object(instance)
+            serializer = self.get_serializer(locked, data=request.data, partial=partial)
+            serializer.is_valid(raise_exception=True)
+            self.perform_update(serializer)
+        if getattr(locked, "_prefetched_objects_cache", None):
+            # Come `UpdateModelMixin`: le relazioni lette prima della modifica non valgono più.
+            locked._prefetched_objects_cache = {}
+        return Response(serializer.data)
+
     def destroy(self, request, *args, **kwargs):
         target = self.get_object()
-        if is_self(request.user, target):
-            raise PermissionDenied(_("You cannot delete your own account."))
-        if not can_manage(request.user, target):
-            raise PermissionDenied(_("Only a superuser can delete a superuser."))
-        # Riga bloccata fino all'eliminazione (D39): un accesso a metà strada non lascia una traccia orfana.
+        # Controlli e cancellazione sulla riga bloccata (D39): senza, lo staff eliminerebbe un utente
+        # promosso a superuser dopo la lettura, e un accesso a metà strada lascerebbe una traccia orfana.
         with transaction.atomic():
-            locked = get_user_model()._default_manager.select_for_update().get(pk=target.pk)
+            locked = self.lock_object(target)
+            if is_self(request.user, locked):
+                raise PermissionDenied(_("You cannot delete your own account."))
+            if not can_manage(request.user, locked):
+                raise PermissionDenied(_("Only a superuser can delete a superuser."))
             if has_traces(locked, ignore=self.traces_ignore):
                 raise UserHasTraces()
             self.perform_destroy(locked)
@@ -209,13 +262,15 @@ class UserManageViewSetBase(ManageViewSet):
     @action(detail=True, methods=["post"], url_path="mfa-reset")
     def mfa_reset(self, request, *args, **kwargs):
         """Staff unlock (AU02): remove app, passkeys and backup codes of a user who lost them."""
-        target = self.get_object()
-        if not can_manage(request.user, target):
-            raise PermissionDenied(_("Only a superuser can change a superuser."))
-        if is_self(request.user, target):
-            raise PermissionDenied(_("You cannot reset your own second factor."))
-        # Sblocco e riga del log insieme (L01, D39): se il log fallisce, i metodi restano.
+        found = self.get_object()
+        # Gerarchia sulla riga bloccata (D39), poi sblocco e riga del log insieme (L01): se il log
+        # fallisce, i metodi restano; un utente promosso nel frattempo non si sblocca.
         with transaction.atomic():
+            target = self.lock_object(found)
+            if not can_manage(request.user, target):
+                raise PermissionDenied(_("Only a superuser can change a superuser."))
+            if is_self(request.user, target):
+                raise PermissionDenied(_("You cannot reset your own second factor."))
             removed = mfa.remove_all(target)
             signals.mfa_reset.send(type(self), request=request, actor=request.user, user=target, removed=removed)
         return Response(status=status.HTTP_204_NO_CONTENT)

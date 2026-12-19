@@ -142,6 +142,43 @@ class UpdateTests(UsersApiTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn(LOGIN, response.json())
 
+    def patch_spying_on_save(self, body):
+        """PATCH `body` on the plain user and return the `update_fields` of each save of that user."""
+        model = get_user_model()
+        original = model.save
+        with mock.patch.object(model, "save", autospec=True, side_effect=original) as save:
+            response = self.as_user(self.staff).patch(self.detail(self.plain), body, format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+        return [call.kwargs.get("update_fields") for call in save.call_args_list if call.args[0].pk == self.plain.pk]
+
+    def test_the_edit_saves_only_the_fields_of_the_body(self):
+        for body in ({"is_active": False}, {"email": "nuova@example.it"}):
+            with self.subTest(body=body):
+                saved = self.patch_spying_on_save(body)
+                self.assertEqual(len(saved), 1, saved)
+                self.assertIsNotNone(saved[0], "the edit saved every field of the row")
+                self.assertEqual(set(saved[0]), set(body))
+                self.plain.refresh_from_db()
+                self.assertEqual(self.plain.email, body.get("email", self.plain.email))
+
+    def test_a_field_changed_meanwhile_is_not_written_back(self):
+        model = get_user_model()
+        original = UserViewSet.get_object
+
+        def read_then_change(view):
+            user = original(view)
+            # Un altro processo cambia la riga fra la lettura e il salvataggio.
+            model.objects.filter(pk=user.pk).update(is_staff=True, email="changed@example.it")
+            return user
+
+        with mock.patch.object(UserViewSet, "get_object", autospec=True, side_effect=read_then_change):
+            response = self.as_user(self.staff).patch(self.detail(self.plain), {"is_active": False}, format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.plain.refresh_from_db()
+        self.assertFalse(self.plain.is_active)
+        self.assertTrue(self.plain.is_staff, "the edit wrote back the old value of a field it did not change")
+        self.assertEqual(self.plain.email, "changed@example.it")
+
 
 @username_login_only
 class UsernameCaseTests(UsersApiTestCase):
