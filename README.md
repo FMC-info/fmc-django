@@ -192,7 +192,9 @@ Le traduzioni italiane dei testi di `fmc_django.common` stanno nel catalogo di `
 
 | fmc-django | Python | Django | Django REST framework |
 |---|---|---|---|
-| 0.x | 3.13 - 3.14 | 6.0 | 3.17 - 3.18 (dalla 0.3.4) |
+| 0.x | 3.13 - 3.14 | 6.0 - 6.1 (6.1 dalla 0.7.1) | 3.17 - 3.18 (dalla 0.3.4) |
+
+Con Django 6.1 la posta si configura ancora con le impostazioni `EMAIL_*`, non con `MAILERS`: con `MAILERS` la posta applicativa (`app_mail()`) si ferma con un errore (vedi `docs/lavori-futuri.md`).
 
 Extra facoltativi (dalla 0.6.0), provati nella CI alla versione minima e alla massima: `exports` con openpyxl 3.1 e reportlab 4.5 - 5.x, `images` con pillow 13.
 

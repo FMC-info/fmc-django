@@ -42,6 +42,12 @@ jobs:
             openpyxl: "3.1.*"
             reportlab: "5.*"
             pillow: "13.*"
+          - python: "3.14"
+            django: "6.1.*"
+            drf: "3.18.*"
+            openpyxl: "3.1.*"
+            reportlab: "5.*"
+            pillow: "13.*"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -66,6 +72,10 @@ jobs:
   # tests (skipped on SQLite) run here.
   test-postgres:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        django: ["6.0.*", "6.1.*"]
     services:
       postgres:
         image: postgres:17
@@ -87,7 +97,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
-      - run: pip install ".[exports,images]" "psycopg[binary]>=3.2"
+      - run: pip install ".[exports,images]" "Django==${{ matrix.django }}" "psycopg[binary]>=3.2"
       - name: Tests with the email login
         run: python runtests.py
         env:
