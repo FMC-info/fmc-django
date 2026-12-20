@@ -34,8 +34,10 @@ LOWER = "abcdefghijkmnpqrstuvwxyz"
 UPPER = "ABCDEFGHJKLMNPQRSTUVWXYZ"
 DIGITS = "23456789"
 ALPHABET = LOWER + UPPER + DIGITS
-# Quattro gruppi di quattro separati da "-": 16 caratteri casuali, circa 90 bit.
+# Quattro gruppi di quattro: 16 caratteri casuali, circa 90 bit.
 GROUPS, GROUP_LENGTH = 4, 4
+# D23: one of the characters of SpecialCharactersPasswordValidator ("-" is not), easy to dictate.
+SEPARATOR = "."
 ATTEMPTS = 20
 
 NOT_STAFF = _("Only the staff can give a temporary password.")
@@ -51,14 +53,16 @@ def generate_temporary_password(user=None):
         chars = [secrets.choice(LOWER), secrets.choice(UPPER), secrets.choice(DIGITS)]
         chars += [secrets.choice(ALPHABET) for _ in range(GROUPS * GROUP_LENGTH - len(chars))]
         rng.shuffle(chars)
-        password = "-".join("".join(chars[i : i + GROUP_LENGTH]) for i in range(0, len(chars), GROUP_LENGTH))
+        password = SEPARATOR.join("".join(chars[i : i + GROUP_LENGTH]) for i in range(0, len(chars), GROUP_LENGTH))
         try:
             validate_password(password, user)
-        except ValidationError:
+        except ValidationError as exc:
+            reasons = " ".join(exc.messages)
             continue
         return password
     raise ImproperlyConfigured(
-        "AUTH_PASSWORD_VALIDATORS refuse every temporary password (16 letters and digits in 4 groups)."
+        f"AUTH_PASSWORD_VALIDATORS refused every temporary password in {ATTEMPTS} attempts (16 letters and "
+        f'digits in 4 groups separated by "{SEPARATOR}"). Last refusal: {reasons}'
     )
 
 

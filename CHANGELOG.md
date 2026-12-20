@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.2 (2026-12-20)
+- Correzione: `generate_temporary_password()` separa i quattro gruppi con «.» invece di «-», che `SpecialCharactersPasswordValidator` non conta come carattere speciale. Con quel validatore in `AUTH_PASSWORD_VALIDATORS` (D23) la 0.7.0 e la 0.7.1 non generavano mai la password provvisoria: creazione di un utente e `reset-password` finivano in `ImproperlyConfigured` (500). Ogni password generata passa da `validate_password` con i validatori del progetto e, se è rifiutata, se ne genera un'altra (20 tentativi); l'errore finale dice ora quale regola la rifiuta.
+- Test: il progetto di prova ha in `AUTH_PASSWORD_VALIDATORS` i validatori di Django e i quattro del pacchetto, così ogni prova che dà una password provvisoria li incontra. Prima non ne aveva nessuno.
+- **Da cambiare nei progetti che montano `UserManageViewSetBase`**: eliminazione e `reset-password` chiedono nel corpo `current_password`, la password di chi agisce (400 sul campo), con il limite `password_change`. La pagina Utenti di `@fmc/ui` 0.7.0 non la manda: serve `@fmc/ui` 0.7.1.
+- `reset-password` di un utente con l'email manda il segnale `password_changed`, dopo il commit, con `by_staff=True` e mai la password: chi lo collega già all'email di conferma avvisa l'utente senza altro codice. Non parte alla creazione né per chi non ha l'email.
+- Nuovo `fmc_django.auth.serializers.CurrentPasswordSerializer`. Nessuna migrazione.
+
 ## 0.7.1 (2026-12-19)
 - Dipendenze: Django ammesso fino alla 6.1 (`Django>=6.0,<6.2`). La CI prova la 6.0.0, l'ultima 6.0 e l'ultima 6.1 su SQLite, l'ultima 6.0 e l'ultima 6.1 su PostgreSQL 17. Nessuna modifica al codice del pacchetto, nessuna migrazione.
 - Da sapere per i progetti che passano a Django 6.1: la posta resta configurata con `EMAIL_*`. Con `MAILERS` la posta applicativa (`app_mail()`) si ferma con un `RuntimeError`; con `EMAIL_*` funziona e Django scrive solo avvisi di deprecazione (`RemovedInDjango2028Warning`).

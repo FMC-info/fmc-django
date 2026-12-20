@@ -9,22 +9,26 @@ from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.test import TestCase
+from django.db import connection
+from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from fmc_django.auth import passwords, signals
 from fmc_django.auth.models import BackupCode, PasswordChangeRequired
+from fmc_django.auth.throttling import PasswordChangeThrottle
 from fmc_django.auth.users import has_traces
 from fmc_django.system.log.models import Log
 from tests.models import Document, Folder
 
 from .modes import EMAIL_LOGIN, LOGIN, username_login_only
-from .test_temporary_password import make_user, stored_texts
+from .test_temporary_password import NEW_PASSWORD, PASSWORD, make_user, stored_texts
 from .test_views import Recorder
 from .users_api import UserViewSet
 
 URL = "/api/manage/accounts/users/"
+# The password of the staff who acts (every user of `make_user` has the same one).
+OWN = {"current_password": PASSWORD}
 
 
 def new_user_data(name, **extra):
@@ -219,7 +223,7 @@ class DeletionTests(UsersApiTestCase):
         passwords.set_temporary_password(user)
         BackupCode.objects.create(user=user, code_hash="0" * 64)
         self.assertFalse(has_traces(user))
-        response = self.as_user(self.staff).delete(self.detail(user))
+        response = self.as_user(self.staff).delete(self.detail(user), OWN, format="json")
         self.assertEqual(response.status_code, 204)
         self.assertFalse(get_user_model().objects.filter(pk=user.pk).exists())
 
@@ -236,16 +240,17 @@ class DeletionTests(UsersApiTestCase):
         for user in (logged, author, owner):
             with self.subTest(user=user.get_username()):
                 self.assertTrue(has_traces(user))
-                response = self.as_user(self.staff).delete(self.detail(user))
+                response = self.as_user(self.staff).delete(self.detail(user), OWN, format="json")
                 self.assertEqual(response.status_code, 409)
                 self.assertEqual(response.json()["code"], "user_has_traces")
                 self.assertIn("deactivate", response.json()["detail"])
                 self.assertTrue(get_user_model().objects.filter(pk=user.pk).exists())
 
     def test_hierarchy(self):
-        self.assertEqual(self.as_user(self.staff).delete(self.detail(self.root)).status_code, 403)
-        self.assertEqual(self.as_user(self.staff).delete(self.detail(self.staff)).status_code, 403)
-        self.assertEqual(self.as_user(self.root).delete(self.detail(self.root)).status_code, 403)
+        for actor, target in ((self.staff, self.root), (self.staff, self.staff), (self.root, self.root)):
+            with self.subTest(actor=actor.pk, target=target.pk):
+                response = self.as_user(actor).delete(self.detail(target), OWN, format="json")
+                self.assertEqual(response.status_code, 403)
 
 
 class ResetPasswordTests(UsersApiTestCase):
@@ -256,10 +261,10 @@ class ResetPasswordTests(UsersApiTestCase):
         target = make_user("mario", email="m@example.it")
         recorder = Recorder(self, signals.temporary_password_issued)
         api = self.as_user(self.staff)
-        first = api.post(self.url(target), {}, format="json")
+        first = api.post(self.url(target), OWN, format="json")
         self.assertEqual(first.status_code, 409)
         self.assertNotIn("temporary_password", first.json())
-        confirmed = api.post(self.url(target), {"confirm": True}, format="json")
+        confirmed = api.post(self.url(target), {"confirm": True, **OWN}, format="json")
         self.assertEqual(confirmed.status_code, 200)
         self.assertIn("no-store", confirmed["Cache-Control"])
         target.refresh_from_db()
@@ -270,16 +275,130 @@ class ResetPasswordTests(UsersApiTestCase):
     @username_login_only
     def test_a_user_without_email_gets_it_at_once(self):
         target = make_user("luigi")
-        response = self.as_user(self.staff).post(self.url(target), {}, format="json")
+        response = self.as_user(self.staff).post(self.url(target), OWN, format="json")
         self.assertEqual(response.status_code, 200)
         self.assertTrue(PasswordChangeRequired.objects.filter(user=target).exists())
 
     def test_hierarchy(self):
         other_root = make_user("other", is_staff=True, is_superuser=True)
-        self.assertEqual(self.as_user(self.staff).post(self.url(self.root), {"confirm": True}).status_code, 403)
-        self.assertEqual(self.as_user(self.staff).post(self.url(self.staff), {"confirm": True}).status_code, 403)
-        self.assertEqual(self.as_user(self.root).post(self.url(self.root), {"confirm": True}).status_code, 403)
-        self.assertEqual(self.as_user(self.root).post(self.url(other_root), {"confirm": True}).status_code, 200)
+        body = {"confirm": True, **OWN}
+        self.assertEqual(self.as_user(self.staff).post(self.url(self.root), body).status_code, 403)
+        self.assertEqual(self.as_user(self.staff).post(self.url(self.staff), body).status_code, 403)
+        self.assertEqual(self.as_user(self.root).post(self.url(self.root), body).status_code, 403)
+        self.assertEqual(self.as_user(self.root).post(self.url(other_root), body).status_code, 200)
+
+
+class OwnPasswordTests(UsersApiTestCase):
+    """Deletion and temporary password ask the password of the staff who acts: a stolen session is not enough."""
+
+    def setUp(self):
+        super().setUp()
+        self.target = make_user("mario", email="m@example.it")
+        self.reset = f"{self.detail(self.target)}reset-password/"
+
+    def assert_nothing_changed(self):
+        self.assertTrue(get_user_model().objects.get(pk=self.target.pk).check_password(PASSWORD))
+        self.assertFalse(PasswordChangeRequired.objects.filter(user=self.target).exists())
+
+    def test_without_the_right_password_nothing_happens(self):
+        api = self.as_user(self.staff)
+        issued = Recorder(self, signals.temporary_password_issued)
+        notice = Recorder(self, signals.password_changed)
+        for body in ({}, {"current_password": ""}, {"current_password": NEW_PASSWORD}):
+            with self.subTest(body=body):
+                deletion = api.delete(self.detail(self.target), body, format="json")
+                reset = api.post(self.reset, {"confirm": True, **body}, format="json")
+                for response in (deletion, reset):
+                    self.assertEqual(response.status_code, 400, response.content)
+                    self.assertEqual(list(response.json()), ["current_password"])
+                self.assert_nothing_changed()
+        self.assertEqual((issued.calls, notice.calls), ([], []))
+
+    def test_the_password_is_the_one_of_who_acts_not_of_the_target(self):
+        self.target.set_password(NEW_PASSWORD)
+        self.target.save()
+        api = self.as_user(self.staff)
+        body = {"current_password": NEW_PASSWORD, "confirm": True}
+        self.assertEqual(api.delete(self.detail(self.target), body, format="json").status_code, 400)
+        self.assertEqual(api.post(self.reset, body, format="json").status_code, 400)
+
+    def test_the_last_resort_is_asked_only_after_the_password(self):
+        api = self.as_user(self.staff)
+        self.assertEqual(api.post(self.reset, {}, format="json").status_code, 400)
+        response = api.post(self.reset, {"current_password": PASSWORD}, format="json")
+        self.assertEqual(response.status_code, 409)
+        self.assert_nothing_changed()
+
+    def test_the_attempts_are_limited_per_staff_member(self):
+        with mock.patch.object(PasswordChangeThrottle, "THROTTLE_RATES", {"password_change": "2/min"}):
+            api = self.as_user(self.staff)
+            wrong = {"current_password": NEW_PASSWORD}
+            self.assertEqual(api.delete(self.detail(self.target), wrong, format="json").status_code, 400)
+            self.assertEqual(api.post(self.reset, wrong, format="json").status_code, 400)
+            # One counter for both, so even the right password waits.
+            right = {"current_password": PASSWORD, "confirm": True}
+            self.assertEqual(api.delete(self.detail(self.target), right, format="json").status_code, 429)
+            self.assertEqual(api.post(self.reset, right, format="json").status_code, 429)
+            self.assertEqual(api.get(URL).status_code, 200)
+            self.assertEqual(self.as_user(self.root).post(self.reset, right, format="json").status_code, 200)
+
+
+class ResetNoticeTests(TransactionTestCase):
+    """A user with an email is told that the staff reset the password: `password_changed`, never with the password."""
+
+    def setUp(self):
+        cache.clear()
+        self.api = APIClient()
+        self.api.force_authenticate(make_user("staff", is_staff=True))
+
+    def reset(self, target):
+        body = {"confirm": True, "current_password": PASSWORD}
+        return self.api.post(f"{URL}{target.pk}/reset-password/", body, format="json")
+
+    def connect(self, receiver):
+        signals.password_changed.connect(receiver)
+        self.addCleanup(signals.password_changed.disconnect, receiver)
+
+    def test_sent_after_the_commit_without_the_password(self):
+        target, in_transaction = make_user("mario", email="m@example.it"), []
+
+        def receive(sender, **kwargs):
+            in_transaction.append(connection.in_atomic_block)
+
+        self.connect(receive)
+        recorder = Recorder(self, signals.password_changed)
+        response = self.reset(target)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(in_transaction, [False])
+        call = recorder.calls[0]
+        self.assertEqual(call["user"], target)
+        self.assertIs(call["by_staff"], True)
+        self.assertEqual(call["protocol"], "http")
+        self.assertIn("lang", call)
+        self.assertNotIn(response.json()["temporary_password"], repr(call))
+
+    def test_a_failing_mail_does_not_undo_the_reset(self):
+        target = make_user("mario", email="m@example.it")
+
+        def fail(sender, **kwargs):
+            raise RuntimeError("mail down")
+
+        self.connect(fail)
+        response = self.reset(target)
+        self.assertEqual(response.status_code, 200)
+        stored = get_user_model().objects.get(pk=target.pk)
+        self.assertTrue(stored.check_password(response.json()["temporary_password"]))
+
+    @username_login_only
+    def test_no_notice_without_an_email(self):
+        recorder = Recorder(self, signals.password_changed)
+        self.assertEqual(self.reset(make_user("luigi")).status_code, 200)
+        self.assertEqual(recorder.calls, [])
+
+    def test_no_notice_for_a_new_user(self):
+        recorder = Recorder(self, signals.password_changed)
+        self.assertEqual(self.api.post(URL, new_user_data("nuovo"), format="json").status_code, 201)
+        self.assertEqual(recorder.calls, [])
 
 
 class MfaResetTests(UsersApiTestCase):

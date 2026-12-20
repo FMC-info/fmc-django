@@ -16,7 +16,10 @@ Cosa fa la base:
 - eliminazione solo di chi non ha lasciato tracce (`has_traces`), altrimenti 409 `user_has_traces` che
   propone di disattivarlo;
 - `reset-password`: password provvisoria (409 `confirm_required` per chi ha l'email, finché non arriva
-  `confirm: true`); `mfa-reset`: sblocco della doppia chiave.
+  `confirm: true`; poi l'avviso a quell'email, senza la password, dal segnale `password_changed`);
+- eliminazione e `reset-password` chiedono in `current_password` la password di chi agisce (400 sul campo),
+  con il limite per utente del cambio password (`password_change`);
+- `mfa-reset`: sblocco della doppia chiave.
 Il log lo scrive il progetto: le modifiche dal suo tracciamento del modello, il reset e lo sblocco dai
 segnali `temporary_password_issued` e `mfa_reset`, nella stessa transazione.
 """
@@ -39,6 +42,9 @@ from .hierarchy import can_grant_superuser, can_manage, is_self
 from .login_field import login_field
 from .models import BackupCode, PasswordChangeRequired, TotpDevice, WebAuthnCredential
 from .passwords import issue_temporary_password, set_temporary_password
+from .serializers import CurrentPasswordSerializer
+from .throttling import PasswordChangeThrottle
+from .views import email_context
 
 # Righe che non sono tracce: doppia chiave e cambio obbligato si cancellano con l'utente.
 PACKAGE_MODELS = (TotpDevice, BackupCode, WebAuthnCredential, PasswordChangeRequired)
@@ -236,8 +242,20 @@ class UserManageViewSetBase(ManageViewSet):
             locked._prefetched_objects_cache = {}
         return Response(serializer.data)
 
+    def get_throttles(self):
+        # D22: the actions that ask the password count like the password change, per staff member.
+        if self.action in ("destroy", "reset_password"):
+            return [*super().get_throttles(), PasswordChangeThrottle()]
+        return super().get_throttles()
+
+    def check_own_password(self, request):
+        """400 on `current_password` without the password of the staff who acts: a stolen session is not enough."""
+        CurrentPasswordSerializer(data=request.data, context={"request": request}).is_valid(raise_exception=True)
+
     def destroy(self, request, *args, **kwargs):
         target = self.get_object()
+        # Before the lock: the hash of the password is slow and must not keep the row of the user locked (D39).
+        self.check_own_password(request)
         # Controlli e cancellazione sulla riga bloccata (D39): senza, lo staff eliminerebbe un utente
         # promosso a superuser dopo la lettura, e un accesso a metà strada lascerebbe una traccia orfana.
         with transaction.atomic():
@@ -255,6 +273,7 @@ class UserManageViewSetBase(ManageViewSet):
     def reset_password(self, request, *args, **kwargs):
         """Temporary password, shown once: 409 `confirm_required` for a user with an email without `confirm`."""
         found = self.get_object()
+        self.check_own_password(request)
         body = ConfirmSerializer(data=request.data)
         body.is_valid(raise_exception=True)
         # Come `mfa_reset`: riga bloccata dal queryset del progetto (404 se è sparita o non è più fra quelli che
@@ -264,6 +283,9 @@ class UserManageViewSetBase(ManageViewSet):
             password = issue_temporary_password(
                 request.user, target, confirmed=body.validated_data["confirm"], request=request
             )
+        # After the commit, as the other password changes: a mail error does not undo the reset.
+        if getattr(target, type(target).get_email_field_name(), None):
+            signals.password_changed.send_robust(type(self), user=target, by_staff=True, **email_context(request))
         return without_cache(Response({"temporary_password": password}))
 
     @action(detail=True, methods=["post"], url_path="mfa-reset")

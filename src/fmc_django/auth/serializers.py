@@ -87,16 +87,21 @@ def check_new_password(value, user):
     return value
 
 
-class SetPasswordSerializer(serializers.Serializer):
-    """Password change of the logged user: current password + new one."""
+class CurrentPasswordSerializer(serializers.Serializer):
+    """The password of who makes the request, asked before an action a stolen session must not do."""
 
     current_password = serializers.CharField(write_only=True, trim_whitespace=False)
-    new_password = serializers.CharField(write_only=True, trim_whitespace=False)
 
     def validate_current_password(self, value):
         if not self.context["request"].user.check_password(value):
             raise serializers.ValidationError(_("Invalid password."))
         return value
+
+
+class SetPasswordSerializer(CurrentPasswordSerializer):
+    """Password change of the logged user: current password + new one."""
+
+    new_password = serializers.CharField(write_only=True, trim_whitespace=False)
 
     def validate_new_password(self, value):
         return check_new_password(value, self.context["request"].user)

@@ -70,5 +70,16 @@ MIDDLEWARE = [
 ]
 AUTHENTICATION_BACKENDS = ["fmc_django.auth.backends.ModelBackend"]
 CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+# D23: the validators of the projects; without them 0.7.0 and 0.7.1 never gave a temporary password.
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator", "OPTIONS": {"min_length": 12}},
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+    {"NAME": "fmc_django.common.validators.SpecialCharactersPasswordValidator"},
+    {"NAME": "fmc_django.common.validators.UppercasePasswordValidator"},
+    {"NAME": "fmc_django.common.validators.LowercasePasswordValidator"},
+    {"NAME": "fmc_django.common.validators.NumericPasswordValidator"},
+]
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"

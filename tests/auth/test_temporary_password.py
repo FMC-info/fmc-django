@@ -8,13 +8,16 @@ route except those of the list.
 
 from datetime import timedelta
 from types import SimpleNamespace
+from unittest import mock
 
 from django.apps import apps
+from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model
 from django.contrib.auth import views as django_auth_views
+from django.contrib.auth.password_validation import validate_password
 from django.core.cache import cache
 from django.core.checks import run_checks
-from django.core.exceptions import ImproperlyConfigured
+from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.db import models
 from django.test import Client, TestCase, override_settings
 from django.urls import NoReverseMatch, URLResolver, get_resolver, resolve, reverse
@@ -32,6 +35,7 @@ from fmc_django.auth.middleware import (
 )
 from fmc_django.auth.models import PasswordChangeRequired
 from fmc_django.auth.views import SetPasswordView
+from fmc_django.common import validators
 from fmc_django.common.exceptions import ConfirmationRequired
 from tests.urls import urlpatterns as test_urlpatterns
 
@@ -40,15 +44,6 @@ from .test_views import Recorder
 
 PASSWORD = "x-long-password-1"
 NEW_PASSWORD = "Another-long-Password-2!"
-DJANGO_VALIDATORS = [
-    {"NAME": f"django.contrib.auth.password_validation.{name}"}
-    for name in (
-        "UserAttributeSimilarityValidator",
-        "MinimumLengthValidator",
-        "CommonPasswordValidator",
-        "NumericPasswordValidator",
-    )
-]
 MIDDLEWARE = "fmc_django.auth.middleware.PasswordChangeRequiredMiddleware"
 AUTHENTICATION = "django.contrib.auth.middleware.AuthenticationMiddleware"
 PACKAGE_BACKEND = "fmc_django.auth.backends.ModelBackend"
@@ -87,7 +82,16 @@ def stored_texts():
 
 
 class GenerationTests(TestCase):
-    @override_settings(AUTH_PASSWORD_VALIDATORS=DJANGO_VALIDATORS)
+    def test_the_tests_use_every_password_validator_of_the_package(self):
+        # D23: the defect of 0.7.0 and 0.7.1 passed because no test had these validators.
+        package = {
+            f"{validators.__name__}.{name}"
+            for name, value in vars(validators).items()
+            if isinstance(value, type) and name.endswith("PasswordValidator")
+        }
+        self.assertEqual(len(package), 4)
+        self.assertLessEqual(package, {row["NAME"] for row in settings.AUTH_PASSWORD_VALIDATORS})
+
     def test_random_and_accepted_by_the_validators(self):
         user = make_user("mario")
         generated = {passwords.generate_temporary_password(user) for _ in range(50)}
@@ -97,15 +101,38 @@ class GenerationTests(TestCase):
             self.assertTrue(any(c.islower() for c in password))
             self.assertTrue(any(c.isupper() for c in password))
             self.assertTrue(any(c.isdigit() for c in password))
+            validate_password(password, user)
+
+    def test_accepted_at_the_first_attempt(self):
+        user = make_user("mario")
+        with mock.patch.object(passwords, "ATTEMPTS", 1):
+            for _ in range(50):
+                validate_password(passwords.generate_temporary_password(user), user)
+
+    def test_a_refused_password_is_generated_again(self):
+        user, seen = make_user("mario"), []
+
+        def refuse_the_first_two(password, checked_user):
+            seen.append((password, checked_user))
+            if len(seen) < 3:
+                raise ValidationError("No.")
+
+        with mock.patch.object(passwords, "validate_password", side_effect=refuse_the_first_two):
+            password = passwords.generate_temporary_password(user)
+        self.assertEqual(len({given for given, _ in seen}), 3)
+        self.assertEqual(seen[-1], (password, user))
 
     @override_settings(
         AUTH_PASSWORD_VALIDATORS=[
             {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator", "OPTIONS": {"min_length": 60}}
         ]
     )
-    def test_validators_that_refuse_every_password_are_a_configuration_error(self):
-        with self.assertRaises(ImproperlyConfigured):
+    def test_validators_that_refuse_every_password_are_a_clear_configuration_error(self):
+        with self.assertRaises(ImproperlyConfigured) as caught:
             passwords.generate_temporary_password()
+        # How many attempts and which rule refuses, so the settings can be fixed.
+        self.assertIn(f"{passwords.ATTEMPTS} attempts", str(caught.exception))
+        self.assertIn("at least 60 characters", str(caught.exception))
 
 
 class HierarchyTests(TestCase):
@@ -271,10 +298,11 @@ class FlowTests(TestCase):
 
     def test_without_the_block_the_same_password_is_still_accepted(self):
         # Come nella 0.6.0: il rifiuto della stessa password vale solo per la password provvisoria.
+        self.target.set_password(NEW_PASSWORD)
+        self.target.save()
         self.client.force_login(self.target)
-        response = self.client.post(
-            "/api/auth/users/set_password/", {"current_password": PASSWORD, "new_password": PASSWORD}, format="json"
-        )
+        body = {"current_password": NEW_PASSWORD, "new_password": NEW_PASSWORD}
+        response = self.client.post("/api/auth/users/set_password/", body, format="json")
         self.assertEqual(response.status_code, 204)
 
     def test_the_temporary_password_expires(self):

@@ -309,6 +309,9 @@ class LockedRowTestCase(TestCase):
     def url(self, prefix, user, suffix=""):
         return f"/lock/{prefix}/{user.pk}/{suffix}"
 
+    def delete(self, prefix, user):
+        return self.api.delete(self.url(prefix, user), {"current_password": PASSWORD}, format="json")
+
     def groups_of(self, user, count):
         user.groups.add(*[Group.objects.create(name=f"group-{user.pk}-{number}") for number in range(count)])
 
@@ -331,7 +334,7 @@ class LockWithAnAggregateTests(LockedRowTestCase):
     def test_a_user_without_traces_is_deleted(self):
         target = make_user("target")
         self.groups_of(target, 1)
-        response = self.api.delete(self.url("counted", target))
+        response = self.delete("counted", target)
         self.assertEqual(response.status_code, 204, getattr(response, "content", b""))
         self.assertFalse(User.objects.filter(pk=target.pk).exists())
 
@@ -364,7 +367,7 @@ class LockWithAnAggregateTests(LockedRowTestCase):
                     if operation == "patch":
                         self.api.patch(self.url("counted", target), {"is_active": False}, format="json")
                     elif operation == "delete":
-                        self.api.delete(self.url("counted", target))
+                        self.delete("counted", target)
                     else:
                         self.api.post(self.url("counted", target, "mfa-reset/"))
                 self.assertTrue(calls, "the row is not locked")
@@ -381,7 +384,7 @@ class LockOnAUserOutOfTheQuerysetTests(LockedRowTestCase):
 
     def test_a_user_deactivated_after_the_read_is_not_deleted(self):
         target = make_user("target")
-        response = self.api.delete(self.url("deactivated", target))
+        response = self.delete("deactivated", target)
         self.assertEqual(response.status_code, 404, getattr(response, "content", b""))
         self.assertTrue(User.objects.filter(pk=target.pk).exists())
 
@@ -399,7 +402,7 @@ class LockOnAUserOutOfTheQuerysetTests(LockedRowTestCase):
                 if operation == "patch":
                     response = self.api.patch(self.url("deleted", target), {"email": "moved@example.it"}, format="json")
                 elif operation == "delete":
-                    response = self.api.delete(self.url("deleted", target))
+                    response = self.delete("deleted", target)
                 else:
                     response = self.api.post(self.url("deleted", target, "mfa-reset/"))
                 self.assertEqual(response.status_code, 404, getattr(response, "content", b""))
@@ -418,7 +421,8 @@ class LockOnTheTemporaryPasswordTests(LockedRowTestCase):
         self.issued.append(kwargs["user"].pk)
 
     def reset(self, prefix, target):
-        return self.api.post(self.url(prefix, target, "reset-password/"), {"confirm": True}, format="json")
+        body = {"confirm": True, "current_password": PASSWORD}
+        return self.api.post(self.url(prefix, target, "reset-password/"), body, format="json")
 
     def test_a_user_deactivated_after_the_read_gets_no_temporary_password(self):
         target = make_user("target")

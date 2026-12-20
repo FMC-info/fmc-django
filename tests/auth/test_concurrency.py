@@ -250,7 +250,7 @@ class DeletionAgainstATraceTests(TransactionTestCase):
         def delete():
             api = APIClient()
             api.force_authenticate(self.staff)
-            return api.delete(f"{URL}{self.target.pk}/")
+            return api.delete(f"{URL}{self.target.pk}/", {"current_password": PASSWORD}, format="json")
 
         def trace():
             checked.wait(timeout=JOIN)

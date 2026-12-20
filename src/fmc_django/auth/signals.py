@@ -23,7 +23,8 @@ Argomenti:
 - `password_changed_log`: `user`; per il log del cambio o del reset della password. Parte con
   `send()` dentro la transazione del cambio (L01): se il receiver fallisce, la password non cambia;
 - `password_changed`: `user`, `lang`, `protocol`; per l'email di conferma. Parte dopo il commit,
-  con `send_robust()`: un errore della posta non annulla il cambio. Il log non va collegato qui;
+  con `send_robust()`: un errore della posta non annulla il cambio. Il log non va collegato qui. Con
+  `by_staff=True` la password l'ha reimpostata lo staff, a un utente che ha l'email: mai la password;
 - `temporary_password_issued`: `request` (None fuori da una richiesta), `actor` (lo staff), `user`,
   `with_email` (True: l'utente ha l'email e lo staff ha confermato); per il log. Parte con `send()`
   dentro la transazione (L01): se il receiver fallisce, la password non cambia. Non porta mai la

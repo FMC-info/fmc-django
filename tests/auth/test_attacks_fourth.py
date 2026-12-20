@@ -816,12 +816,13 @@ class LockObjectTests(SessionTestCase):
     def writes(self, url):
         client = APIClient(raise_request_exception=False)
         self.assertEqual(login(client, self.staff, PASSWORD).status_code, 204)
+        own = {"current_password": PASSWORD}
         return {
             "patch": client.patch(url, {"is_active": True}, format="json"),
             "put": client.put(url, {LOGIN: "other@example.it", "email": "other@example.it"}, format="json"),
             "mfa-reset": client.post(f"{url}mfa-reset/"),
-            "reset-password": client.post(f"{url}reset-password/", {"confirm": True}, format="json"),
-            "delete": client.delete(url),
+            "reset-password": client.post(f"{url}reset-password/", {"confirm": True, **own}, format="json"),
+            "delete": client.delete(url, own, format="json"),
         }
 
     def test_a_user_out_of_the_queryset_looks_like_one_that_does_not_exist(self):
@@ -846,13 +847,14 @@ class LockObjectTests(SessionTestCase):
         self.assertEqual(self.other.patch(url, {"is_active": False}, format="json").status_code, 200)
         self.assertFalse(get_user_model().objects.get(pk=target.pk).is_active)
         self.assertEqual(self.other.post(f"{url}mfa-reset/").status_code, 204)
-        self.assertEqual(self.other.delete(url).status_code, 204)
+        self.assertEqual(self.other.delete(url, {"current_password": PASSWORD}, format="json").status_code, 204)
 
     def test_a_user_deleted_meanwhile_is_a_404_for_the_temporary_password_too(self):
         target = make_user("target")
         client = APIClient(raise_request_exception=False)
         self.assertEqual(login(client, self.staff, PASSWORD).status_code, 204)
-        response = client.post(f"/lock/gone/{target.pk}/reset-password/", {"confirm": True}, format="json")
+        body = {"confirm": True, "current_password": PASSWORD}
+        response = client.post(f"/lock/gone/{target.pk}/reset-password/", body, format="json")
         self.assertEqual(response.status_code, 404, response.content[:200])
 
     def test_the_queries_of_a_write(self):
@@ -902,7 +904,8 @@ class DeletionInFlightTests(TransactionTestCase):
         self.assertEqual(response.status_code, 404, response.content[:200])
 
     def test_a_deletion(self):
-        response = self.race(lambda api, user: api.delete(detail(user)))
+        own = {"current_password": PASSWORD}
+        response = self.race(lambda api, user: api.delete(detail(user), own, format="json"))
         self.assertEqual(response.status_code, 404, response.content[:200])
 
     def test_a_reset_of_the_second_factor(self):
@@ -910,9 +913,8 @@ class DeletionInFlightTests(TransactionTestCase):
         self.assertEqual(response.status_code, 404, response.content[:200])
 
     def test_a_temporary_password(self):
-        response = self.race(
-            lambda api, user: api.post(f"{detail(user)}reset-password/", {"confirm": True}, format="json")
-        )
+        body = {"confirm": True, "current_password": PASSWORD}
+        response = self.race(lambda api, user: api.post(f"{detail(user)}reset-password/", body, format="json"))
         self.assertEqual(response.status_code, 404, response.content[:200])
 
 
