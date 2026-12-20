@@ -18,6 +18,7 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
 from .login_field import email_login, login_field
+from .throttling import count_wrong_password
 
 
 class LoginSerializer(serializers.Serializer):
@@ -93,7 +94,9 @@ class CurrentPasswordSerializer(serializers.Serializer):
     current_password = serializers.CharField(write_only=True, trim_whitespace=False)
 
     def validate_current_password(self, value):
-        if not self.context["request"].user.check_password(value):
+        request = self.context["request"]
+        if not request.user.check_password(value):
+            count_wrong_password(request)
             raise serializers.ValidationError(_("Invalid password."))
         return value
 

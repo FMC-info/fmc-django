@@ -259,3 +259,19 @@ class ThrottleTests(TestCase):
                 self.client.post("/api/auth/users/set_password/", data, format="json").status_code for _ in range(2)
             ]
         self.assertEqual(codes, [400, 429])
+
+    def test_only_a_wrong_password_uses_up_the_password_change_limit(self):
+        user = get_user_model().objects.create_user("b@example.it", password=PASSWORD)
+        self.client.force_authenticate(user)
+        rates = {**api_settings.DEFAULT_THROTTLE_RATES, "password_change": "1/hour"}
+
+        def change(current, new=NEW_PASSWORD):
+            body = {"new_password": new} if current is None else {"current_password": current, "new_password": new}
+            return self.client.post("/api/auth/users/set_password/", body, format="json").status_code
+
+        with mock.patch.object(PasswordChangeThrottle, "THROTTLE_RATES", rates):
+            # A refused new password and a missing current one are not guesses of the password.
+            self.assertEqual([change(PASSWORD, "short"), change(None)], [400, 400])
+            self.assertEqual(change(PASSWORD), 204)
+            self.client.force_authenticate(user)
+            self.assertEqual([change("nope-nope-nope"), change(NEW_PASSWORD, PASSWORD + "-New-3")], [400, 429])

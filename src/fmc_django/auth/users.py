@@ -18,7 +18,7 @@ Cosa fa la base:
 - `reset-password`: password provvisoria (409 `confirm_required` per chi ha l'email, finché non arriva
   `confirm: true`; poi l'avviso a quell'email, senza la password, dal segnale `password_changed`);
 - eliminazione e `reset-password` chiedono in `current_password` la password di chi agisce (400 sul campo),
-  con il limite per utente del cambio password (`password_change`);
+  con il limite per utente del cambio password (`password_change`), che conta solo le password sbagliate;
 - `mfa-reset`: sblocco della doppia chiave.
 Il log lo scrive il progetto: le modifiche dal suo tracciamento del modello, il reset e lo sblocco dai
 segnali `temporary_password_issued` e `mfa_reset`, nella stessa transazione.
@@ -43,7 +43,7 @@ from .login_field import login_field
 from .models import BackupCode, PasswordChangeRequired, TotpDevice, WebAuthnCredential
 from .passwords import issue_temporary_password, set_temporary_password
 from .serializers import CurrentPasswordSerializer
-from .throttling import PasswordChangeThrottle
+from .throttling import PasswordChangeThrottle, WrongPasswordsOnlyMixin
 from .views import email_context
 
 # Righe che non sono tracce: doppia chiave e cambio obbligato si cancellano con l'utente.
@@ -193,7 +193,7 @@ def without_cache(response):
     return response
 
 
-class UserManageViewSetBase(ManageViewSet):
+class UserManageViewSetBase(WrongPasswordsOnlyMixin, ManageViewSet):
     """`users/` of the staff: list, read, create, change, deactivate, delete without traces, reset, unlock.
 
     The project sets `queryset` and `serializer_class`; `traces_ignore` lists its models whose rows do
@@ -242,11 +242,11 @@ class UserManageViewSetBase(ManageViewSet):
             locked._prefetched_objects_cache = {}
         return Response(serializer.data)
 
-    def get_throttles(self):
-        # D22: the actions that ask the password count like the password change, per staff member.
+    def password_throttles(self):
+        # D22: the actions that ask the password count its wrong guesses like the password change, per staff member.
         if self.action in ("destroy", "reset_password"):
-            return [*super().get_throttles(), PasswordChangeThrottle()]
-        return super().get_throttles()
+            return [*super().password_throttles(), PasswordChangeThrottle()]
+        return super().password_throttles()
 
     def check_own_password(self, request):
         """400 on `current_password` without the password of the staff who acts: a stolen session is not enough."""

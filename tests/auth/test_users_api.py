@@ -342,6 +342,22 @@ class OwnPasswordTests(UsersApiTestCase):
             self.assertEqual(api.get(URL).status_code, 200)
             self.assertEqual(self.as_user(self.root).post(self.reset, right, format="json").status_code, 200)
 
+    def test_only_a_wrong_password_uses_up_the_limit(self):
+        with mock.patch.object(PasswordChangeThrottle, "THROTTLE_RATES", {"password_change": "1/min"}):
+            api = self.as_user(self.staff)
+            # The right password: the question of the last resort, resets, deletions, a refused action.
+            self.assertEqual(api.post(self.reset, OWN, format="json").status_code, 409)
+            right = {"confirm": True, **OWN}
+            self.assertEqual(api.post(self.reset, right, format="json").status_code, 200)
+            self.assertEqual(api.post(self.reset, right, format="json").status_code, 200)
+            for name in ("fresh1", "fresh2"):
+                self.assertEqual(api.delete(self.detail(make_user(name)), OWN, format="json").status_code, 204)
+            self.assertEqual(api.delete(self.detail(self.root), OWN, format="json").status_code, 403)
+            self.assertEqual(api.post(self.reset, {"confirm": True}, format="json").status_code, 400)
+            # The first wrong password takes the only slot.
+            self.assertEqual(api.post(self.reset, {"current_password": NEW_PASSWORD}, format="json").status_code, 400)
+            self.assertEqual(api.post(self.reset, right, format="json").status_code, 429)
+
 
 class ResetNoticeTests(TransactionTestCase):
     """A user with an email is told that the staff reset the password: `password_changed`, never with the password."""
