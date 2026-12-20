@@ -37,6 +37,8 @@ from .throttling import (
     PasswordResetEmailThrottle,
     PasswordResetIpThrottle,
     SequentialThrottlesMixin,
+    WrongPasswordsOnlyMixin,
+    count_wrong_password,
 )
 
 INVALID_EMAIL_LOGIN = _("Invalid email or password.")
@@ -164,7 +166,7 @@ class LogoutView(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-class SetPasswordView(APIView):
+class SetPasswordView(WrongPasswordsOnlyMixin, APIView):
     """
     POST current_password + new_password. After the change: confirmation email and logout.
     The current session is deleted; the other sessions of the user expire because the
@@ -172,7 +174,7 @@ class SetPasswordView(APIView):
     """
 
     permission_classes = [IsClient]
-    # Chi ha rubato una sessione non prova la password attuale all'infinito (D22).
+    # Chi ha rubato una sessione non prova la password attuale all'infinito (D22): contano solo quelle sbagliate.
     throttle_classes = [PasswordChangeThrottle]
 
     def post(self, request):
@@ -187,6 +189,7 @@ class SetPasswordView(APIView):
             if passwords.temporary_password_expired(user) or not user.check_password(
                 serializer.validated_data["current_password"]
             ):
+                count_wrong_password(request)
                 # Sollevata e non restituita: il gestore delle eccezioni la scrive nel log (D20).
                 raise serializers.ValidationError({"current_password": [_("Invalid password.")]})
             refuse_the_temporary_password(user, serializer.validated_data["new_password"])

@@ -460,14 +460,15 @@ class RecoveryOfTheTemporaryPasswordTests(TestCase):
     def test_the_reset_shows_the_password_once_and_nowhere_else(self):
         leaks = Leaks(self)
         reset = f"{detail(self.target)}reset-password/"
-        answers = [self.api.post(reset, {}, format="json")]
+        own = {"current_password": PASSWORD}
+        answers = [self.api.post(reset, own, format="json")]
         self.assertEqual(answers[0].status_code, 409)
-        first = self.api.post(reset, {"confirm": True}, format="json")
+        first = self.api.post(reset, {"confirm": True, **own}, format="json")
         self.assertEqual(first.status_code, 200)
         self.assert_not_cached(first)
         password = first.json()["temporary_password"]
         self.assertEqual(set(first.json()), {"temporary_password"})
-        self.assertGreaterEqual(len(password.replace("-", "")), 16)
+        self.assertGreaterEqual(len(password.replace(passwords.SEPARATOR, "")), 16)
         for header, value in first.items():
             self.assertNotIn(password, value, header)
         # Dopo la prima risposta: rilettura, elenco, dettaglio, metadati, metodi diversi.
@@ -483,7 +484,7 @@ class RecoveryOfTheTemporaryPasswordTests(TestCase):
         for response in answers[1:3]:
             self.assertEqual(response.status_code, 405)
         # La stessa richiesta ripetuta dà un'altra password e la prima smette di valere.
-        second = self.api.post(reset, {"confirm": True}, format="json")
+        second = self.api.post(reset, {"confirm": True, **own}, format="json")
         self.assertEqual(second.status_code, 200)
         again = second.json()["temporary_password"]
         self.assertNotEqual(again, password)
@@ -540,7 +541,8 @@ class RecoveryOfTheTemporaryPasswordTests(TestCase):
 
         fmc_signals.temporary_password_issued.connect(receive, weak=False)
         self.addCleanup(fmc_signals.temporary_password_issued.disconnect, receive)
-        response = self.api.post(f"{detail(self.target)}reset-password/", {"confirm": True}, format="json")
+        body = {"confirm": True, "current_password": PASSWORD}
+        response = self.api.post(f"{detail(self.target)}reset-password/", body, format="json")
         password = response.json()["temporary_password"]
         self.assertEqual(len(calls), 1)
         self.assertNotIn(password, repr(calls[0]))
@@ -570,9 +572,9 @@ class HierarchyAttackTests(TestCase):
             ("change login", "patch", detail(target), {LOGIN: other_login("renamed")}),
             ("change email", "patch", detail(target), {"email": "attacker@example.it"}),
             ("put", "put", detail(target), put_body),
-            ("reset", "post", f"{detail(target)}reset-password/", {"confirm": True}),
+            ("reset", "post", f"{detail(target)}reset-password/", {"confirm": True, "current_password": PASSWORD}),
             ("mfa reset", "post", f"{detail(target)}mfa-reset/", {}),
-            ("delete", "delete", detail(target), None),
+            ("delete", "delete", detail(target), {"current_password": PASSWORD}),
         ]
 
     def run_refused(self, actor, target, attempts, expected=403):
@@ -640,6 +642,7 @@ class HierarchyAttackTests(TestCase):
         api = session_client(self.staff)
         root_before = snapshot(self.root)
         body = {"confirm": True, "id": self.root.pk, "pk": self.root.pk, "user": self.root.pk}
+        body["current_password"] = PASSWORD
         response = api.post(f"{detail(self.plain)}reset-password/", body, format="json")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(snapshot(self.root), root_before)
@@ -650,16 +653,18 @@ class HierarchyAttackTests(TestCase):
         api = session_client(self.staff)
         for pk in ("0", "-1", "999999", "abc", f"{self.root.pk}.0", f"{self.root.pk}%20", "1;2"):
             with self.subTest(pk=pk):
-                response = api.post(f"{URL}{pk}/reset-password/", {"confirm": True}, format="json")
+                body = {"confirm": True, "current_password": PASSWORD}
+                response = api.post(f"{URL}{pk}/reset-password/", body, format="json")
                 self.assertIn(response.status_code, (400, 403, 404))
                 self.assertNotIn(b"temporary_password", response.content)
         self.assertTrue(get_user_model().objects.get(pk=self.root.pk).check_password(PASSWORD))
 
     def test_staff_against_themselves(self):
+        own = {"current_password": PASSWORD}
         attempts = [
-            ("reset", "post", f"{detail(self.staff)}reset-password/", {"confirm": True}),
+            ("reset", "post", f"{detail(self.staff)}reset-password/", {"confirm": True, **own}),
             ("mfa reset", "post", f"{detail(self.staff)}mfa-reset/", {}),
-            ("delete", "delete", detail(self.staff), None),
+            ("delete", "delete", detail(self.staff), own),
             ("deactivate", "patch", detail(self.staff), {"is_active": False}),
             ("deactivate 0", "patch", detail(self.staff), {"is_active": 0}),
             ("deactivate text", "patch", detail(self.staff), {"is_active": "off"}),
@@ -678,10 +683,11 @@ class HierarchyAttackTests(TestCase):
         )
 
     def test_a_superuser_against_themselves(self):
+        own = {"current_password": PASSWORD}
         attempts = [
-            ("reset", "post", f"{detail(self.root)}reset-password/", {"confirm": True}),
+            ("reset", "post", f"{detail(self.root)}reset-password/", {"confirm": True, **own}),
             ("mfa reset", "post", f"{detail(self.root)}mfa-reset/", {}),
-            ("delete", "delete", detail(self.root), None),
+            ("delete", "delete", detail(self.root), own),
             ("deactivate", "patch", detail(self.root), {"is_active": False}),
             ("remove superuser", "patch", detail(self.root), {"is_superuser": False}),
             ("remove superuser 0", "patch", detail(self.root), {"is_superuser": 0}),
@@ -697,7 +703,8 @@ class HierarchyAttackTests(TestCase):
 
     def test_a_superuser_on_another_superuser(self):
         api = session_client(self.root)
-        response = api.post(f"{detail(self.other_root)}reset-password/", {"confirm": True}, format="json")
+        body = {"confirm": True, "current_password": PASSWORD}
+        response = api.post(f"{detail(self.other_root)}reset-password/", body, format="json")
         self.assertEqual(response.status_code, 200)
         other = get_user_model().objects.get(pk=self.other_root.pk)
         self.assertTrue(other.check_password(response.json()["temporary_password"]))
@@ -709,7 +716,8 @@ class HierarchyAttackTests(TestCase):
         api = session_client(self.staff)
         self.assertEqual(api.patch(detail(self.other_staff), {"is_staff": False}, format="json").status_code, 403)
         self.assertTrue(get_user_model().objects.get(pk=self.other_staff.pk).is_staff)
-        response = api.post(f"{detail(self.other_staff)}reset-password/", {"confirm": True}, format="json")
+        body = {"confirm": True, "current_password": PASSWORD}
+        response = api.post(f"{detail(self.other_staff)}reset-password/", body, format="json")
         self.assertEqual(response.status_code, 200)
 
     def test_a_plain_user_and_an_anonymous_do_nothing(self):
@@ -758,7 +766,7 @@ class DeletionAttackTests(TestCase):
         self.api = session_client(self.staff)
 
     def assert_refused_with_traces(self, user):
-        response = self.api.delete(detail(user))
+        response = self.api.delete(detail(user), {"current_password": PASSWORD}, format="json")
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.json()["code"], "user_has_traces")
         self.assertTrue(get_user_model().objects.filter(pk=user.pk).exists())
@@ -784,7 +792,8 @@ class DeletionAttackTests(TestCase):
         created = self.api.post(URL, {LOGIN: other_login("fresh")}, format="json")
         self.assertEqual(created.status_code, 201)
         pk = created.json()["id"]
-        self.assertEqual(self.api.delete(f"{URL}{pk}/").status_code, 204)
+        own = {"current_password": PASSWORD}
+        self.assertEqual(self.api.delete(f"{URL}{pk}/", own, format="json").status_code, 204)
         self.assertFalse(get_user_model().objects.filter(pk=pk).exists())
         self.assertFalse(PasswordChangeRequired.objects.filter(user_id=pk).exists())
 
@@ -805,28 +814,31 @@ class ConfirmationAttackTests(TestCase):
     def test_anything_but_an_explicit_yes_is_refused(self):
         conflicts = [{}, {"confirm": False}, {"confirm": "false"}, {"confirm": 0}, {"confirm": "0"}]
         conflicts += [{"confirm": "no"}, {"confirm": "off"}, {"confirmed": True}, {"Confirm": True}]
+        own = {"current_password": PASSWORD}
         for body in conflicts:
             with self.subTest(body=body):
-                response = self.api.post(self.reset, body, format="json")
+                response = self.api.post(self.reset, {**body, **own}, format="json")
                 self.assertEqual(response.status_code, 409)
                 self.assertNotIn(b"temporary_password", response.content)
                 self.assert_untouched()
         for body in ({"confirm": ""}, {"confirm": None}, {"confirm": "maybe"}, {"confirm": []}, {"confirm": {}}):
             with self.subTest(body=body):
-                response = self.api.post(self.reset, body, format="json")
+                response = self.api.post(self.reset, {**body, **own}, format="json")
                 self.assertIn(response.status_code, (400, 409))
+                self.assertNotIn("current_password", response.json())
                 self.assert_untouched()
         # Il sì nella query string o in un header non vale: solo nel corpo.
-        self.assertEqual(self.api.post(f"{self.reset}?confirm=true", {}, format="json").status_code, 409)
-        self.assertEqual(self.api.post(self.reset, {}, format="json", HTTP_X_CONFIRM="true").status_code, 409)
-        self.assertEqual(self.api.post(self.reset, {"confirm": "false"}).status_code, 409)
+        self.assertEqual(self.api.post(f"{self.reset}?confirm=true", own, format="json").status_code, 409)
+        self.assertEqual(self.api.post(self.reset, own, format="json", HTTP_X_CONFIRM="true").status_code, 409)
+        self.assertEqual(self.api.post(self.reset, {"confirm": "false", **own}).status_code, 409)
         self.assert_untouched()
-        self.assertEqual(self.api.post(self.reset, {"confirm": True}, format="json").status_code, 200)
+        self.assertEqual(self.api.post(self.reset, {"confirm": True, **own}, format="json").status_code, 200)
 
     @username_login_only
     def test_a_user_without_email_needs_no_confirmation(self):
         luigi = make_user("luigi")
-        response = self.api.post(f"{detail(luigi)}reset-password/", {}, format="json")
+        own = {"current_password": PASSWORD}
+        response = self.api.post(f"{detail(luigi)}reset-password/", own, format="json")
         self.assertEqual(response.status_code, 200)
         self.assertTrue(get_user_model().objects.get(pk=luigi.pk).check_password(response.json()["temporary_password"]))
 
@@ -966,7 +978,8 @@ class StaffWriteWhileAPromotionIsInFlightTests(TransactionTestCase):
         return actor.result
 
     def test_the_deletion_does_not_remove_a_user_promoted_meanwhile(self):
-        response = self.race(lambda api: api.delete(detail(self.target)))
+        own = {"current_password": PASSWORD}
+        response = self.race(lambda api: api.delete(detail(self.target), own, format="json"))
         target = get_user_model().objects.filter(pk=self.target.pk).first()
         self.assertIsNotNone(target, f"a staff member deleted a superuser (answer {response.status_code})")
         self.assertTrue(target.is_superuser)

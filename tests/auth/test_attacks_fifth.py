@@ -331,6 +331,7 @@ class ResetTestCase(SessionTestCase):
         self.issued.append(kwargs["user"].pk)
 
     def reset(self, url, client=None, **body):
+        body["current_password"] = PASSWORD
         return (client or self.api).post(f"{url}reset-password/", body, format="json")
 
     def assert_untouched(self, user, before):
@@ -503,7 +504,8 @@ class ResetInFlightTests(TransactionTestCase):
         return client
 
     def resetting(self, actor, target, url=None):
-        return lambda: self.api(actor).post(f"{url or detail(target)}reset-password/", {"confirm": True}, format="json")
+        body = {"confirm": True, "current_password": PASSWORD}
+        return lambda: self.api(actor).post(f"{url or detail(target)}reset-password/", body, format="json")
 
     def run_together(self, *workers):
         for worker in workers:
@@ -622,7 +624,7 @@ class ResetInFlightTests(TransactionTestCase):
 
         def delete():
             locked.wait(JOIN)
-            return self.api(self.second).delete(detail(self.target))
+            return self.api(self.second).delete(detail(self.target), {"current_password": PASSWORD}, format="json")
 
         self.when_issued(wait)
         reset, deletion = self.run_together(

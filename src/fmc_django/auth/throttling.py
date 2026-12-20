@@ -71,12 +71,68 @@ class MfaVerifyThrottle(_IpThrottle):
     scope = "mfa_verify"
 
 
+WRONG_PASSWORD = "_fmc_wrong_password"
+
+
+def count_wrong_password(request):
+    """Mark the request: the password of who acts was wrong, so it keeps its slot of `PasswordChangeThrottle`."""
+    setattr(request, WRONG_PASSWORD, True)
+
+
 class PasswordChangeThrottle(SimpleRateThrottle):
-    """Per authenticated user: the view requires the login, so the user is always known."""
+    """Per authenticated user: the view requires the login, so the user is always known.
+
+    With `WrongPasswordsOnlyMixin` on the view only a wrong password keeps the slot, as the login of the projects.
+    """
 
     scope = "password_change"
+    taken = False
 
     def get_cache_key(self, request, view):
         if not request.user.is_authenticated:
             return None
         return self.cache_format % {"scope": self.scope, "ident": request.user.pk}
+
+    def throttle_success(self):
+        self.taken = True
+        return super().throttle_success()
+
+    def give_back(self):
+        """Remove from the history the instant this request added; the instants of the others stay."""
+        if not self.taken:
+            return
+        self.taken = False
+        # D22: like the counter of DRF this is not atomic; at worst a parallel request keeps one slot less.
+        history = self.cache.get(self.key, [])
+        if self.now not in history:
+            return
+        history.remove(self.now)
+        if history:
+            self.cache.set(self.key, history, self.duration)
+        else:
+            self.cache.delete(self.key)
+
+
+class WrongPasswordsOnlyMixin:
+    """The view counts in `PasswordChangeThrottle` only the requests with a wrong password.
+
+    The slot is taken before the answer, so the requests still running count; at the end it goes back unless
+    `count_wrong_password()` marked the request.
+    """
+
+    def get_throttles(self):
+        # The same instances that `check_throttles` asked: they know the instant they added.
+        if not hasattr(self, "_fmc_throttles"):
+            self._fmc_throttles = self.password_throttles()
+        return self._fmc_throttles
+
+    def password_throttles(self):
+        return super().get_throttles()
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        if not getattr(request, WRONG_PASSWORD, False):
+            for throttle in getattr(self, "_fmc_throttles", ()):
+                if isinstance(throttle, PasswordChangeThrottle):
+                    throttle.give_back()
+        return response
