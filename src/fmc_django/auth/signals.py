@@ -25,6 +25,12 @@ Argomenti:
 - `password_changed`: `user`, `lang`, `protocol`; per l'email di conferma. Parte dopo il commit,
   con `send_robust()`: un errore della posta non annulla il cambio. Il log non va collegato qui. Con
   `by_staff=True` la password l'ha reimpostata lo staff, a un utente che ha l'email: mai la password;
+- `email_changed`: `user` (con l'email nuova, o senza), `old_email` (quella di prima, None se non c'era),
+  `actor` (lo staff), `lang`, `protocol`; per l'avviso al **vecchio** indirizzo, quando c'era: chi ha rubato
+  una sessione dello staff cambia l'email e poi chiede il link di recupero. Parte dalla gestione utenti
+  quando lo staff mette, sostituisce o toglie l'email di un altro utente, dopo il commit e con
+  `send_robust()`, come `password_changed`. Il pacchetto non manda email. Il log non va collegato qui:
+  la modifica la registra il tracciamento del modello del progetto;
 - `temporary_password_issued`: `request` (None fuori da una richiesta), `actor` (lo staff), `user`,
   `with_email` (True: l'utente ha l'email e lo staff ha confermato); per il log. Parte con `send()`
   dentro la transazione (L01): se il receiver fallisce, la password non cambia. Non porta mai la
@@ -44,6 +50,7 @@ logged_out = Signal()
 password_reset_requested = Signal()
 password_changed = Signal()
 password_changed_log = Signal()
+email_changed = Signal()
 temporary_password_issued = Signal()
 mfa_failed = Signal()
 mfa_user_locked = Signal()

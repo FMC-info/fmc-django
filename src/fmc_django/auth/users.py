@@ -19,6 +19,9 @@ Cosa fa la base:
   `confirm: true`; poi l'avviso a quell'email, senza la password, dal segnale `password_changed`);
 - eliminazione e `reset-password` chiedono in `current_password` la password di chi agisce (400 sul campo),
   con il limite per utente del cambio password (`password_change`), che conta solo le password sbagliate;
+- la modifica (PUT e PATCH) la chiede, con lo stesso limite, solo quando cambia l'email di un altro utente
+  (messa, sostituita o tolta; le maiuscole non contano); a modifica fatta parte il segnale `email_changed`,
+  con cui il progetto avvisa il vecchio indirizzo;
 - `mfa-reset`: sblocco della doppia chiave.
 Il log lo scrive il progetto: le modifiche dal suo tracciamento del modello, il reset e lo sblocco dai
 segnali `temporary_password_issued` e `mfa_reset`, nella stessa transazione.
@@ -40,7 +43,7 @@ from fmc_django.common.viewsets import ManageViewSet
 from . import mfa, signals
 from .hierarchy import can_grant_superuser, can_manage, is_self
 from .login_field import login_field
-from .models import BackupCode, PasswordChangeRequired, TotpDevice, WebAuthnCredential
+from .models import BackupCode, PasswordChangeRequired, TotpDevice, WebAuthnCredential, normalize_email
 from .passwords import issue_temporary_password, set_temporary_password
 from .serializers import CurrentPasswordSerializer
 from .throttling import PasswordChangeThrottle, WrongPasswordsOnlyMixin
@@ -228,19 +231,54 @@ class UserManageViewSetBase(WrongPasswordsOnlyMixin, ManageViewSet):
         return get_object_or_404(queryset, pk=target.pk)
 
     def update(self, request, *args, **kwargs):
+        """Edit of a user; a new email, that receives the recovery link, asks the password of who acts."""
         partial = kwargs.pop("partial", False)
-        instance = self.get_object()
-        # Gerarchia, validazione e scrittura sulla stessa riga bloccata (D39): l'oggetto letto da
-        # `get_object()` può essere già vecchio (una promozione a superuser nel frattempo) e non lo si usa.
-        with transaction.atomic():
-            locked = self.lock_object(instance)
-            serializer = self.get_serializer(locked, data=request.data, partial=partial)
-            serializer.is_valid(raise_exception=True)
-            self.perform_update(serializer)
+        found = self.get_object()
+        edit = self._update_locked(found, partial, confirmed=False)
+        if edit is None:
+            # D39: the slow hash runs with no lock held, then every check is made again on the locked row.
+            self.ask_own_password(request)
+            edit = self._update_locked(found, partial, confirmed=True)
+        serializer, email_changed, old_email = edit
+        locked = serializer.instance
         if getattr(locked, "_prefetched_objects_cache", None):
             # Come `UpdateModelMixin`: le relazioni lette prima della modifica non valgono più.
             locked._prefetched_objects_cache = {}
+        if email_changed:
+            # After the commit, as `password_changed`: a mail error does not undo the change.
+            signals.email_changed.send_robust(
+                type(self), user=locked, old_email=old_email, actor=request.user, **email_context(request)
+            )
         return Response(serializer.data)
+
+    def _update_locked(self, found, partial, *, confirmed):
+        """Validate and write; None, with nothing written, when the email changes and it is not `confirmed`.
+
+        Otherwise the serializer, whether the email changed and the one it replaced (None without one).
+        """
+        # Gerarchia, validazione e scrittura sulla stessa riga bloccata (D39): l'oggetto letto da
+        # `get_object()` può essere già vecchio (una promozione a superuser nel frattempo) e non lo si usa.
+        with transaction.atomic():
+            locked = self.lock_object(found)
+            serializer = self.get_serializer(locked, data=self.request.data, partial=partial)
+            serializer.is_valid(raise_exception=True)
+            field = type(locked).get_email_field_name()
+            old_email = getattr(locked, field, None) or None
+            new_email = serializer.validated_data.get(field, old_email)
+            changes = normalize_email(new_email) != normalize_email(old_email)
+            if changes and not confirmed:
+                return None
+            self.perform_update(serializer)
+        return serializer, changes, old_email
+
+    def ask_own_password(self, request):
+        """`check_own_password` for an action that asks it only sometimes: the limit is taken here, not at the start."""
+        throttle = PasswordChangeThrottle()
+        # D22: `finalize_response` gives the slot back to a throttle of this list, unless the password was wrong.
+        self._fmc_throttles = [*self.get_throttles(), throttle]
+        if not throttle.allow_request(request, self):
+            self.throttled(request, throttle.wait())
+        self.check_own_password(request)
 
     def password_throttles(self):
         # D22: the actions that ask the password count its wrong guesses like the password change, per staff member.

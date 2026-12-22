@@ -213,6 +213,53 @@ class MfaResetWhileAPromotionIsInFlightTests(TransactionTestCase):
         self.assertEqual(unlocker.result.status_code, 403)
 
 
+@skipUnlessDBFeature("has_select_for_update")
+class EmailChangeInFlightTests(TransactionTestCase):
+    """An edit meets a row another request is changing: the password is decided on the row as it ends up."""
+
+    def setUp(self):
+        self.staff = make_user("staff", is_staff=True)
+        self.target = make_user("target", email="old@example.it")
+
+    def patch_during(self, change, body):
+        """Send the PATCH while `change` is written but not committed yet, and return its answer."""
+        written = threading.Event()
+        never = threading.Event()
+
+        def write():
+            with transaction.atomic():
+                get_user_model().objects.filter(pk=self.target.pk).update(**change)
+                written.set()
+                never.wait(timeout=WAIT)
+
+        def edit():
+            api = APIClient()
+            api.force_authenticate(get_user_model().objects.get(pk=self.staff.pk))
+            return api.patch(f"{URL}{self.target.pk}/", body, format="json")
+
+        writer, editor = Worker(write, "writer"), Worker(edit, "editor")
+        launch(writer, editor)
+        writer.release()
+        self.assertTrue(written.wait(JOIN))
+        editor.release()
+        finish(self, writer, editor)
+        self.assertEqual((writer.error, editor.error), (None, None))
+        self.target.refresh_from_db()
+        return editor.result
+
+    def test_the_email_read_before_the_change_does_not_pass_without_the_password(self):
+        response = self.patch_during({"email": "new@example.it"}, {"email": "old@example.it"})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ["current_password"])
+        self.assertEqual(self.target.email, "new@example.it")
+
+    def test_a_user_promoted_meanwhile_keeps_the_email(self):
+        body = {"email": "thief@example.it", "current_password": PASSWORD}
+        response = self.patch_during({"is_superuser": True, "is_staff": True}, body)
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.target.email, "old@example.it")
+
+
 def create_document(target):
     Document.objects.create(title="Doc", created_by=target)
 
