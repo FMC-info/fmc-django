@@ -24,7 +24,7 @@ from tests.models import Document, Folder
 from .modes import EMAIL_LOGIN, LOGIN, username_login_only
 from .test_temporary_password import NEW_PASSWORD, PASSWORD, make_user, stored_texts
 from .test_views import Recorder
-from .users_api import UserViewSet
+from .users_api import UserSerializer, UserViewSet
 
 URL = "/api/manage/accounts/users/"
 # The password of the staff who acts (every user of `make_user` has the same one).
@@ -151,7 +151,8 @@ class UpdateTests(UsersApiTestCase):
         model = get_user_model()
         original = model.save
         with mock.patch.object(model, "save", autospec=True, side_effect=original) as save:
-            response = self.as_user(self.staff).patch(self.detail(self.plain), body, format="json")
+            # The password of who acts, asked when the email changes.
+            response = self.as_user(self.staff).patch(self.detail(self.plain), {**body, **OWN}, format="json")
         self.assertEqual(response.status_code, 200, response.content)
         return [call.kwargs.get("update_fields") for call in save.call_args_list if call.args[0].pk == self.plain.pk]
 
@@ -357,6 +358,238 @@ class OwnPasswordTests(UsersApiTestCase):
             # The first wrong password takes the only slot.
             self.assertEqual(api.post(self.reset, {"current_password": NEW_PASSWORD}, format="json").status_code, 400)
             self.assertEqual(api.post(self.reset, right, format="json").status_code, 429)
+
+
+class EmailChangeTests(UsersApiTestCase):
+    """The email receives the recovery link: changing the one of another user asks the password of who acts."""
+
+    def setUp(self):
+        super().setUp()
+        self.target = make_user("mario", email="mario@example.it")
+        self.api = self.as_user(self.staff)
+
+    def patch(self, body, target=None):
+        return self.api.patch(self.detail(target or self.target), body, format="json")
+
+    def put(self, body):
+        """The whole form as the frontend sends it back, with the fields of `body` changed."""
+        whole = self.api.get(self.detail(self.target)).json()
+        whole.pop("last_login")
+        return self.api.put(self.detail(self.target), {**whole, **body}, format="json")
+
+    def email_of(self, user):
+        return get_user_model().objects.get(pk=user.pk).email
+
+    def test_without_the_right_password_nothing_happens(self):
+        notice = Recorder(self, signals.email_changed)
+        for send in (self.patch, self.put):
+            for password in ({}, {"current_password": ""}, {"current_password": NEW_PASSWORD}):
+                with self.subTest(method=send.__name__, password=password):
+                    response = send({"email": "thief@example.it", "is_active": False, **password})
+                    self.assertEqual(response.status_code, 400, response.content)
+                    self.assertEqual(list(response.json()), ["current_password"])
+                    self.assertEqual(self.email_of(self.target), "mario@example.it")
+                    self.assertTrue(get_user_model().objects.get(pk=self.target.pk).is_active)
+        self.assertEqual(notice.calls, [])
+
+    def test_with_the_password_the_email_changes(self):
+        for send, email in ((self.patch, "one@example.it"), (self.put, "two@example.it")):
+            with self.subTest(method=send.__name__):
+                response = send({"email": email, **OWN})
+                self.assertEqual(response.status_code, 200, response.content)
+                self.assertEqual(self.email_of(self.target), email)
+                self.assertNotIn("current_password", response.json())
+
+    @username_login_only
+    def test_adding_and_removing_an_email_ask_it_too(self):
+        without = make_user("luigi")
+        for target, email, saved in ((without, "luigi@example.it", "luigi@example.it"), (self.target, "", None)):
+            with self.subTest(email=email):
+                before = self.email_of(target)
+                self.assertEqual(list(self.patch({"email": email}, target).json()), ["current_password"])
+                self.assertEqual(self.email_of(target), before)
+                self.assertEqual(self.patch({"email": email, **OWN}, target).status_code, 200)
+                self.assertEqual(self.email_of(target), saved)
+
+    @username_login_only
+    def test_no_email_before_and_after_asks_nothing(self):
+        without = make_user("luigi")
+        for email in ("", None):
+            with self.subTest(email=email):
+                self.assertEqual(self.patch({"email": email, "is_active": False}, without).status_code, 200)
+
+    def test_the_same_email_asks_nothing(self):
+        notice = Recorder(self, signals.email_changed)
+        for email in ("mario@example.it", "MARIO@Example.IT", " mario@example.it "):
+            for send in (self.patch, self.put):
+                with self.subTest(email=email, method=send.__name__):
+                    self.assertEqual(send({"email": email}).status_code, 200)
+        # A wrong password next to an email that does not change is not looked at.
+        self.assertEqual(self.patch({"email": "mario@example.it", "current_password": "x"}).status_code, 200)
+        self.assertEqual(self.patch({"is_active": False}).status_code, 200)
+        self.assertEqual(notice.calls, [])
+
+    def test_an_email_saved_with_capitals_is_the_same(self):
+        get_user_model().objects.filter(pk=self.target.pk).update(email="Mario@Example.it")
+        self.assertEqual(self.patch({"email": "mario@example.it"}).status_code, 200)
+
+    def test_the_password_is_the_one_of_who_acts_not_of_the_target(self):
+        self.target.set_password(NEW_PASSWORD)
+        self.target.save()
+        response = self.patch({"email": "new@example.it", "current_password": NEW_PASSWORD})
+        self.assertEqual(list(response.json()), ["current_password"])
+
+    def test_the_decision_is_taken_on_the_locked_row(self):
+        original = UserViewSet.get_object
+
+        def read_then_change(view):
+            user = original(view)
+            get_user_model().objects.filter(pk=user.pk).update(email="changed@example.it")
+            return user
+
+        # The body carries the email read by the view, that another request has replaced meanwhile.
+        with mock.patch.object(UserViewSet, "get_object", autospec=True, side_effect=read_then_change):
+            response = self.patch({"email": "mario@example.it"})
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertEqual(list(response.json()), ["current_password"])
+        self.assertEqual(self.email_of(self.target), "changed@example.it")
+
+    def test_a_missing_permission_answers_403_without_spending_guesses(self):
+        wrong = {"email": "new@example.it", "current_password": NEW_PASSWORD}
+        with mock.patch.object(PasswordChangeThrottle, "THROTTLE_RATES", {"password_change": "1/min"}):
+            for body in ({"email": "new@example.it"}, wrong, {"email": "new@example.it", **OWN}):
+                self.assertEqual(self.patch(body, self.root).status_code, 403)
+            self.assertEqual(self.patch({**wrong, "is_staff": True}).status_code, 403)
+            self.assertEqual(self.patch({"email": "new@example.it", **OWN}).status_code, 200)
+        self.assertNotEqual(self.email_of(self.root), "new@example.it")
+
+    def test_a_refused_email_is_told_before_the_password(self):
+        with mock.patch.object(PasswordChangeThrottle, "THROTTLE_RATES", {"password_change": "1/min"}):
+            for email in ("not an email", self.taken_email()):
+                with self.subTest(email=email):
+                    response = self.patch({"email": email, "current_password": NEW_PASSWORD})
+                    self.assertEqual(response.status_code, 400)
+                    self.assertEqual(list(response.json()), ["email"])
+            self.assertEqual(self.patch({"email": "new@example.it", **OWN}).status_code, 200)
+
+    def taken_email(self):
+        return make_user("luigi", email="luigi@example.it").email
+
+    def test_on_oneself_the_email_stays_refused(self):
+        response = self.patch({"email": "new@example.it", **OWN}, self.staff)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ["email"])
+
+    def test_only_wrong_passwords_use_up_the_limit_shared_with_the_deletion(self):
+        wrong = {"current_password": NEW_PASSWORD}
+        with mock.patch.object(PasswordChangeThrottle, "THROTTLE_RATES", {"password_change": "2/min"}):
+            for number in range(3):
+                self.assertEqual(self.patch({"email": f"n{number}@example.it", **OWN}).status_code, 200)
+                self.assertEqual(self.patch({"email": "other@example.it"}).status_code, 400)
+            self.assertEqual(self.patch({"email": "other@example.it", **wrong}).status_code, 400)
+            self.assertEqual(self.api.delete(self.detail(self.target), wrong, format="json").status_code, 400)
+            blocked = self.patch({"email": "other@example.it", **OWN})
+            self.assertEqual(blocked.status_code, 429)
+            self.assertIn("Retry-After", blocked)
+            self.assertEqual(self.api.delete(self.detail(self.target), OWN, format="json").status_code, 429)
+            # The edits that do not ask the password keep working.
+            self.assertEqual(self.patch({"is_active": False}).status_code, 200)
+        self.assertEqual(self.email_of(self.target), "n2@example.it")
+
+    def test_the_password_never_reaches_the_fields_or_the_database(self):
+        saved = []
+        original = UserSerializer.update
+
+        def spy(serializer, instance, validated_data):
+            saved.append(dict(validated_data))
+            return original(serializer, instance, validated_data)
+
+        with mock.patch.object(UserSerializer, "update", autospec=True, side_effect=spy):
+            self.assertEqual(self.patch({"email": "x@example.it", "current_password": NEW_PASSWORD}).status_code, 400)
+            self.assertEqual(self.patch({"email": "new@example.it", **OWN}).status_code, 200)
+        self.assertEqual(saved, [{"email": "new@example.it"}])
+        for text in stored_texts():
+            self.assertNotIn(PASSWORD, text)
+            self.assertNotIn(NEW_PASSWORD, text)
+
+    def test_options_describe_the_form_as_before(self):
+        for url in (URL, self.detail(self.target)):
+            with self.subTest(url=url):
+                response = self.api.options(url)
+                self.assertEqual(response.status_code, 200)
+                (fields,) = response.json()["actions"].values()
+                self.assertIn("email", fields)
+                self.assertNotIn("current_password", fields)
+
+    def test_the_creation_asks_nothing(self):
+        body = {**new_user_data("nuovo"), "email": "nuovo@example.it"}
+        self.assertEqual(self.api.post(URL, body, format="json").status_code, 201)
+
+
+class EmailChangedNoticeTests(TransactionTestCase):
+    """`email_changed` lets the project tell the old address: after the commit, with who did it."""
+
+    def setUp(self):
+        cache.clear()
+        self.staff = make_user("staff", is_staff=True)
+        self.api = APIClient()
+        self.api.force_authenticate(self.staff)
+
+    def change(self, target, email):
+        return self.api.patch(f"{URL}{target.pk}/", {"email": email, **OWN}, format="json")
+
+    def connect(self, receiver):
+        signals.email_changed.connect(receiver)
+        self.addCleanup(signals.email_changed.disconnect, receiver)
+
+    def test_sent_after_the_commit_with_the_old_address(self):
+        target, in_transaction = make_user("mario", email="m@example.it"), []
+
+        def receive(sender, **kwargs):
+            in_transaction.append(connection.in_atomic_block)
+
+        self.connect(receive)
+        recorder = Recorder(self, signals.email_changed)
+        self.assertEqual(self.change(target, "New@Example.it").status_code, 200)
+        self.assertEqual(in_transaction, [False])
+        (call,) = recorder.calls
+        self.assertEqual(set(call), {"signal", "user", "old_email", "actor", "lang", "protocol"})
+        self.assertEqual((call["user"], call["user"].email), (target, "new@example.it"))
+        self.assertEqual((call["old_email"], call["actor"]), ("m@example.it", self.staff))
+        self.assertEqual(call["protocol"], "http")
+        self.assertNotIn(PASSWORD, repr(call))
+
+    @username_login_only
+    def test_an_added_email_has_no_old_address_and_a_removed_one_has_it(self):
+        target = make_user("luigi")
+        recorder = Recorder(self, signals.email_changed)
+        self.assertEqual(self.change(target, "l@example.it").status_code, 200)
+        self.assertEqual(self.change(target, "").status_code, 200)
+        self.assertEqual([call["old_email"] for call in recorder.calls], [None, "l@example.it"])
+        self.assertIsNone(recorder.calls[1]["user"].email)
+
+    def test_a_failing_mail_does_not_undo_the_change(self):
+        target = make_user("mario", email="m@example.it")
+
+        def fail(sender, **kwargs):
+            raise RuntimeError("mail down")
+
+        self.connect(fail)
+        self.assertEqual(self.change(target, "new@example.it").status_code, 200)
+        self.assertEqual(get_user_model().objects.get(pk=target.pk).email, "new@example.it")
+
+    def test_the_slow_hash_runs_outside_the_transaction(self):
+        target, in_transaction = make_user("mario", email="m@example.it"), []
+        model = get_user_model()
+        original = model.check_password
+
+        def spy(user, password):
+            in_transaction.append(connection.in_atomic_block)
+            return original(user, password)
+
+        with mock.patch.object(model, "check_password", autospec=True, side_effect=spy):
+            self.assertEqual(self.change(target, "new@example.it").status_code, 200)
+        self.assertEqual(in_transaction, [False])
 
 
 class ResetNoticeTests(TransactionTestCase):

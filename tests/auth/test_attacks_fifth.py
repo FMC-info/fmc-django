@@ -644,7 +644,9 @@ class ResetInFlightTests(TransactionTestCase):
 
         def edit():
             locked.wait(JOIN)
-            return self.api(self.second).patch(detail(self.target), {LOGIN: value}, format="json")
+            # With the email login the edit changes the email, so it carries the password of who acts.
+            body = {LOGIN: value, "current_password": PASSWORD}
+            return self.api(self.second).patch(detail(self.target), body, format="json")
 
         self.when_issued(wait)
         reset, edited = self.run_together(
