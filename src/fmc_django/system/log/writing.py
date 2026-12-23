@@ -472,7 +472,7 @@ def m2m_receiver(domain: str):
 
 
 @contextmanager
-def bulk_operation(code: LogCode, *, entity: str = "", info: str = ""):
+def bulk_operation(code: LogCode, *, entity: str = "", object_id=None, info: str = "", params: dict | None = None):
     """
     Bulk operation (L16): inside the block the rows of single records (numbers 01-03) are counted,
     not written; at the end, only if the block ended without errors, one row with action `bulk`
@@ -480,6 +480,11 @@ def bulk_operation(code: LogCode, *, entity: str = "", info: str = ""):
     own operations) are written as usual. A nested block adds its counts to the outer one.
     Wrap it in transaction.atomic(): a block that fails outside a transaction leaves the records it
     wrote without any row, since their rows were only counted.
+
+    Give the code a `message`: for a table with personal data the page never shows `info`, which may hold a
+    name (L10). The sentence has `%(record)s` with `entity` and `object_id` (the record the operation is
+    about, L31), the counts `created`, `updated` and `deleted`, and `params`, a dict read at the end: the
+    block may fill it.
     """
     code.validate()
     if _bulk.get() is not None:
@@ -493,4 +498,12 @@ def bulk_operation(code: LogCode, *, entity: str = "", info: str = ""):
         _bulk.reset(token)
     totals = {key: counts[key] for key in _BULK_KEYS.values()}
     text = ", ".join(f"{key} {value}" for key, value in totals.items())
-    log_event(code, "bulk", entity=entity, info=f"{info}: {text}" if info else text, data=totals)
+    log_event(
+        code,
+        "bulk",
+        entity=entity,
+        object_id=object_id,
+        info=f"{info}: {text}" if info else text,
+        data=totals,
+        params={**totals, **(params or {})} if code.message else None,
+    )

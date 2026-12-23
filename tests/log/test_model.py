@@ -24,6 +24,7 @@ from fmc_django.system.log import (
 from fmc_django.system.log.authors import author_of
 from fmc_django.system.log.codes import SEVERITIES, vocabulary_errors
 from fmc_django.system.log.context import LogContext, current_context
+from fmc_django.system.log.messages import describe_row
 from fmc_django.system.log.middleware import LogContextMiddleware
 from fmc_django.system.log.models import Log, Severity
 from fmc_django.system.log.redaction import REDACTED
@@ -233,6 +234,26 @@ class BulkTests(TestCase):
         self.assertEqual(summary.action, "bulk")
         self.assertEqual(summary.detail["data"], {"created": 2, "updated": 1, "deleted": 0})
         self.assertEqual(summary.summary, "BULK | 'import: created 2, updated 1, deleted 0' | Document")
+
+    def test_the_sentence_names_the_record_and_has_the_counts_and_the_params(self):
+        # L31: without a sentence the row of a table with personal data says only `person · bulk`.
+        person = Person.objects.create(name="Mario Rossi")
+        message = "Import for %(record)s: %(created)d created, %(files)d files"
+        params = {}
+        code = LogCode("TST", "PS", 10, "I", message=message)
+        with bulk_operation(code, entity="tests.Person", object_id=person.pk, info="import", params=params):
+            log_created("TST", Document.objects.create(title="a"))
+            params["files"] = 3
+        row = Log.objects.get()
+        self.assertEqual(row.object_id, str(person.pk))
+        self.assertEqual(describe_row(row, name="Mario Rossi"), "Import for «Mario Rossi»: 1 created, 3 files")
+        self.assertEqual(row.summary, "BULK | 'import: created 1, updated 0, deleted 0' | Person")
+        self.assertNotIn("Mario", row.summary + str(row.detail))
+
+    def test_a_code_without_a_sentence_saves_no_params(self):
+        with bulk_operation(LogCode("TST", "DC", 10, "I")):
+            log_created("TST", Document.objects.create(title="a"))
+        self.assertNotIn("params", Log.objects.get().detail)
 
     def test_an_update_of_automatic_fields_only_is_not_counted(self):
         document = Document.objects.create(title="a")
