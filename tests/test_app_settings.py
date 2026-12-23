@@ -3,6 +3,7 @@
 from io import StringIO
 
 from cryptography.fernet import Fernet
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.management import CommandError, call_command
@@ -108,6 +109,19 @@ class AppSettingsApiTests(TestCase):
 
     def test_port_must_be_a_real_port(self):
         self.assertEqual(self.client.patch(URL, {"mail_port": 70000}, format="json").status_code, 400)
+
+    @override_settings(
+        REST_FRAMEWORK={
+            **settings.REST_FRAMEWORK,
+            "EXCEPTION_HANDLER": "fmc_django.common.exceptions.exception_handler",
+        }
+    )
+    def test_a_refused_change_is_logged_on_the_settings_table(self):
+        # L32: the table of the view, not RQ (a view without a table).
+        self.client.patch(URL, {"mail_port": 80}, format="json")
+        row = Log.objects.get(action="rejected")
+        self.assertEqual((row.code, row.entity), ("SYSIS90W", "fmc_settings.AppSettings"))
+        self.assertEqual([reason["field"] for reason in row.detail["reasons"]], ["mail_port"])
 
     def test_port_only_among_the_smtp_ones(self):
         for port in (1, 80, 143, 2526, 65535):
