@@ -173,8 +173,9 @@ class LogCode(NamedTuple):
     """
     One code of the log. The parts are kept apart because the model stores them in their own fields.
     `message` is the optional sentence of the rows with this code, a translatable text with the
-    values of `log_event(params=...)` as `%(name)s` placeholders:
-        LogCode("ACC", "AU", 4, "W", message=_("Login failed for user #%(user)s from %(ip)s"))
+    values of `log_event(params=...)` as `%(name)s` placeholders; `%(record)s` is the record of
+    `log_event(instance=...)`:
+        LogCode("ACC", "AU", 4, "W", message=_("Login failed for user %(record)s from %(ip)s"))
     Compare codes by `.code`, not with `==`, and do not use a LogCode as a dict key or in a set:
     the message is part of the tuple, so two constants of the same code with different messages differ.
     """

@@ -5,9 +5,9 @@ Codice del log `APP OG NN S`, righe leggibili (nome del record, autore, motivo d
 
 ### Cosa cambia un sito che adotta la 0.8.0
 1. `FMC_LOG_OBJECTS`: una sigla di due lettere per ogni tabella tracciata, per le due tabelle di ogni molti-a-molti nel log e per ogni tabella usata nei codici propri. Senza, `check`, `migrate` e i test si fermano (`fmc_log.E001`).
-2. `common/log_codes.py`: nessun `"DB"`, ogni codice prende la sigla della sua tabella. `DB` esce anche da `FMC_LOG_SUBSYSTEMS`.
+2. `common/log_codes.py`: nessun `"DB"`, ogni codice prende la sigla della sua tabella. `DB` esce anche da `FMC_LOG_SUBSYSTEMS`. `manage.py check` non trova un codice proprio rimasto nel formato vecchio: lo trova solo `registry_errors()`, che il progetto chiama da un suo test; senza quel test la prima scrittura con quel codice solleva `ValueError`. Vale anche per `reorder_log_code` (il test lo vede solo se è una costante del modulo dei codici).
 3. `FMC_LOG_CLEANUP_CODE`, `FMC_SETTINGS_ROTATE_CODE` e `FMC_GEOCODER_LOG_CODE`: validi e con un numero proprio (04-89), senza `DB` (`fmc_log.E002`).
-4. `reserved(dominio, oggetto, numero, messaggio="")`: l'oggetto prima del numero; la chiamata vecchia solleva un `TypeError` che lo spiega.
+4. `reserved(dominio, oggetto, numero, messaggio="")`: l'oggetto prima del numero; la chiamata vecchia solleva un `TypeError` che lo spiega. In `system.log.codes` ogni voce di `RESERVED` passa da tre valori a due, `(severità, operazione)`: il sottosistema non c'è più.
 5. Query su `Log` e riceventi di `audit_event`: `domain`, `object_code`, `severity` al posto di `service`, `subsystem`, `type`.
 6. `DEFAULT_PAGINATION_CLASS`: `fmc_django.common.pagination.CustomPagination`.
 7. Modelli il cui `__str__` legge una relazione: `log_name_related`.
@@ -23,7 +23,7 @@ Codice del log `APP OG NN S`, righe leggibili (nome del record, autore, motivo d
 - Nomi vecchi per una versione: nell'API in uscita e nei filtri, come proprietà del modello e nel modulo `fmc_django.common.paginations`, con `DeprecationWarning` per le proprietà e il modulo.
 
 ### Log: cosa dice una riga
-- **Frasi degli accessi** (`fmc_django.auth.log_messages`): nominano l'utente della riga con `%(record)s` al posto di `#%(user)s`. **Chi le usa passa l'utente a `log_event()`** con `instance=user` (o `entity` e `object_id`): senza record la riga mostra `info`. `params["user"]` non serve più. Le righe già scritte restano tradotte.
+- **Frasi degli accessi** (`fmc_django.auth.log_messages`): nominano l'utente della riga con `%(record)s` al posto di `#%(user)s`. **Chi le usa passa l'utente a `log_event()`** con `instance=user` (o `entity` e `object_id`): senza record la riga mostra `info`. Il modello Utente del progetto deve elencare in `gdpr_sensitive_fields` il campo di accesso e l'email, altrimenti il suo `__str__` (email o nome utente) finisce in `summary` e in `detail.info` della riga. `params["user"]` non serve più. Le righe già scritte restano tradotte.
 - `bulk_operation()` accetta `object_id` e `params`: la frase del codice nomina il record dell'operazione e usa i conteggi `%(created)s`, `%(updated)s`, `%(deleted)s`. Senza frase la riga di una tabella con dati personali dice solo tabella e azione.
 - Una modifica rifiutata delle Impostazioni ha il codice e la tabella delle Impostazioni (`..IS90W`), non `RQ`.
 - **Autore** (L32): mai vuoto. `detail["author_kind"]` è `user`, `anonymous`, `command` o `system`; `created_by_name` è il nome utente, il comando (`log_context(command=...)` o quello di `manage.py`) o la parola fissa. `created_by` resta vuoto salvo che per gli utenti.

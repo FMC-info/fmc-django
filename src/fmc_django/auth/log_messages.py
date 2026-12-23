@@ -9,6 +9,9 @@ in `params`: only addresses and choices, never the email or the name of a person
     LOGIN_FAILED = LogCode("ACC", "AU", 4, "W", message=log_messages.LOGIN_FAILED)
     log_event(LOGIN_FAILED, "login_failed", instance=user, params={"ip": get_client_ip(request)})
 
+The user model of the project must list the login field and the email in `gdpr_sensitive_fields`: otherwise
+its `__str__` (email or username) goes into `summary` and `detail["info"]` of the row.
+
 Params of each text: `ip`, `method` (a short label such as `app`, `passkey`, `backup`), `removed` (count).
 The texts are found in the package catalog when the rows are read; the catalog keeps also those with
 `#%(user)s` of the versions before 0.8.0, for the rows already written.

@@ -481,10 +481,10 @@ def bulk_operation(code: LogCode, *, entity: str = "", object_id=None, info: str
     Wrap it in transaction.atomic(): a block that fails outside a transaction leaves the records it
     wrote without any row, since their rows were only counted.
 
-    Give the code a `message`: for a table with personal data the page never shows `info`, which may hold a
-    name (L10). The sentence has `%(record)s` with `entity` and `object_id` (the record the operation is
-    about, L31), the counts `created`, `updated` and `deleted`, and `params`, a dict read at the end: the
-    block may fill it.
+    Give the code a `message`: for a table with personal data the page never shows `info`. The sentence has
+    `%(record)s` with `entity` and `object_id` (the record the operation is about, L31), the counts `created`,
+    `updated` and `deleted`, and `params`, a dict read at the end: the block may fill it.
+    No names or other personal data in `info` and `params`, only counts and ids (L10).
     """
     code.validate()
     if _bulk.get() is not None:
