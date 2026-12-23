@@ -1,5 +1,5 @@
 # L19, P11: only the field names change. No column is renamed (db_column), so the data migrations that depend
-# on 0001 and the previous release keep working. The database gets two new comments and nothing else.
+# on 0001 and the previous release keep working. The database gets three new comments and nothing else.
 from django.db import migrations, models
 
 SEVERITY_CHOICES = [('I', 'Information'), ('W', 'Warning'), ('E', 'Error'), ('S', 'Severe'), ('F', 'Fatal')]
@@ -8,6 +8,8 @@ OBJECT_COMMENT = 'What the event is about, two letters: a table or a common area
 CODE_COMMENT = 'Full code of the event: domain, object, number and severity.'
 OLD_OBJECT_COMMENT = 'Technical area, two letters, such as DB for the database.'
 OLD_CODE_COMMENT = 'Full code of the event: domain, subsystem, number and severity.'
+NAME_COMMENT = 'Who did it: login name of the user, name of the command, anonymous or system.'
+OLD_NAME_COMMENT = 'Login name of the author, kept after the user is deleted.'
 
 
 def comment_on(column, text):
@@ -57,6 +59,11 @@ class Migration(migrations.Migration):
                     name='code',
                     field=models.CharField(db_comment=CODE_COMMENT, max_length=8, verbose_name='code'),
                 ),
+                migrations.AlterField(
+                    model_name='log',
+                    name='created_by_name',
+                    field=models.CharField(blank=True, db_comment=NAME_COMMENT, max_length=150, verbose_name='created by (name)'),
+                ),
                 migrations.RenameField(model_name='log', old_name='service', new_name='domain'),
                 migrations.RenameField(model_name='log', old_name='subsystem', new_name='object_code'),
                 migrations.RenameField(model_name='log', old_name='type', new_name='severity'),
@@ -72,8 +79,16 @@ class Migration(migrations.Migration):
             # D62: plain COMMENT ON, an AlterField of a comment also rewrites the column type.
             database_operations=[
                 migrations.RunSQL(
-                    sql=[comment_on('subsystem', OBJECT_COMMENT), comment_on('code', CODE_COMMENT)],
-                    reverse_sql=[comment_on('subsystem', OLD_OBJECT_COMMENT), comment_on('code', OLD_CODE_COMMENT)],
+                    sql=[
+                        comment_on('subsystem', OBJECT_COMMENT),
+                        comment_on('code', CODE_COMMENT),
+                        comment_on('created_by_name', NAME_COMMENT),
+                    ],
+                    reverse_sql=[
+                        comment_on('subsystem', OLD_OBJECT_COMMENT),
+                        comment_on('code', OLD_CODE_COMMENT),
+                        comment_on('created_by_name', OLD_NAME_COMMENT),
+                    ],
                 ),
             ],
         ),

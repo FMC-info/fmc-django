@@ -17,6 +17,7 @@ TABLE = "fmc_log_log"
 OLD_COMMENTS = {
     "subsystem": "Technical area, two letters, such as DB for the database.",
     "code": "Full code of the event: domain, subsystem, number and severity.",
+    "created_by_name": "Login name of the author, kept after the user is deleted.",
 }
 
 
@@ -107,6 +108,7 @@ class RenameFieldsMigrationTests(MigrationTestCase):
             {
                 "subsystem": Log._meta.get_field("object_code").db_comment,
                 "code": Log._meta.get_field("code").db_comment,
+                "created_by_name": Log._meta.get_field("created_by_name").db_comment,
             },
         )
 
@@ -139,7 +141,7 @@ class RenameFieldsSqlTests(MigrationTestCase):
                 if connection.vendor != "postgresql":
                     self.assertEqual(statements, [])
                     continue
-                self.assertEqual(len(statements), 2, statements)
+                self.assertEqual(len(statements), len(OLD_COMMENTS), statements)
                 for statement in statements:
                     self.assertTrue(statement.startswith("COMMENT ON COLUMN "), statement)
 

@@ -17,6 +17,7 @@ from django.utils.translation import gettext_lazy as _
 
 from fmc_django.common.settings import fmc_setting
 from fmc_django.system.log.codes import setting_code
+from fmc_django.system.log.context import log_context
 from fmc_django.system.log.models import Log, Severity
 from fmc_django.system.log.writing import log_event
 
@@ -51,14 +52,15 @@ class Command(BaseCommand):
         counts = {name: queryset.delete()[0] for name, queryset in groups.items()}
         self.stdout.write(self.style.SUCCESS(f"cleanup_old_logs deleted: {self._text(counts)}"))
         if code:
-            log_event(
-                code,
-                "bulk",
-                entity=Log._meta.label,
-                info=self._text(counts),
-                data=counts,
-                params=counts,
-            )
+            with log_context(command="cleanup_old_logs"):
+                log_event(
+                    code,
+                    "bulk",
+                    entity=Log._meta.label,
+                    info=self._text(counts),
+                    data=counts,
+                    params=counts,
+                )
 
     @staticmethod
     def _text(counts):

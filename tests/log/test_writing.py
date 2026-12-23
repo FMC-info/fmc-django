@@ -34,6 +34,10 @@ SENT = LogCode("TST", "ML", 4, "I")
 @override_settings(FMC_LOG_DOMAINS={"TST": "tests"})
 class WritingTestCase(TestCase):
     def setUp(self):
+        # A process that no command started: `python -m django test` would otherwise be the author of the rows.
+        process = patch("sys.argv", ["runtests.py"])
+        process.start()
+        self.addCleanup(process.stop)
         self.rows = []
         # Solo le righe inviate, senza salvarle: questi test non riguardano il modello.
         audit_event.disconnect(dispatch_uid="fmc_log.save_row")
@@ -65,9 +69,15 @@ class LogEventTests(WritingTestCase):
                 "object_id": "",
                 "action": "create",
                 "summary": "CREATE | 'summary sent'",
-                "detail": {"action": "create", "info": "summary sent", "changes": None, "data": None},
+                "detail": {
+                    "action": "create",
+                    "info": "summary sent",
+                    "changes": None,
+                    "data": None,
+                    "author_kind": "system",
+                },
                 "created_by": None,
-                "created_by_name": "",
+                "created_by_name": "system",
             },
         )
 

@@ -27,6 +27,7 @@ from django.db.models.signals import post_delete, post_save, pre_save
 
 from fmc_django.common.settings import fmc_setting
 
+from .authors import author_of
 from .codes import (
     RECORD_CREATED,
     RECORD_DELETED,
@@ -64,7 +65,6 @@ AUDIT_FIELDS = frozenset({"created_by", "created_by_name", "created_at", "update
 AUTHOR_NAME_FIELDS = frozenset({"created_by_name", "updated_by_name"})
 
 SUMMARY_MAX_LENGTH = 2000
-AUTHOR_NAME_MAX_LENGTH = 150
 
 # Numeri riservati per singolo record -> chiave del conteggio di bulk_operation().
 _BULK_KEYS = {RECORD_CREATED: "created", RECORD_UPDATED: "updated", RECORD_DELETED: "deleted"}
@@ -207,13 +207,6 @@ def build_summary(action: str, name: str = "", entity: str = "", path: str = "",
     return summary
 
 
-def _author(user):
-    if user is None or not getattr(user, "is_authenticated", False):
-        return None, ""
-    # Il campo created_by_name ha 150 caratteri: uno username più lungo (un'email) non deve far fallire la riga.
-    return user, str(user.get_username())[:AUTHOR_NAME_MAX_LENGTH]
-
-
 def log_event(
     code: LogCode,
     action: str,
@@ -265,7 +258,8 @@ def log_event(
     if params:
         detail["params"] = params
     context = current_context()
-    user, user_name = _author(context.actor)
+    # L'autore (L32) si legge quando si scrive; il tipo sta nel dettaglio, per tradurre il nome alla lettura.
+    user, user_name, detail["author_kind"] = author_of(context)
     row = {
         "domain": code.domain,
         "object_code": code.object_code,

@@ -21,12 +21,13 @@ from fmc_django.system.log import (
     log_updated,
     track_model,
 )
+from fmc_django.system.log.authors import author_of
 from fmc_django.system.log.codes import SEVERITIES, vocabulary_errors
-from fmc_django.system.log.context import current_context
+from fmc_django.system.log.context import LogContext, current_context
 from fmc_django.system.log.middleware import LogContextMiddleware
 from fmc_django.system.log.models import Log, Severity
 from fmc_django.system.log.redaction import REDACTED
-from fmc_django.system.log.writing import _author, bulk_operation, log_m2m, m2m_receiver
+from fmc_django.system.log.writing import bulk_operation, log_m2m, m2m_receiver
 from tests.models import Document, Folder, Person, Tag
 
 SENT = LogCode("TST", "ML", 4, "I")
@@ -294,8 +295,9 @@ class MiddlewareTests(TestCase):
             def get_username(self):
                 return "a" * 200 + "@example.com"
 
-        _user, name = _author(LongNameUser())
+        _user, name, _kind = author_of(LogContext(user=LongNameUser()))
         self.assertEqual(len(name), Log._meta.get_field("created_by_name").max_length)
+        self.assertTrue(name.startswith("aaa"))
 
     def test_context_is_cleared_after_the_request(self):
         request = RequestFactory().get("/a/")

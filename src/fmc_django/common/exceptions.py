@@ -18,7 +18,8 @@ in the console; the rate limit of a view; database errors and transactions; what
   denied before any view uses `AU`.
 - The user of the request is read after the error. When the error comes before the authentication (406, version)
   reading it runs the authentication: an authenticator that refuses (the CSRF check of the login, a wrong token)
-  makes the request anonymous, and the answer stays the one of the original error.
+  makes the request anonymous, and the answer stays the one of the original error. That request is also the
+  author of the row (L32) where the log middleware is missing.
 - An anonymous 4xx goes only to the console (L12), never to the database, when:
     - it is a 401, 403, 404, 406 or 429, with every method: scanners and bots would fill the log;
     - the request is a read (GET, HEAD, OPTIONS): the public lists have no rate limit;
@@ -77,6 +78,7 @@ in the console; the rate limit of a view; database errors and transactions; what
 import logging
 import re
 import traceback
+from contextlib import nullcontext
 
 from django.core.exceptions import PermissionDenied as DjangoPermissionDenied
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -95,7 +97,8 @@ from rest_framework.views import APIView, set_rollback
 from rest_framework.views import exception_handler as drf_exception_handler
 
 from fmc_django.common.settings import fmc_setting
-from fmc_django.system.log import REJECTION_MESSAGES, log_event, object_for, reserved
+from fmc_django.system.log import REJECTION_MESSAGES, log_context, log_event, object_for, reserved
+from fmc_django.system.log.context import current_context
 
 logger = logging.getLogger(__name__)
 
@@ -232,16 +235,25 @@ def _log_outcome(exc, context, response):
         logger.info("Refused anonymous request: %s %r", info, getattr(request, "path", ""))
         return
     try:
-        log_event(
-            reserved(_domain(view), _object_code(view, number), number, REJECTION_MESSAGES.get(number, "")),
-            "error" if status_code >= 500 else "rejected",
-            entity=_entity(view),
-            info=info,
-            params={"method": method, "status": status_code},
-            data={"fields": _field_codes(exc)} if number == VALIDATION else None,
-        )
+        with _as_request(request):
+            log_event(
+                reserved(_domain(view), _object_code(view, number), number, REJECTION_MESSAGES.get(number, "")),
+                "error" if status_code >= 500 else "rejected",
+                entity=_entity(view),
+                info=info,
+                params={"method": method, "status": status_code},
+                data={"fields": _field_codes(exc)} if number == VALIDATION else None,
+            )
     except Exception as failure:
         logger.error("Could not log the outcome of the request: %s\n%s", info, _traceback_without_text(failure))
+
+
+def _as_request(request):
+    """The request of the error as the author of its row (L32) when no context has one (log middleware missing)."""
+    context = current_context()
+    if request is None or context.request is not None or context.user is not None:
+        return nullcontext()
+    return log_context(request=request, path=context.path, command=context.command)
 
 
 def _traceback_without_text(exc) -> str:

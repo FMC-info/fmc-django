@@ -17,6 +17,7 @@ from django.utils.translation import gettext_lazy as _
 
 from fmc_django.common.fields import EncryptedTextField, encryption_available, rotate
 from fmc_django.system.log.codes import setting_code
+from fmc_django.system.log.context import log_context
 from fmc_django.system.log.writing import log_event
 
 # Frase della riga di riepilogo: i conteggi sono i params.
@@ -55,7 +56,8 @@ class Command(BaseCommand):
         self.stdout.write(f"Rotated: {counts['rotated']}. Unreadable (to be entered again): {counts['unreadable']}.")
         if code:
             info = ", ".join(f"{name}={value}" for name, value in counts.items())
-            log_event(code, "bulk", info=info, data=counts, params=counts)
+            with log_context(command="rotate_encryption_key"):
+                log_event(code, "bulk", info=info, data=counts, params=counts)
 
 
 def _q(name):

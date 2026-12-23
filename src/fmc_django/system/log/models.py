@@ -94,7 +94,7 @@ class Log(models.Model):
         _("created by (name)"),
         max_length=150,
         blank=True,
-        db_comment="Login name of the author, kept after the user is deleted.",
+        db_comment="Who did it: login name of the user, name of the command, anonymous or system.",
     )
     # default e non auto_now_add: la copia dei log vecchi conserva la data originale.
     created_at = models.DateTimeField(_("created at"), default=timezone.now, db_comment="When the event happened.")
