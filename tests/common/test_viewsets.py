@@ -11,7 +11,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
-from fmc_django.common.paginations import CustomPagination
+from fmc_django.common.pagination import CustomPagination
 from fmc_django.common.viewsets import (
     ClientReadViewSet,
     FilterByMapMixin,
@@ -306,7 +306,7 @@ class ReorderTests(TestCase):
         before = list(Log.objects.values_list("pk", flat=True))
         self.reorder([self.c.pk, self.a.pk, self.b.pk])
         [row] = Log.objects.exclude(pk__in=before)
-        self.assertEqual((row.code, row.action, row.entity), ("TSTDB04I", "reorder", "tests.Entry"))
+        self.assertEqual((row.code, row.action, row.entity), ("TSTEN04I", "reorder", "tests.Entry"))
         self.assertEqual(row.detail["data"]["before"], [self.a.pk, self.b.pk, self.c.pk])
         self.assertEqual(row.detail["data"]["after"], [self.c.pk, self.a.pk, self.b.pk])
         self.assertEqual(row.detail["params"], {"count": 3})

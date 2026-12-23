@@ -13,6 +13,10 @@ as `https://www.example.com`, so the form does not make people write a scheme th
 `WebAddressFieldsMixin` makes a ModelSerializer use it for every `models.URLField`, keeping label,
 help_text and validators of the model in the OPTIONS metadata. `GoogleMapsEmbedField` and `LinesField`
 are the other two fields with a form of their own.
+
+`PhoneField` removes the spaces of a phone number before the validators (D65), so the same number is always
+saved the same way and nobody gets an error for a space; `PhoneFieldsMixin` uses it for the fields listed in
+`Meta.phone_fields`. `AuditFieldsMixin` gives who and when of a record, read only (U40).
 """
 
 import html
@@ -25,6 +29,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import URLValidator
 from django.db import models
 from django.db.models import QuerySet
+from django.utils.text import capfirst
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 from rest_framework.fields import empty, get_attribute
@@ -308,6 +313,64 @@ class WebAddressFieldsMixin:
     @property
     def serializer_field_mapping(self):
         return {**super().serializer_field_mapping, models.URLField: WebAddressField}
+
+
+class PhoneField(serializers.CharField):
+    """Phone number saved without spaces: `+39 02 1234567` becomes `+39021234567` (D65).
+
+    Removes every kind of space and the invisible marks of a copied number (Unicode category Cf) before all the
+    checks, `blank` and `max_length` included. The other characters stay: the validators decide on them.
+    """
+
+    def run_validation(self, data=empty):
+        if isinstance(data, str):
+            data = "".join(char for char in data if not char.isspace() and unicodedata.category(char) != "Cf")
+        return super().run_validation(data)
+
+
+class PhoneFieldsMixin:
+    """ModelSerializer mixin: the text fields named in `Meta.phone_fields` become a `PhoneField`, with the label,
+    help_text, max_length and validators of the model."""
+
+    def build_standard_field(self, field_name, model_field):
+        field_class, field_kwargs = super().build_standard_field(field_name, model_field)
+        if field_name in self._phone_fields() and issubclass(field_class, serializers.CharField):
+            field_class = PhoneField
+        return field_class, field_kwargs
+
+    def get_fields(self):
+        fields = super().get_fields()
+        text = (models.CharField, models.TextField)
+        columns = {field.name for field in self.Meta.model._meta.concrete_fields if isinstance(field, text)}
+        # The columns written under another name: there the spaces would stay.
+        columns -= {field.source for field in fields.values()}
+        for name in self._phone_fields():
+            # A wrong name would leave the spaces in the database without saying so; a subclass may have fewer fields.
+            right = isinstance(fields[name], PhoneField) if name in fields else name in columns
+            assert right, f"{type(self).__name__}.Meta.phone_fields: {name!r} is not a text field of this serializer."
+        return fields
+
+    def _phone_fields(self):
+        return getattr(self.Meta, "phone_fields", ())
+
+
+class AuditFieldsMixin:
+    """ModelSerializer mixin: `created_by`, `created_at`, `updated_by`, `updated_at` in read only (U40).
+
+    The users are the text of the record (`str()`), or null, and the dates ISO. Only the names listed in
+    `Meta.fields` are in the output. A list needs `select_related("created_by", "updated_by")` in its queryset.
+    """
+
+    audit_fields = ("created_by", "created_at", "updated_by", "updated_at")
+
+    def build_field(self, field_name, info, model_class, nested_depth):
+        if field_name not in self.audit_fields:
+            return super().build_field(field_name, info, model_class, nested_depth)
+        label = capfirst(model_class._meta.get_field(field_name).verbose_name)
+        if field_name in info.relations:
+            return serializers.StringRelatedField, {"label": label}
+        field_class, _kwargs = super().build_field(field_name, info, model_class, nested_depth)
+        return field_class, {"label": label, "read_only": True}
 
 
 def install_text_normalization():

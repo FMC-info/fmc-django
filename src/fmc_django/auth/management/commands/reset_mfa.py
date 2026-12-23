@@ -11,6 +11,7 @@ from django.db import transaction
 
 from fmc_django.auth import mfa, signals
 from fmc_django.auth.login_field import email_login
+from fmc_django.system.log.context import log_context
 
 
 class Command(BaseCommand):
@@ -29,7 +30,7 @@ class Command(BaseCommand):
         if user is None:
             raise CommandError("No user with that login.")
         # Sblocco e riga del log insieme (L01): se il log fallisce, i metodi restano.
-        with transaction.atomic():
+        with log_context(command="reset_mfa"), transaction.atomic():
             removed = mfa.remove_all(user)
             signals.mfa_reset.send(type(self), request=None, actor=None, user=user, removed=removed)
         self.stdout.write(f"Second factor removed: {removed} rows.")

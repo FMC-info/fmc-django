@@ -13,9 +13,13 @@ in the console; the rate limit of a view; database errors and transactions; what
   is the `log_domain` attribute of the view, otherwise the one of the longest module prefix of FMC_LOG_APP_DOMAINS
   that contains the module of the view (`apps.contacts.public` wins over `apps.contacts`, whatever the order of the
   setting), otherwise FMC_LOG_SYSTEM_DOMAIN.
+- The object of the code is the one of the table of the view (the model of its `queryset`, FMC_LOG_OBJECTS). A view
+  without a table, or whose table has no code, uses `RQ` (the table, if there is one, stays in `entity`); an access
+  denied before any view uses `AU`.
 - The user of the request is read after the error. When the error comes before the authentication (406, version)
   reading it runs the authentication: an authenticator that refuses (the CSRF check of the login, a wrong token)
-  makes the request anonymous, and the answer stays the one of the original error.
+  makes the request anonymous, and the answer stays the one of the original error. That request is also the
+  author of the row (L32) where the log middleware is missing.
 - An anonymous 4xx goes only to the console (L12), never to the database, when:
     - it is a 401, 403, 404, 406 or 429, with every method: scanners and bots would fill the log;
     - the request is a read (GET, HEAD, OPTIONS): the public lists have no rate limit;
@@ -31,6 +35,8 @@ in the console; the rate limit of a view; database errors and transactions; what
       reports), even with a limit, so they are not counted in the ceiling.
   An anonymous 4xx raised by the method of a view with its own limit keeps its row: the ceiling is then known
   (e.g. contacts 10/min, about 14,400 rows per IP per day). Every 4xx of a logged user and every 5xx keep their row.
+  A request stopped by the middleware of the forced password change never reaches this handler: the middleware
+  writes the row (93) of that logged user itself.
 - The console line of an anonymous refusal is an INFO of the logger `fmc_django.common.exceptions`: status, method,
   type of the exception and the path without the query string (`request.path`: filters and tokens of the query can
   carry personal data). The project shows it with its LOGGING (README).
@@ -56,22 +62,24 @@ in the console; the rate limit of a view; database errors and transactions; what
   (only the console would have it). The projects do not use ATOMIC_REQUESTS: the check `fmc_log.W001` warns.
 - An IntegrityError that is not a blocked deletion is often a bug (or two requests in a race): the user gets a 400,
   the console gets a warning with the traceback, frames and type only.
-- The row of the log has method, status, type of the exception and, for a validation, the codes per field; never
-  the path. A log that cannot be written never changes the answer: the console gets its traceback.
+- The row of the log has method, status, type of the exception and why it was refused (`detail["reasons"]`, L32:
+  see `common.reasons`, with its limits `FIELDS_MAX_DEPTH`, `FIELDS_MAX_ITEMS`, `FIELD_NAME_MAX_LENGTH`), and the
+  id of the record of a detail view; the path only in the summary, without the query string, when the log
+  middleware is on. Reasons or an id that cannot be read leave the row without them; a log that cannot be written
+  never changes the answer: the console gets its traceback.
 - Never in the log nor in the console: the values sent (personal data) and the text of an exception (it can
-  contain data, names of tables and columns, paths). Of a rejected request only field names and error codes,
-  bounded: `FIELDS_MAX_DEPTH` levels, `FIELDS_MAX_ITEMS` entries per level (then `+N`), names and codes cut to
-  `FIELD_NAME_MAX_LENGTH`; a name that is not an identifier or an index (the keys of a DictField are chosen by the
-  client) becomes `?`. A traceback written in the console (database error, row of the log not written) has the
-  frames and the type of each exception of the chain, not their text. The names of the records that block a
-  deletion are in the answer for the staff only, never in the log.
+  contain data, names of tables and columns, paths). A message in the reasons is a template of DRF or Django
+  written again without what was filled in it, never for a personal or secret field. A traceback written in the
+  console (database error, row of the log not written) has the frames and the type of each exception of the chain,
+  not their text. The names of the records that block a deletion are in the answer for the staff only, never in
+  the log.
 - Known limit: when a 4xx is caused by a signal receiver that fails (D42), the traceback in the console
   (L12) is not written by this handler: it is written by whoever calls `send_robust()`.
 """
 
 import logging
-import re
 import traceback
+from contextlib import nullcontext
 
 from django.core.exceptions import PermissionDenied as DjangoPermissionDenied
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -89,8 +97,21 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView, set_rollback
 from rest_framework.views import exception_handler as drf_exception_handler
 
+from fmc_django.common.reasons import FIELD_NAME_MAX_LENGTH as FIELD_NAME_MAX_LENGTH
+from fmc_django.common.reasons import FIELDS_MAX_DEPTH as FIELDS_MAX_DEPTH
+from fmc_django.common.reasons import FIELDS_MAX_ITEMS as FIELDS_MAX_ITEMS
+from fmc_django.common.reasons import (
+    _cut,
+    blocked_reasons,
+    constraint_reasons,
+    record_id,
+    refusal_reasons,
+    validation_reasons,
+    view_model,
+)
 from fmc_django.common.settings import fmc_setting
-from fmc_django.system.log import REJECTION_MESSAGES, log_event, reserved
+from fmc_django.system.log import REJECTION_MESSAGES, log_context, log_event, object_for, reserved
+from fmc_django.system.log.context import current_context
 
 logger = logging.getLogger(__name__)
 
@@ -98,8 +119,6 @@ VALIDATION, CONSTRAINT, PROTECTED, DENIED, NOT_FOUND, REFUSED, UNHANDLED = 90, 9
 ANONYMOUS_CONSOLE_ONLY = frozenset({401, 403, 404, 406, 429})
 DESCRIBE_LIMIT = 5
 NAME_MAX_LENGTH = 80
-FIELDS_MAX_DEPTH, FIELDS_MAX_ITEMS, FIELD_NAME_MAX_LENGTH = 4, 20, 50
-IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
 
 class ConfirmationRequired(APIException):
@@ -109,10 +128,6 @@ class ConfirmationRequired(APIException):
     status_code = status.HTTP_409_CONFLICT
     default_detail = _("Confirmation required.")
     default_code = "confirm_required"
-
-
-def _cut(text, length) -> str:
-    return text if len(text) <= length else text[: length - 1] + "…"
 
 
 def _record_name(obj) -> str:
@@ -164,6 +179,8 @@ def _protected_detail(exc, request) -> str:
     """How many records block the deletion (`protected_objects` of a ProtectedError, `restricted_objects` of a
     RestrictedError); their names only for the staff, so a client never reads the records of others."""
     blocking = exc.protected_objects if isinstance(exc, ProtectedError) else exc.restricted_objects
+    # None in an error raised by hand by the project.
+    blocking = blocking or ()
     count = len(blocking)
     detail = ngettext(
         "This record cannot be deleted: %(count)d linked record depends on it.",
@@ -226,17 +243,47 @@ def _log_outcome(exc, context, response):
         # %r: un "%0A" arriva decodificato in request.path, e senza %r spezzerebbe la riga falsificando il log.
         logger.info("Refused anonymous request: %s %r", info, getattr(request, "path", ""))
         return
+    reasons, data, object_id = [], None, ""
     try:
-        log_event(
-            reserved(_domain(view), number, REJECTION_MESSAGES.get(number, "")),
-            "error" if status_code >= 500 else "rejected",
-            entity=_entity(view),
-            info=info,
-            params={"method": method, "status": status_code},
-            data={"fields": _field_codes(exc)} if number == VALIDATION else None,
-        )
+        reasons, data = _reasons(exc, view, number)
+        object_id = record_id(view)
+    except Exception as failure:
+        logger.error("Could not read the reasons of the refusal: %s\n%s", info, _traceback_without_text(failure))
+    try:
+        with _as_request(request):
+            log_event(
+                reserved(_domain(view), _object_code(view, number), number, REJECTION_MESSAGES.get(number, "")),
+                "error" if status_code >= 500 else "rejected",
+                entity=_entity(view),
+                object_id=object_id or None,
+                info=info,
+                params={"method": method, "status": status_code},
+                data=data,
+                reasons=reasons,
+            )
     except Exception as failure:
         logger.error("Could not log the outcome of the request: %s\n%s", info, _traceback_without_text(failure))
+
+
+def _reasons(exc, view, number):
+    """(reasons, data) of the row for the reserved number of the outcome; nothing for a 500."""
+    if number == VALIDATION:
+        return validation_reasons(exc, view), None
+    if number == CONSTRAINT:
+        return constraint_reasons(exc, view)
+    if number == PROTECTED:
+        return blocked_reasons(exc), None
+    if number in (DENIED, NOT_FOUND, REFUSED):
+        return refusal_reasons(exc), None
+    return [], None
+
+
+def _as_request(request):
+    """The request of the error as the author of its row (L32) when no context has one (log middleware missing)."""
+    context = current_context()
+    if request is None or context.request is not None or context.user is not None:
+        return nullcontext()
+    return log_context(request=request, path=context.path, command=context.command)
 
 
 def _traceback_without_text(exc) -> str:
@@ -370,46 +417,13 @@ def _domain(view):
 
 def _entity(view):
     """Table of the view ("app.Model"), so the row can be filtered by table (L05); empty when unknown."""
-    queryset = getattr(view, "queryset", None)
-    model = getattr(queryset, "model", None)
+    model = view_model(view)
     return model._meta.label if model is not None else ""
 
 
-def _field_codes(exc):
-    """{field: [codes]} of a validation error: names and codes, never the values sent; bounded in depth, number of
-    entries and length of the names, because a DictField or a list with many=True lets the client choose them."""
-    if isinstance(exc, exceptions.ValidationError):
-        codes = exc.get_codes()
-    elif hasattr(exc, "error_dict"):
-        codes = {field: [error.code or "invalid" for error in errors] for field, errors in exc.error_dict.items()}
-    else:
-        codes = [error.code or "invalid" for error in exc.error_list]
-    return _bounded(codes if isinstance(codes, dict) else {"non_field_errors": codes}, 0)
-
-
-def _bounded(value, depth):
-    """A copy of the codes within the limits; two names hidden as `?` stay a single entry."""
-    if isinstance(value, dict | list | tuple) and depth >= FIELDS_MAX_DEPTH:
-        return "…"
-    if isinstance(value, dict):
-        items = list(value.items())
-        bounded = {}
-        for key, item in items[:FIELDS_MAX_ITEMS]:
-            bounded.setdefault(_field_name(key), _bounded(item, depth + 1))
-        if len(items) > FIELDS_MAX_ITEMS:
-            bounded["+"] = len(items) - FIELDS_MAX_ITEMS
-        return bounded
-    if isinstance(value, list | tuple):
-        bounded = [_bounded(item, depth + 1) for item in value[:FIELDS_MAX_ITEMS]]
-        if len(value) > FIELDS_MAX_ITEMS:
-            bounded.append(f"+{len(value) - FIELDS_MAX_ITEMS}")
-        return bounded
-    return _cut(str(value), FIELD_NAME_MAX_LENGTH)
-
-
-def _field_name(key):
-    """A name of a field or an index of a list as it is (cut); anything else, chosen by the client, as `?`."""
-    if isinstance(key, int):
-        return str(key)
-    key = str(key)
-    return _cut(key, FIELD_NAME_MAX_LENGTH) if IDENTIFIER.match(key) else "?"
+def _object_code(view, number):
+    """The object of the code: the table of the view, `RQ` without one, `AU` for an access denied before any view."""
+    if view is None and number == DENIED:
+        return "AU"
+    model = view_model(view)
+    return (object_for(model) if model is not None else None) or "RQ"

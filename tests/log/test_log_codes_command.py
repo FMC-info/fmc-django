@@ -46,47 +46,68 @@ def files_under(*roots):
 @override_settings(
     FMC_LOG_DOMAINS={"PLN": "planning", "ACC": "accounts"},
     FMC_LOG_SUBSYSTEMS={"PD": "pdf"},
+    FMC_LOG_OBJECTS={"tests.Folder": "FD", "tests.Document": "DC"},
     FMC_LOG_CODES_MODULE=SAMPLE,
 )
 class OutputTests(SimpleTestCase):
     def test_sections_come_in_order(self):
         out, _err = run()
-        headings = ["Domains", "Subsystems", "Severities", "Reserved codes", "Codes of the project"]
+        headings = ["Domains", "Objects", "Severities", "Reserved codes", "Codes of the project"]
         positions = [out.index(heading) for heading in headings]
         self.assertEqual(positions, sorted(positions))
 
-    def test_domains_are_sorted_and_subsystems_include_the_project_ones(self):
+    def test_domains_are_sorted(self):
         lines = run()[0].splitlines()
         self.assertLess(lines.index("  ACC  accounts"), lines.index("  PLN  planning"))
-        for line in ("  DB  database writes", "  FL  files", "  ML  mail", "  AU  access", "  PD  pdf"):
-            with self.subTest(line=line):
-                self.assertIn(line, lines)
         for line in ("  I  information", "  W  warning", "  E  error", "  S  severe", "  F  fatal"):
             with self.subTest(line=line):
                 self.assertIn(line, lines)
+
+    def test_objects_are_the_areas_and_the_tables_sorted_by_code(self):
+        lines = run()[0].splitlines()
+        start = lines.index("Objects") + 1
+        self.assertEqual(
+            lines[start : lines.index("", start)],
+            [
+                "  AU  access",
+                "  DC  tests.Document",
+                "  EX  external services",
+                "  FD  tests.Folder",
+                "  FL  files",
+                "  IS  fmc_settings.AppSettings",
+                "  LG  fmc_log.Log",
+                "  ML  mail",
+                "  PD  pdf",
+                "  RQ  request to a view without a table",
+            ],
+        )
+
+    @override_settings(FMC_LOG_OBJECTS=None, FMC_LOG_SUBSYSTEMS=None)
+    def test_malformed_settings_of_the_objects_do_not_stop_the_command(self):
+        self.assertIn("  LG  fmc_log.Log", run()[0].splitlines())
 
     @override_settings(FMC_LOG_DOMAINS={})
     def test_no_domains_declared(self):
         self.assertIn("  (none declared in FMC_LOG_DOMAINS)", run()[0].splitlines())
 
-    def test_reserved_codes_have_a_star_in_place_of_the_domain(self):
+    def test_reserved_codes_have_a_star_in_place_of_domain_and_object(self):
         lines = run()[0].splitlines()
         expected = {
-            "  *DB01I  record created",
-            "  *DB02I  record updated",
-            "  *DB03I  record deleted",
-            "  *DB90W  data rejected by validation (400)",
-            "  *DB91W  database constraint violated",
-            "  *DB92W  delete blocked by related records",
-            "  *AU93W  access denied (401, 403)",
-            "  *DB94W  resource not found (404)",
-            "  *DB95W  request not allowed (405, 409, 429, other 4xx)",
-            "  *DB99E  unhandled exception (500)",
+            "  *01I  record created",
+            "  *02I  record updated",
+            "  *03I  record deleted",
+            "  *90W  data rejected by validation (400)",
+            "  *91W  database constraint violated",
+            "  *92W  delete blocked by related records",
+            "  *93W  access denied (401, 403)",
+            "  *94W  resource not found (404)",
+            "  *95W  request not allowed (405, 409, 429, other 4xx)",
+            "  *99E  unhandled exception (500)",
         }
         reserved = [line for line in lines if line.startswith("  *")]
         self.assertEqual(set(reserved), expected)
         self.assertEqual(len(reserved), len(RESERVED))
-        self.assertEqual(reserved, sorted(reserved, key=lambda line: int(line[5:7])))  # per numero
+        self.assertEqual(reserved, sorted(reserved, key=lambda line: int(line[3:5])))  # per numero
 
     def test_codes_of_the_project_sorted_by_code_then_by_name(self):
         lines = run()[0].splitlines()
@@ -148,7 +169,7 @@ class MissingModuleTests(SimpleTestCase):
         lines = out.splitlines()
         self.assertEqual(lines[-1], "  Warning: the module 'common.log_codes' does not exist.")
         self.assertEqual(lines[-2], "Codes of the project")
-        self.assertIn("  *DB01I  record created", lines)  # il resto dell'elenco c'è
+        self.assertIn("  *01I  record created", lines)  # il resto dell'elenco c'è
         self.assertEqual(err, "")
 
     def test_the_default_module_is_read_when_it_exists(self):

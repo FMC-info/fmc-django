@@ -784,7 +784,13 @@ class DeletionAttackTests(TestCase):
         self.assert_refused_with_traces(author)
         logged = make_user("inlog")
         Log.objects.create(
-            service="SYS", subsystem="00", code="SYS0000", type="I", action="update", summary="x", created_by=logged
+            domain="SYS",
+            object_code="00",
+            code="SYS0000",
+            severity="I",
+            action="update",
+            summary="x",
+            created_by=logged,
         )
         self.assert_refused_with_traces(logged)
 

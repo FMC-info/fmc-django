@@ -11,6 +11,7 @@ path without the query string.
 """
 
 from functools import partial
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.conf import settings
@@ -31,6 +32,7 @@ from rest_framework.exceptions import (
     ErrorDetail,
     NotAuthenticated,
     NotFound,
+    PermissionDenied,
     Throttled,
     ValidationError,
 )
@@ -57,11 +59,11 @@ from fmc_django.common.exceptions import (
     VALIDATION,
     ConfirmationRequired,
     _domain,
-    _field_codes,
     describe_records,
     exception_handler,
 )
 from fmc_django.common.permissions import IsStaff
+from fmc_django.common.reasons import validation_reasons
 from fmc_django.common.viewsets import FilterByMapMixin
 from fmc_django.system.log.models import Log
 from tests.models import Entry, Folder, Memo
@@ -401,7 +403,7 @@ class DatabaseErrorTests(RefusedRequestTestCase):
         self.assertNotIn("secret-column", str(response.data))
         self.assertNotIn("tests_entry", str(response.data))
         [row] = self.new_rows(before)
-        self.assertEqual((row.code, row.action), ("SYSDB91W", "rejected"))
+        self.assertEqual((row.code, row.action), ("SYSEN91W", "rejected"))
         self.assertNotIn("secret-column", f"{row.summary} {row.detail}")
         self.assertEqual(row.detail["info"], "400 GET IntegrityError")
 
@@ -424,7 +426,7 @@ class DatabaseErrorTests(RefusedRequestTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertFalse(Folder.objects.filter(name="Partial").exists())
         self.assertEqual(Entry.objects.filter(title="taken").count(), 1)
-        self.assertEqual([row.code for row in self.new_rows(before)], ["SYSDB91W"])
+        self.assertEqual([row.code for row in self.new_rows(before)], ["SYSEN91W"])
 
     def test_a_database_error_writes_its_traceback_in_the_console_without_the_text(self):
         # Spesso è un errore del codice: il traceback serve, il testo del database no (nomi, colonne, valori).
@@ -455,7 +457,7 @@ class DatabaseErrorTests(RefusedRequestTestCase):
         before = self.last_pk()
         self.api.post("/entries/", {"title": "taken"}, format="json")
         [row] = self.new_rows(before)
-        self.assertEqual((row.code, row.type, row.entity), ("SYSDB91W", "W", "tests.Entry"))
+        self.assertEqual((row.code, row.severity, row.entity), ("SYSEN91W", "W", "tests.Entry"))
 
 
 @override_settings(**settings_for_tests)
@@ -516,7 +518,7 @@ class BlockedDeletionTests(RefusedRequestTestCase):
             before = self.last_pk()
             self.delete(user)
             [row] = self.new_rows(before)
-            self.assertEqual((row.code, row.action), ("SYSDB92W", "rejected"))
+            self.assertEqual((row.code, row.action), ("SYSFD92W", "rejected"))
             text = f"{row.summary} {row.detail}"
             for name in ("Alpha", "Beta", "Zeta", "Folder of Alpha"):
                 self.assertNotIn(name, text)
@@ -577,7 +579,7 @@ class RestrictedDeletionTests(RefusedRequestTestCase):
         before = self.last_pk()
         self.delete(self.staff)
         [row] = self.new_rows(before)
-        self.assertEqual((row.code, row.action, row.entity), ("SYSDB92W", "rejected", "tests.Folder"))
+        self.assertEqual((row.code, row.action, row.entity), ("SYSFD92W", "rejected", "tests.Folder"))
         self.assertEqual(row.detail["info"], "400 DELETE RestrictedError")
         text = f"{row.summary} {row.detail}"
         for name in ("Memo A", "Memo B", "Folder of the memos"):
@@ -617,28 +619,31 @@ class RefusedRequestLogTests(RefusedRequestTestCase):
         response = self.api.post("/entries/", {"title": "", "folder": "secret-value-123"}, format="json")
         self.assertEqual(response.status_code, 400)
         [row] = self.new_rows(before)
-        self.assertEqual((row.code, row.action), ("SYSDB90W", "rejected"))
-        self.assertIn("title", row.detail["data"]["fields"])
-        self.assertIn("folder", row.detail["data"]["fields"])
+        self.assertEqual((row.code, row.action), ("SYSEN90W", "rejected"))
+        self.assertEqual(
+            [(reason["field"], reason["code"]) for reason in row.detail["reasons"]],
+            [("title", "blank"), ("folder", "incorrect_type")],
+        )
+        self.assertIsNone(row.detail["data"])
         self.assertNotIn("secret-value-123", f"{row.summary} {row.detail}")
 
     def test_access_denied_of_a_logged_user_is_logged(self):
         before = self.last_pk()
         self.api.force_authenticate(self.plain)
         self.assertEqual(self.api.get("/staff-folders/").status_code, 403)
-        self.assertEqual([row.code for row in self.new_rows(before)], ["SYSAU93W"])
+        self.assertEqual([row.code for row in self.new_rows(before)], ["SYSFD93W"])
 
     def test_not_found_is_logged_only_for_logged_users(self):
         before = self.last_pk()
         self.api.force_authenticate(self.plain)
         self.assertEqual(self.api.get("/entries/999999/").status_code, 404)
-        self.assertEqual([row.code for row in self.new_rows(before)], ["SYSDB94W"])
+        self.assertEqual([row.code for row in self.new_rows(before)], ["SYSEN94W"])
 
     def test_method_not_allowed_is_refused(self):
         self.api.force_authenticate(self.staff)
         before = self.last_pk()
         self.assertEqual(self.api.delete("/entries/").status_code, 405)
-        self.assertEqual([row.code for row in self.new_rows(before)], ["SYSDB95W"])
+        self.assertEqual([row.code for row in self.new_rows(before)], ["SYSEN95W"])
 
     def test_confirmation_and_authenticated_throttle_are_refused(self):
         self.api.force_authenticate(self.staff)
@@ -647,7 +652,7 @@ class RefusedRequestLogTests(RefusedRequestTestCase):
                 before = self.last_pk()
                 with patch("tests.common.test_exceptions.EntryViewSet.list", side_effect=exc):
                     self.assertEqual(self.api.get("/entries/").status_code, status_code)
-                self.assertEqual([row.code for row in self.new_rows(before)], ["SYSDB95W"])
+                self.assertEqual([row.code for row in self.new_rows(before)], ["SYSEN95W"])
 
     def test_confirmation_required_is_a_409_with_its_own_code(self):
         exc = ConfirmationRequired({"conflicts": ["a", "b"]})
@@ -662,7 +667,7 @@ class RefusedRequestLogTests(RefusedRequestTestCase):
         with patch("tests.common.test_exceptions.EntryViewSet.list", side_effect=RuntimeError("path /srv/secret")):
             self.assertEqual(self.api.get("/entries/").status_code, 500)
         [row] = self.new_rows(before)
-        self.assertEqual((row.code, row.type, row.action), ("SYSDB99E", "E", "error"))
+        self.assertEqual((row.code, row.severity, row.action), ("SYSEN99E", "E", "error"))
         self.assertIn("RuntimeError", row.detail["info"])
         self.assertNotIn("secret", f"{row.summary} {row.detail}")
 
@@ -698,15 +703,20 @@ class RefusedRequestLogTests(RefusedRequestTestCase):
         self.assertIn("IntegrityError", line)
         self.assertNotIn("secret-value-123", line)
 
-    def test_validation_codes_of_a_dict_field_never_carry_the_keys_sent(self):
-        # Le chiavi di un DictField le sceglie il client: un indirizzo email non deve finire nel log.
+    def test_the_keys_of_a_dict_field_never_reach_the_log(self):
+        # The client chooses the keys of a DictField, also when they look like identifiers.
         self.api.force_authenticate(self.staff)
         before = self.last_pk()
-        response = self.api.post("/dict/", {"extra": {"mario.rossi@example.com": "x", "count": "y"}}, format="json")
+        sent = {"mario.rossi@example.com": "x", "mario_rossi": "y"}
+        response = self.api.post("/dict/", {"extra": sent}, format="json")
         self.assertEqual(response.status_code, 400)
         [row] = self.new_rows(before)
-        self.assertEqual(row.detail["data"]["fields"], {"extra": {"?": ["invalid"], "count": ["invalid"]}})
+        self.assertEqual(
+            [(reason["field"], reason["code"]) for reason in row.detail["reasons"]],
+            [("extra.?", "invalid"), ("extra.?", "invalid")],
+        )
         self.assertNotIn("mario", f"{row.summary} {row.detail}")
+        self.assertNotIn("rossi", f"{row.summary} {row.detail}")
 
     def test_django_validation_errors_are_a_400(self):
         raising = patch.object(
@@ -718,7 +728,9 @@ class RefusedRequestLogTests(RefusedRequestTestCase):
             response = self.api.get("/raising/")
         self.assertEqual((response.status_code, response.data), (400, {"title": ["Bad"]}))
         [row] = self.new_rows(before)
-        self.assertEqual((row.code, row.detail["data"]["fields"]), ("SYSDB90W", {"title": ["bad"]}))
+        self.assertEqual(
+            (row.code, row.detail["reasons"]), ("SYSRQ90W", [{"field": "title", "label": "Title", "code": "bad"}])
+        )
 
     def test_a_django_validation_error_without_fields_answers_in_detail(self):
         self.api.force_authenticate(self.staff)
@@ -729,14 +741,49 @@ class RefusedRequestLogTests(RefusedRequestTestCase):
     def test_django_permission_denied_and_404_are_handled_by_drf(self):
         self.api.force_authenticate(self.staff)
         for exc, status_code, code in (
-            (DjangoPermissionDenied(), 403, "SYSAU93W"),
-            (Http404(), 404, "SYSDB94W"),
+            (DjangoPermissionDenied(), 403, "SYSRQ93W"),
+            (Http404(), 404, "SYSRQ94W"),
         ):
             with self.subTest(status=status_code):
                 before = self.last_pk()
                 with patch.object(RaisingView, "raised", exc):
                     self.assertEqual(self.api.get("/raising/").status_code, status_code)
                 self.assertEqual([row.code for row in self.new_rows(before)], [code])
+
+
+@override_settings(**settings_for_tests)
+class ObjectCodeOfARefusalTests(RefusedRequestTestCase):
+    """The object of a refusal: the table of the view, `RQ` without one, `AU` for an access denied before any view."""
+
+    def test_a_view_without_a_table_uses_rq(self):
+        self.api.force_authenticate(self.staff)
+        before = self.last_pk()
+        self.assertEqual(self.api.post("/refusing/", {"name": "x"}, format="json").status_code, 400)
+        [row] = self.new_rows(before)
+        self.assertEqual((row.code, row.object_code, row.entity), ("SYSRQ90W", "RQ", ""))
+
+    @override_settings(FMC_LOG_OBJECTS={"tests.Folder": "FD"})
+    def test_a_table_without_a_code_uses_rq_and_keeps_the_table(self):
+        self.api.force_authenticate(self.staff)
+        before = self.last_pk()
+        self.assertEqual(self.api.delete("/entries/").status_code, 405)
+        [row] = self.new_rows(before)
+        self.assertEqual((row.code, row.entity), ("SYSRQ95W", "tests.Entry"))
+
+    def handle_without_a_view(self, exc):
+        request = SimpleNamespace(user=self.plain, method="GET", path="/x/")
+        before = self.last_pk()
+        exception_handler(exc, {"request": request})
+        [row] = self.new_rows(before)
+        return row.code, row.entity
+
+    def test_an_access_denied_before_any_view_uses_au(self):
+        for exc in (NotAuthenticated(), AuthenticationFailed(), PermissionDenied(), DjangoPermissionDenied()):
+            with self.subTest(exc=type(exc).__name__):
+                self.assertEqual(self.handle_without_a_view(exc), ("SYSAU93W", ""))
+
+    def test_another_refusal_without_a_view_uses_rq(self):
+        self.assertEqual(self.handle_without_a_view(NotFound()), ("SYSRQ94W", ""))
 
 
 @override_settings(**settings_for_tests)
@@ -798,21 +845,21 @@ class AnonymousRefusalTests(RefusedRequestTestCase):
         self.api.force_authenticate(self.plain)
         before = self.last_pk()
         self.assertEqual(self.api.get("/folders/", **UNSERVABLE).status_code, 406)
-        self.assertEqual([row.code for row in self.new_rows(before)], ["SYSDB95W"])
+        self.assertEqual([row.code for row in self.new_rows(before)], ["SYSFD95W"])
 
     def test_406_of_a_user_logged_with_the_session_is_logged(self):
         # Il 406 nasce prima dell'autenticazione: l'utente si legge dopo, dalla sessione vera.
         self.api.force_login(self.staff)
         before = self.last_pk()
         self.assertEqual(self.api.get("/staff-folders/", **UNSERVABLE).status_code, 406)
-        self.assertEqual([row.code for row in self.new_rows(before)], ["SYSDB95W"])
+        self.assertEqual([row.code for row in self.new_rows(before)], ["SYSFD95W"])
 
     def test_anonymous_unhandled_exception_on_a_read_is_logged(self):
         # Solo i 4xx anonimi in lettura vanno in console: un 500 resta nel log anche da anonimo.
         self.api.raise_request_exception = False
         before = self.last_pk()
         self.assertEqual(self.api.get("/refusing/").status_code, 500)
-        self.assertEqual([(row.code, row.action) for row in self.new_rows(before)], [("SYSDB99E", "error")])
+        self.assertEqual([(row.code, row.action) for row in self.new_rows(before)], [("SYSRQ99E", "error")])
 
     def test_anonymous_405_on_a_write_without_a_limit_goes_only_to_the_console(self):
         # Una scrittura anonima rifiutata resta nel log solo se la vista ha un limite di richieste.
@@ -841,7 +888,7 @@ class AnonymousRefusalTests(RefusedRequestTestCase):
         with patch.dict(ScopedRateThrottle.THROTTLE_RATES, {"refusing_test": "100/min"}):
             response = self.call_the_view(RefusingViewWithLimit, method="put")
         self.assertEqual(response.status_code, 405)
-        self.assertEqual([row.code for row in self.new_rows(before)], ["SYSDB95W"])
+        self.assertEqual([row.code for row in self.new_rows(before)], ["SYSRQ95W"])
 
     def test_anonymous_400_on_a_view_always_in_console_goes_only_to_the_console_even_with_a_limit(self):
         before = self.last_pk()
@@ -859,7 +906,7 @@ class AnonymousRefusalTests(RefusedRequestTestCase):
             with patch.object(RefusingViewAlwaysInConsole, "post", side_effect=RuntimeError("boom")):
                 with self.assertRaises(RuntimeError):
                     self.call_the_view(RefusingViewAlwaysInConsole)
-        self.assertEqual([(row.code, row.action) for row in self.new_rows(before)], [("SYSDB99E", "error")])
+        self.assertEqual([(row.code, row.action) for row in self.new_rows(before)], [("SYSRQ99E", "error")])
 
     def test_400_of_a_logged_user_on_a_view_always_in_console_is_logged(self):
         # L'attributo vale solo per gli anonimi: un utente autenticato lascia sempre la sua riga.
@@ -947,7 +994,7 @@ class AnonymousRefusalTests(RefusedRequestTestCase):
         response = ParsingViewWithLimit.as_view()(request)
         self.assertEqual(response.status_code, 400)
         [row] = self.new_rows(before)
-        self.assertEqual((row.code, row.action), ("SYSDB95W", "rejected"))
+        self.assertEqual((row.code, row.action), ("SYSRQ95W", "rejected"))
         self.assertEqual(row.detail["info"], "400 POST ParseError")
         self.assertIsNone(row.detail["data"])
         self.assertNotIn("not json", f"{row.summary} {row.detail}")
@@ -1147,14 +1194,14 @@ class DomainTests(TestCase):
             api.get("/declared/")
         row = Log.objects.order_by("-pk").first()
         self.assertEqual(Log.objects.count(), before + 1)
-        self.assertEqual((row.code, row.service), ("TSTDB95W", "TST"))
+        self.assertEqual((row.code, row.domain), ("TSTEN95W", "TST"))
 
     @override_settings(**settings_for_tests, FMC_LOG_APP_DOMAINS={"tests.common": "APP"})
     def test_the_row_is_written_in_the_domain_of_the_app_setting(self):
         api = APIClient()
         api.force_authenticate(get_user_model().objects.create_user("plain"))
         api.get("/staff-folders/")
-        self.assertEqual(Log.objects.order_by("-pk").first().code, "APPAU93W")
+        self.assertEqual(Log.objects.order_by("-pk").first().code, "APPFD93W")
 
     @override_settings(**settings_for_tests, FMC_LOG_APP_DOMAINS={"tests.common": "APP"})
     def test_the_domain_of_the_view_wins_over_the_setting_in_the_row(self):
@@ -1162,68 +1209,63 @@ class DomainTests(TestCase):
         api.force_authenticate(get_user_model().objects.create_user("plain"))
         with patch("tests.common.test_exceptions.DeclaredDomainViewSet.list", side_effect=Throttled()):
             api.get("/declared/")
-        self.assertEqual(Log.objects.order_by("-pk").first().code, "TSTDB95W")
+        self.assertEqual(Log.objects.order_by("-pk").first().code, "TSTEN95W")
 
     @override_settings(**settings_for_tests, FMC_LOG_SYSTEM_DOMAIN="TST")
     def test_the_row_falls_back_to_the_system_domain_setting(self):
         api = APIClient()
         api.force_authenticate(get_user_model().objects.create_user("plain"))
         api.get("/staff-folders/")
-        self.assertEqual(Log.objects.order_by("-pk").first().code, "TSTAU93W")
+        self.assertEqual(Log.objects.order_by("-pk").first().code, "TSTFD93W")
 
 
-class FieldCodesTests(SimpleTestCase):
+class FieldReasonsTests(SimpleTestCase):
+    """The reasons of a validation error raised without a serializer: names chosen by the code of the view."""
+
+    def fields(self, exc):
+        return [(reason.get("field"), reason["code"]) for reason in validation_reasons(exc)]
+
     def test_django_validation_error_by_field_and_as_list(self):
         by_field = DjangoValidationError({"year": [DjangoValidationError("Bad 2026", code="invalid_year")]})
-        self.assertEqual(_field_codes(by_field), {"year": ["invalid_year"]})
+        self.assertEqual(self.fields(by_field), [("year", "invalid_year")])
         as_list = DjangoValidationError(["Value 'x' wrong", DjangoValidationError("y", code="required")])
-        self.assertEqual(_field_codes(as_list), {"non_field_errors": ["invalid", "required"]})
+        self.assertEqual(self.fields(as_list), [(None, "invalid"), (None, "required")])
 
     def test_drf_validation_error_codes(self):
         self.assertEqual(
-            _field_codes(ValidationError({"name": [ErrorDetail("Wrong.", code="blank")]})), {"name": ["blank"]}
+            self.fields(ValidationError({"name": [ErrorDetail("Wrong.", code="blank")]})), [("name", "blank")]
         )
-        self.assertEqual(_field_codes(ValidationError("x", code="oops")), {"non_field_errors": ["oops"]})
+        self.assertEqual(self.fields(ValidationError("x", code="oops")), [(None, "oops")])
 
     def test_names_that_are_not_identifiers_are_hidden(self):
-        # Le chiavi di un DictField le sceglie il client; gli indici di un ListField restano.
-        codes = _field_codes(
-            ValidationError({"extra": {"mario.rossi@example.com": ["x"], "Rossi Mario": ["x"], "count": ["x"]}})
-        )
-        self.assertEqual(codes, {"extra": {"?": ["invalid"], "count": ["invalid"]}})
+        exc = ValidationError({"extra": {"mario.rossi@example.com": ["x"], "Rossi Mario": ["x"], "count": ["x"]}})
+        self.assertEqual(self.fields(exc), [("extra.?", "invalid"), ("extra.?", "invalid"), ("extra.count", "invalid")])
         self.assertEqual(
-            _field_codes(ValidationError({"tags": {0: ["x"], 3: ["x"]}})),
-            {"tags": {"0": ["invalid"], "3": ["invalid"]}},
+            self.fields(ValidationError({"tags": {0: ["x"], 3: ["x"]}})),
+            [("tags.0", "invalid"), ("tags.3", "invalid")],
         )
 
     def test_long_names_and_codes_are_cut(self):
         long_name = "n" * 200
-        codes = _field_codes(ValidationError({long_name: [ErrorDetail("x", code="c" * 200)]}))
-        [(name, [code])] = codes.items()
+        [(name, code)] = self.fields(ValidationError({long_name: [ErrorDetail("x", code="c" * 200)]}))
         self.assertEqual(name, "n" * (FIELD_NAME_MAX_LENGTH - 1) + "…")
         self.assertEqual(code, "c" * (FIELD_NAME_MAX_LENGTH - 1) + "…")
 
     def test_the_entries_beyond_the_limit_are_only_counted(self):
         extra = FIELDS_MAX_ITEMS + 7
-        codes = _field_codes(ValidationError({f"field_{index}": ["x"] for index in range(extra)}))
-        self.assertEqual(len(codes), FIELDS_MAX_ITEMS + 1)
-        self.assertEqual(codes["+"], 7)
-        # many=True: una voce per riga inviata, anche quelle senza errori.
-        rows = _field_codes(ValidationError({"lines": [{"qty": ["x"]}] + [{}] * (extra - 1)}))["lines"]
-        self.assertEqual(len(rows), FIELDS_MAX_ITEMS + 1)
-        self.assertEqual((rows[0], rows[-1]), ({"qty": ["invalid"]}, "+7"))
+        reasons = validation_reasons(ValidationError({f"field_{index}": ["x"] for index in range(extra)}))
+        self.assertEqual(len(reasons), FIELDS_MAX_ITEMS + 1)
+        self.assertEqual(reasons[-1], {"code": "more", "count": 7})
+        # many=True: the rows without errors make no item.
+        rows = self.fields(ValidationError({"lines": [{"qty": ["x"]}] + [{}] * (extra - 1)}))
+        self.assertEqual(rows, [("lines.0.qty", "invalid")])
 
     def test_the_depth_is_limited(self):
         nested = ["x"]
         for _ in range(FIELDS_MAX_DEPTH + 3):
             nested = {"inner": nested}
-        codes = _field_codes(ValidationError({"outer": nested}))
-        depth = 0
-        while isinstance(codes, dict):
-            codes = codes.get("outer", codes.get("inner"))
-            depth += 1
-        self.assertEqual(codes, "…")
-        self.assertEqual(depth, FIELDS_MAX_DEPTH)
+        [(name, _)] = self.fields(ValidationError({"outer": nested}))
+        self.assertEqual(name.split("."), ["outer", *["inner"] * (FIELDS_MAX_DEPTH - 1), "…"])
 
 
 class HandlerWithoutAViewTests(SimpleTestCase):
@@ -1239,4 +1281,4 @@ class HandlerWithoutAViewTests(SimpleTestCase):
         with patch("fmc_django.common.exceptions.log_event") as log_event:
             self.assertIsNone(exception_handler(RuntimeError("boom"), {}))
         code, action = log_event.call_args.args
-        self.assertEqual((code.code, action), ("SYSDB99E", "error"))
+        self.assertEqual((code.code, action), ("SYSRQ99E", "error"))

@@ -1,7 +1,7 @@
 """Lookup `ilike`: search with wildcards on text fields, the same on SQLite and PostgreSQL.
 
-    Log.objects.filter(code__ilike="ACC*01I")     # ACCDB01I, ACCAU01I...
-    Log.objects.filter(code__ilike="ACCDB0%I")    # exactly one character where the % is
+    Log.objects.filter(code__ilike="ACC*01I")     # ACCCL01I, ACCFT01I...
+    Log.objects.filter(code__ilike="ACCCL0%I")    # exactly one character where the % is
 
 Syntax of the pattern: `*` is any sequence of characters, also empty; `%` is exactly one character;
 `_` is a plain underscore; everything else is literal. The pattern is anchored to the whole value

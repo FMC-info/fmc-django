@@ -271,7 +271,7 @@ class ItalianPhoneTests(ValidatorTestCase):
     def test_the_message_is_the_one_of_the_projects(self):
         with self.assertRaises(ValidationError) as raised:
             validate_italian_phone("12")
-        self.assertEqual(raised.exception.messages, ["The telephone number must be in the format: +39 1234567890."])
+        self.assertEqual(raised.exception.messages, ["The telephone number must be in the format: +391234567890."])
 
 
 class PostalCodeTests(ValidatorTestCase):

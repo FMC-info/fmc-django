@@ -3,9 +3,10 @@
 from io import StringIO
 
 from cryptography.fernet import Fernet
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.db import connection
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
@@ -65,7 +66,7 @@ class AppSettingsApiTests(TestCase):
     def test_log_names_the_secret_field_without_its_value(self):
         self.client.patch(URL, {"mail_password": "s3cret-pass", "mail_host": "smtp.example.it"}, format="json")
         row = Log.objects.filter(entity=AppSettings._meta.label).latest("pk")
-        self.assertEqual(row.service, "SYS")
+        self.assertEqual((row.domain, row.code), ("SYS", "SYSIS02I"))
         self.assertNotIn("s3cret-pass", str(row.detail) + row.summary)
         self.assertIn("mail_password", str(row.detail))
 
@@ -108,6 +109,19 @@ class AppSettingsApiTests(TestCase):
 
     def test_port_must_be_a_real_port(self):
         self.assertEqual(self.client.patch(URL, {"mail_port": 70000}, format="json").status_code, 400)
+
+    @override_settings(
+        REST_FRAMEWORK={
+            **settings.REST_FRAMEWORK,
+            "EXCEPTION_HANDLER": "fmc_django.common.exceptions.exception_handler",
+        }
+    )
+    def test_a_refused_change_is_logged_on_the_settings_table(self):
+        # L32: the table of the view, not RQ (a view without a table).
+        self.client.patch(URL, {"mail_port": 80}, format="json")
+        row = Log.objects.get(action="rejected")
+        self.assertEqual((row.code, row.entity), ("SYSIS90W", "fmc_settings.AppSettings"))
+        self.assertEqual([reason["field"] for reason in row.detail["reasons"]], ["mail_port"])
 
     def test_port_only_among_the_smtp_ones(self):
         for port in (1, 80, 143, 2526, 65535):
@@ -159,11 +173,24 @@ class RotateKeyCommandTests(TestCase):
             settings_row = get_settings()
             settings_row.mail_password = "s3cret-pass"
             settings_row.save()
-        with override_settings(SETTINGS_ENCRYPTION_KEY=f"{KEY_B},{KEY_A}", FMC_SETTINGS_ROTATE_CODE="SYSDB11I"):
+        with override_settings(SETTINGS_ENCRYPTION_KEY=f"{KEY_B},{KEY_A}", FMC_SETTINGS_ROTATE_CODE="SYSIS11I"):
             call_command("rotate_encryption_key", stdout=StringIO())
-        row = Log.objects.get(code="SYSDB11I")
+        row = Log.objects.get(code="SYSIS11I")
         self.assertEqual(row.detail.get("data"), {"rotated": 1, "unreadable": 0})
         self.assertNotIn("s3cret-pass", str(row.detail))
+
+    def test_a_wrong_code_in_the_settings_rewrites_nothing(self):
+        with override_settings(SETTINGS_ENCRYPTION_KEY=KEY_A):
+            settings_row = get_settings()
+            settings_row.mail_password = "s3cret-pass"
+            settings_row.save()
+        token, rows = raw_password(), Log.objects.count()
+        for value in ("SYSDB11I", "SYSIS02I", "nonsense"):
+            with self.subTest(value=value):
+                with override_settings(SETTINGS_ENCRYPTION_KEY=f"{KEY_B},{KEY_A}", FMC_SETTINGS_ROTATE_CODE=value):
+                    with self.assertRaisesMessage(CommandError, "FMC_SETTINGS_ROTATE_CODE"):
+                        call_command("rotate_encryption_key", stdout=StringIO())
+                self.assertEqual((raw_password(), Log.objects.count()), (token, rows))
 
     def test_rotation_moves_the_secrets_to_the_new_key(self):
         with override_settings(SETTINGS_ENCRYPTION_KEY=KEY_A):

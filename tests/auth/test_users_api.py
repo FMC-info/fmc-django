@@ -211,10 +211,10 @@ class DeletionTests(UsersApiTestCase):
         user = make_user("fresh")
         # Le righe dello staff sul suo account e le tabelle del pacchetto non contano.
         Log.objects.create(
-            service="SYS",
-            subsystem="US",
+            domain="SYS",
+            object_code="US",
             code="SYSUS01I",
-            type="I",
+            severity="I",
             action="created",
             summary="x",
             created_by=self.staff,
@@ -234,7 +234,7 @@ class DeletionTests(UsersApiTestCase):
         logged.save()
         author = make_user("author")
         Log.objects.create(
-            service="SYS", subsystem="US", code="SYSUS01I", type="I", action="x", summary="x", created_by=author
+            domain="SYS", object_code="US", code="SYSUS01I", severity="I", action="x", summary="x", created_by=author
         )
         owner = make_user("owner")
         Document.objects.create(title="Doc", created_by=owner)

@@ -236,10 +236,10 @@ _PARTITA_IVA = re.compile(r"(?:IT)?([0-9]{11})", re.IGNORECASE)
 
 
 def validate_italian_phone(value):
-    """`+39` and ten digits, with an optional space after the prefix (`+39 0212345678`)."""
+    """`+39` and ten digits; the space after the prefix of the numbers saved before PhoneField is still accepted."""
     if not _ITALIAN_PHONE.fullmatch(value):
         raise ValidationError(
-            _("The telephone number must be in the format: +39 1234567890."), code="invalid_italian_phone"
+            _("The telephone number must be in the format: +391234567890."), code="invalid_italian_phone"
         )
 
 

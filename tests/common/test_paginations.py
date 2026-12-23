@@ -1,13 +1,40 @@
 """CustomPagination: sizes read from the settings at every request, `page_size` of the client, envelope."""
 
-from django.test import TestCase, override_settings
+import sys
+from pathlib import Path
+
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import translation
 from rest_framework.test import APIClient
 
-from fmc_django.common.paginations import CustomPagination
+import fmc_django
+from fmc_django.common.pagination import CustomPagination
 from tests.models import Entry
 
 PUBLIC = "/public/"
+OLD_MODULE = "fmc_django.common.paginations"
+
+
+class OldModuleNameTests(SimpleTestCase):
+    def test_the_old_module_still_works_and_warns_at_import(self):
+        previous = sys.modules.pop(OLD_MODULE, None)
+        if previous is not None:
+            self.addCleanup(sys.modules.__setitem__, OLD_MODULE, previous)
+        with self.assertWarns(DeprecationWarning) as caught:
+            import fmc_django.common.paginations as old_module
+        self.assertIs(old_module.CustomPagination, CustomPagination)
+        # L'avviso indica la riga di chi importa, non il pacchetto.
+        self.assertEqual(caught.filename, __file__)
+        self.assertIn("fmc_django.common.pagination", str(caught.warning))
+
+    def test_the_package_imports_only_the_new_name(self):
+        root = Path(fmc_django.__file__).parent
+        old = [
+            str(path.relative_to(root))
+            for path in root.rglob("*.py")
+            if path.name != "paginations.py" and "paginations" in path.read_text(encoding="utf-8")
+        ]
+        self.assertEqual(old, [])
 
 
 @override_settings(ROOT_URLCONF="tests.common.urls")

@@ -14,9 +14,9 @@ from fmc_django.common.lookups import ILike, has_wildcards, install_ilike, like_
 from tests.models import Folder, Parcel
 
 ROWS = [
-    "ACCDB01I",
+    "ACCCL01I",
     "ACCAU01I",
-    "accdb02i",
+    "acccl02i",
     "ACC_DB",
     "ACCXDB",
     "A*C",
@@ -34,17 +34,17 @@ NOT_EMPTY = [row for row in ROWS if row]
 
 # pattern -> valori che trova. `*` qualsiasi sequenza, `%` un carattere, `_` e `\` letterali.
 CASES = {
-    "ACC*01I": ["ACCAU01I", "ACCDB01I"],
-    "acc*01i": ["ACCAU01I", "ACCDB01I"],
-    "*DB01I": ["ACCDB01I"],
-    "ACCDB0%I": ["ACCDB01I", "accdb02i"],
+    "ACC*01I": ["ACCAU01I", "ACCCL01I"],
+    "acc*01i": ["ACCAU01I", "ACCCL01I"],
+    "*CL01I": ["ACCCL01I"],
+    "ACCCL0%I": ["ACCCL01I", "acccl02i"],
     "ACC_DB": ["ACC_DB"],
     "ACC*DB": ["ACCXDB", "ACC_DB"],
-    "ACCDB01i": ["ACCDB01I"],
+    "ACCCL01i": ["ACCCL01I"],
     # ancorato a tutto il valore
-    "ACCDB": [],
-    "ACCDB01": [],
-    "CDB01I": [],
+    "ACCCL": [],
+    "ACCCL01": [],
+    "CCL01I": [],
     "*": sorted(ROWS),
     "**": sorted(ROWS),
     "***": sorted(ROWS),
@@ -75,7 +75,7 @@ class PatternTests(SimpleTestCase):
             "": "",
             "abc": "abc",
             "ACC*01I": "ACC%01I",
-            "ACCDB0%I": "ACCDB0_I",
+            "ACCCL0%I": "ACCCL0_I",
             "a_b": "a\\_b",
             "a\\b": "a\\\\b",
             "**": "%",

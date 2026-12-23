@@ -13,8 +13,8 @@ msgstr ""
 msgid "Enter a valid user id."
 msgstr "Inserisci un id utente valido."
 
-msgid "Enter a valid date (YYYY-MM-DD)."
-msgstr "Inserisci una data valida (AAAA-MM-GG)."
+msgid "Enter a valid date (YYYY-MM-DD) or date and time (YYYY-MM-DDTHH:MM)."
+msgstr "Inserisci una data valida (AAAA-MM-GG) o data e ora (AAAA-MM-GGTHH:MM)."
 
 msgid "Audit log"
 msgstr "Log di audit"
@@ -37,8 +37,8 @@ msgstr "Fatale"
 msgid "domain"
 msgstr "dominio"
 
-msgid "subsystem"
-msgstr "sottosistema"
+msgid "object"
+msgstr "oggetto"
 
 msgid "code"
 msgstr "codice"
@@ -75,6 +75,43 @@ msgstr "riga del log"
 
 msgid "log entries"
 msgstr "righe del log"
+
+msgctxt "log area"
+msgid "files"
+msgstr "file"
+
+msgctxt "log area"
+msgid "mail"
+msgstr "posta"
+
+msgctxt "log area"
+msgid "access"
+msgstr "accesso"
+
+msgctxt "log area"
+msgid "external services"
+msgstr "servizi esterni"
+
+msgctxt "log area"
+msgid "request to a view without a table"
+msgstr "richiesta a una vista senza tabella"
+
+msgctxt "log area"
+msgid "database writes"
+msgstr "scritture sul database"
+
+msgctxt "log author"
+msgid "Anonymous"
+msgstr "Anonimo"
+
+msgctxt "log author"
+msgid "System"
+msgstr "Sistema"
+
+#, python-format
+msgctxt "log author"
+msgid "Command: %(name)s"
+msgstr "Comando: %(name)s"
 
 msgctxt "log sentence"
 msgid "Creation"
@@ -257,8 +294,8 @@ msgstr ""
 msgid "Enter a valid phone number (e.g. +39 02 1234567 or +1 555-123-4567)."
 msgstr "Inserisci un numero di telefono valido (ad esempio +39 02 1234567 o +1 555-123-4567)."
 
-msgid "The telephone number must be in the format: +39 1234567890."
-msgstr "Il numero di telefono deve avere il formato: +39 1234567890."
+msgid "The telephone number must be in the format: +391234567890."
+msgstr "Il numero di telefono deve avere il formato: +391234567890."
 
 msgid "Enter a valid postal code: five digits (e.g. 20121)."
 msgstr "Inserisci un CAP valido: cinque cifre (ad esempio 20121)."

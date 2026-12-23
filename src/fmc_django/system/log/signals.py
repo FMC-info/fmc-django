@@ -7,6 +7,6 @@ cannot be saved the error goes up, as with a direct write.
 
 from django.dispatch import Signal
 
-# Argomento: row, dizionario con i campi della riga (service, subsystem, code, type, entity,
-# object_id, action, summary, detail, created_by, created_by_name).
+# Sent by log_event(), received by receivers.save_row; `row` keys are the Log fields: domain, object_code,
+# code, severity, entity, object_id, action, summary, detail, created_by, created_by_name (L19).
 audit_event = Signal()

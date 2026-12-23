@@ -43,6 +43,9 @@ PASSWORD_CHANGE_REQUIRED = _("Change the temporary password before going on.")
 class PasswordChangeRequiredError(PermissionDenied):
     """403 with `code: "password_change_required"`, the same body as the one of the middleware."""
 
+    # The code that ends up in the reasons of the log row.
+    default_code = CODE
+
     def __init__(self):
         super().__init__({"detail": str(PASSWORD_CHANGE_REQUIRED), "code": CODE})
 

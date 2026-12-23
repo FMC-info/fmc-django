@@ -77,6 +77,8 @@ class AppSettingsSerializer(serializers.ModelSerializer):
 class AppSettingsView(RetrieveUpdateAPIView):
     """GET and PATCH of the single settings row (staff only)."""
 
+    # L32: the table named by the log of a refused request; the row comes from get_object().
+    queryset = AppSettings.objects.all()
     serializer_class = AppSettingsSerializer
     permission_classes = [IsStaff]
     http_method_names = ["get", "patch", "head", "options"]

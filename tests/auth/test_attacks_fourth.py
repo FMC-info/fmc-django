@@ -519,11 +519,13 @@ class CostOfABlockedRequestTests(SessionTestCase):
         self.other.get("/counted/")
         self.assertEqual(RAN, ["permission", "throttle", "get"])
 
+    @override_settings(FMC_LOG_DOMAINS={"SYS": "system"})
     def test_the_queries_of_a_request(self):
         # Sessione, utente, scadenza della provvisoria, cambio obbligato: le ultime due sono del pacchetto.
         with self.assertNumQueries(4):
             self.assertEqual(self.other.get("/page/").status_code, 200)
-        with self.assertNumQueries(4):
+        # La richiesta fermata ne fa una in più: la riga del log.
+        with self.assertNumQueries(5):
             self.assert_blocked(self.client.get("/page/"))
         with self.assertNumQueries(0):
             self.assertIn(APIClient().get("/page/").status_code, (401, 403))
@@ -538,13 +540,12 @@ class CostOfABlockedRequestTests(SessionTestCase):
             self.client.post("/page/?token=query-secret", {"password": "body-secret", "title": "x"}, format="json")
         )
         rows = list(Log.objects.values())
-        # Una riga se ferma la vista (gestore delle eccezioni), nessuna se ferma il middleware.
-        self.assertLessEqual(len(rows), 1, rows)
+        # Una riga sola, di chi ferma: qui il middleware.
+        self.assertEqual(len(rows), 1, rows)
         text = repr(rows)
         for secret in ("query-secret", "body-secret", self.temporary, SECRET):
             self.assertNotIn(secret, text)
-        if rows:
-            self.assertIn("403 POST PasswordChangeRequiredError", text)
+        self.assertIn("403 POST PasswordChangeRequiredError", text)
 
     @override_settings(
         REST_FRAMEWORK={

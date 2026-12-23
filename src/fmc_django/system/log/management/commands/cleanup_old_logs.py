@@ -4,18 +4,20 @@
 - W, E, S, F: FMC_LOG_ERROR_RETENTION_DAYS (default 730);
 - rows of FMC_LOG_SYSTEM_DOMAIN (default SYS): never.
 
-With FMC_LOG_CLEANUP_CODE set, one summary row with the counts (action bulk).
+With FMC_LOG_CLEANUP_CODE set, one summary row with the counts (action bulk). A wrong code stops the
+command before anything is deleted, also with --dry-run.
 Usage: python manage.py cleanup_old_logs [--dry-run]
 """
 
 from datetime import timedelta
 
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
 from fmc_django.common.settings import fmc_setting
-from fmc_django.system.log.codes import LogCode
+from fmc_django.system.log.codes import setting_code
+from fmc_django.system.log.context import log_context
 from fmc_django.system.log.models import Log, Severity
 from fmc_django.system.log.writing import log_event
 
@@ -30,13 +32,18 @@ class Command(BaseCommand):
         parser.add_argument("--dry-run", action="store_true", help="Count the rows without deleting them.")
 
     def handle(self, *args, **options):
+        # Prima di cancellare: con un codice sbagliato la riga di riepilogo fallirebbe a righe già tolte.
+        try:
+            code = setting_code("FMC_LOG_CLEANUP_CODE", MESSAGE)
+        except ValueError as error:
+            raise CommandError(str(error)) from error
         now = timezone.now()
-        rows = Log.objects.exclude(service=fmc_setting("FMC_LOG_SYSTEM_DOMAIN"))
+        rows = Log.objects.exclude(domain=fmc_setting("FMC_LOG_SYSTEM_DOMAIN"))
         info_limit = now - timedelta(days=fmc_setting("FMC_LOG_RETENTION_DAYS"))
         error_limit = now - timedelta(days=fmc_setting("FMC_LOG_ERROR_RETENTION_DAYS"))
         groups = {
-            "info": rows.filter(type=Severity.INFO, created_at__lt=info_limit),
-            "warnings_and_errors": rows.exclude(type=Severity.INFO).filter(created_at__lt=error_limit),
+            "info": rows.filter(severity=Severity.INFO, created_at__lt=info_limit),
+            "warnings_and_errors": rows.exclude(severity=Severity.INFO).filter(created_at__lt=error_limit),
         }
         if options["dry_run"]:
             counts = {name: queryset.count() for name, queryset in groups.items()}
@@ -44,16 +51,16 @@ class Command(BaseCommand):
             return
         counts = {name: queryset.delete()[0] for name, queryset in groups.items()}
         self.stdout.write(self.style.SUCCESS(f"cleanup_old_logs deleted: {self._text(counts)}"))
-        code = fmc_setting("FMC_LOG_CLEANUP_CODE")
         if code:
-            log_event(
-                LogCode.parse(code, MESSAGE),
-                "bulk",
-                entity=Log._meta.label,
-                info=self._text(counts),
-                data=counts,
-                params=counts,
-            )
+            with log_context(command="cleanup_old_logs"):
+                log_event(
+                    code,
+                    "bulk",
+                    entity=Log._meta.label,
+                    info=self._text(counts),
+                    data=counts,
+                    params=counts,
+                )
 
     @staticmethod
     def _text(counts):

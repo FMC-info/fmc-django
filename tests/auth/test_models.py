@@ -249,7 +249,7 @@ class TranslationTests(TestCase):
                 "Cambia la password provvisoria prima di continuare.",
             )
             self.assertEqual(
-                str(_("Temporary password given to user #%(user)s")) % {"user": 7},
+                str(_("Temporary password given to user %(record)s")) % {"record": "#7"},
                 "Password provvisoria data all'utente #7",
             )
             # Testi di AbstractUser: la traduzione è quella del catalogo di Django.

@@ -18,12 +18,14 @@ from fmc_django.system.log import (
     log_created,
     log_deleted,
     log_event,
+    log_m2m,
     log_updated,
     record_snapshot,
 )
 from fmc_django.system.log.receivers import save_row
 from fmc_django.system.log.redaction import REDACTED
 from fmc_django.system.log.writing import SUMMARY_MAX_LENGTH, build_summary
+from fmc_django.system.settings.models import AppSettings
 from tests.models import Document, Folder, Person
 
 SENT = LogCode("TST", "ML", 4, "I")
@@ -32,6 +34,10 @@ SENT = LogCode("TST", "ML", 4, "I")
 @override_settings(FMC_LOG_DOMAINS={"TST": "tests"})
 class WritingTestCase(TestCase):
     def setUp(self):
+        # A process that no command started: `python -m django test` would otherwise be the author of the rows.
+        process = patch("sys.argv", ["runtests.py"])
+        process.start()
+        self.addCleanup(process.stop)
         self.rows = []
         # Solo le righe inviate, senza salvarle: questi test non riguardano il modello.
         audit_event.disconnect(dispatch_uid="fmc_log.save_row")
@@ -55,17 +61,23 @@ class LogEventTests(WritingTestCase):
         self.assertEqual(
             self.row,
             {
-                "service": "TST",
-                "subsystem": "ML",
+                "domain": "TST",
+                "object_code": "ML",
                 "code": "TSTML04I",
-                "type": "I",
+                "severity": "I",
                 "entity": "",
                 "object_id": "",
                 "action": "create",
                 "summary": "CREATE | 'summary sent'",
-                "detail": {"action": "create", "info": "summary sent", "changes": None, "data": None},
+                "detail": {
+                    "action": "create",
+                    "info": "summary sent",
+                    "changes": None,
+                    "data": None,
+                    "author_kind": "system",
+                },
                 "created_by": None,
-                "created_by_name": "",
+                "created_by_name": "system",
             },
         )
 
@@ -180,8 +192,9 @@ class RecordHelpersTests(WritingTestCase):
         log_created("TST", document)
         log_deleted("TST", document)
         created, deleted = self.rows
-        self.assertEqual((created["code"], created["action"]), ("TSTDB01I", "create"))
-        self.assertEqual((deleted["code"], deleted["type"], deleted["action"]), ("TSTDB03I", "I", "delete"))
+        self.assertEqual((created["code"], created["action"]), ("TSTDC01I", "create"))
+        self.assertEqual((created["object_code"], deleted["object_code"]), ("DC", "DC"))
+        self.assertEqual((deleted["code"], deleted["severity"], deleted["action"]), ("TSTDC03I", "I", "delete"))
         self.assertEqual(deleted["detail"]["data"]["title"], "Offer")
 
     def test_update_without_changes_writes_nothing(self):
@@ -189,8 +202,134 @@ class RecordHelpersTests(WritingTestCase):
         log_updated("TST", document, [])
         self.assertEqual(self.rows, [])
         log_updated("TST", document, [{"field": "title", "label": "Title", "old": "a", "new": "b"}])
-        self.assertEqual(self.row["code"], "TSTDB02I")
+        self.assertEqual(self.row["code"], "TSTDC02I")
         self.assertEqual(self.row["summary"], "UPDATE | 'Offer' | Document\nTitle: a → b")
+
+    def test_a_failing_str_never_stops_the_row(self):
+        document = Document.objects.create(title="Offer")
+        for error in (ValueError("Mario Rossi"), AttributeError("x"), TypeError("x")):
+            with self.subTest(error=error), patch.object(Document, "__str__", side_effect=error):
+                self.rows.clear()
+                log_created("TST", document)
+                log_deleted("TST", document)
+                self.assertEqual(self.rows[0]["detail"]["info"], f"Document #{document.pk}")
+                self.assertEqual(self.rows[1]["summary"], f"DELETE | 'Document #{document.pk}' | Document")
+                self.assertNotIn("Mario", str(self.rows))
+
+    def test_a_package_table_has_its_code(self):
+        log_created("TST", AppSettings(pk=1))
+        self.assertEqual(self.row["code"], "TSTIS01I")
+
+
+@override_settings(FMC_LOG_OBJECTS={})
+class TableWithoutCodeTests(WritingTestCase):
+    """The helpers of a record take the code of its table: without one they fail and name what to add."""
+
+    def test_the_helpers_name_the_table_and_the_setting(self):
+        document = Document.objects.create(title="Offer")
+        change = {"field": "title", "label": "Title", "old": "a", "new": "b"}
+        calls = {
+            "created": lambda: log_created("TST", document),
+            "updated": lambda: log_updated("TST", document, [change]),
+            "deleted": lambda: log_deleted("TST", document),
+            "m2m": lambda: log_m2m("TST", document, "m2m_add", "tags", "Tags", [1]),
+        }
+        for name, call in calls.items():
+            with self.subTest(name=name):
+                with self.assertRaisesMessage(ValueError, "tests.Document") as caught:
+                    call()
+                self.assertIn("FMC_LOG_OBJECTS", str(caught.exception))
+        self.assertEqual(self.rows, [])
+
+    def test_nothing_to_write_asks_for_no_code(self):
+        document = Document.objects.create(title="Offer")
+        log_updated("TST", document, [])
+        log_m2m("TST", document, "m2m_add", "tags", "Tags", [])
+        self.assertEqual(self.rows, [])
+
+
+AUTOMATIC = [
+    {"field": name, "label": name, "old": 1, "new": 2}
+    for name in (
+        "created_by",
+        "created_by_id",
+        "created_by_name",
+        "created_at",
+        "updated_by",
+        "updated_by_id",
+        "updated_by_name",
+        "updated_at",
+    )
+]
+
+
+class AutomaticFieldTests(WritingTestCase):
+    """created_by, created_at, updated_by and updated_at are never changes (L07, L31)."""
+
+    def test_not_even_when_they_are_asked_by_name(self):
+        previous = Document(title="a", created_by_name="one", updated_at=datetime.datetime(2026, 1, 1))
+        current = Document(title="a", created_by_name="two", updated_at=datetime.datetime(2026, 2, 1))
+        fields = ["created_by", "created_by_id", "created_by_name", "updated_at"]
+        self.assertEqual(diff_instances(previous, current, fields), [])
+
+    def test_an_update_of_automatic_fields_only_writes_nothing(self):
+        document = Document.objects.create(title="Offer")
+        log_updated("TST", document, AUTOMATIC)
+        log_event(SENT, "update", instance=document, changes=AUTOMATIC)
+        self.assertEqual(self.rows, [])
+
+    def test_they_are_dropped_from_the_changes_passed_by_hand(self):
+        document = Document.objects.create(title="Offer")
+        real = {"field": "title", "label": "Title", "old": "a", "new": "b"}
+        log_updated("TST", document, [*AUTOMATIC, real])
+        self.assertEqual(self.row["detail"]["changes"], [real])
+        self.assertEqual(self.row["summary"], "UPDATE | 'Offer' | Document\nTitle: a → b")
+
+    def test_changes_that_can_be_read_only_once(self):
+        document = Document.objects.create(title="Offer")
+        real = {"field": "title", "label": "Title", "old": "a", "new": "b"}
+        log_updated("TST", document, (change for change in [*AUTOMATIC, real]))
+        self.assertEqual(self.row["detail"]["changes"], [real])
+
+    def test_another_action_is_still_written_without_them(self):
+        log_event(SENT, "bulk", info="x", changes=AUTOMATIC)
+        self.assertIsNone(self.row["detail"]["changes"])
+
+    @override_settings(FMC_LOG_OBJECTS={})
+    def test_nothing_to_write_asks_for_no_code(self):
+        log_updated("TST", Document.objects.create(title="Offer"), AUTOMATIC)
+        self.assertEqual(self.rows, [])
+
+
+class DeletionSummaryTests(WritingTestCase):
+    def test_name_and_id(self):
+        document = Document.objects.create(title="Offer 2026")
+        log_deleted("TST", document)
+        self.assertEqual(self.row["summary"], f"DELETE | 'Offer 2026' (#{document.pk}) | Document")
+        self.assertEqual(self.row["detail"]["info"], "Offer 2026")
+
+    def test_a_personal_record_is_not_doubled(self):
+        person = Person.objects.create(name="Mario Rossi")
+        log_deleted("TST", person)
+        self.assertEqual(self.row["summary"], f"DELETE | 'Person #{person.pk}' | Person")
+
+    def test_by_hand_with_an_id_and_without(self):
+        log_event(SENT, "delete", entity="tests.Document", object_id=128, info="Rossi 2026")
+        log_event(SENT, "delete", info="Old files")
+        self.assertEqual(
+            [row["summary"] for row in self.rows],
+            ["DELETE | 'Rossi 2026' (#128) | Document", "DELETE | 'Old files'"],
+        )
+
+    def test_the_other_actions_have_no_id(self):
+        document = Document.objects.create(title="Offer")
+        log_created("TST", document)
+        self.assertEqual(self.row["summary"], "CREATE | 'Offer' | Document")
+
+    def test_the_copy_stays_whole(self):
+        document = Document.objects.create(title="Offer", created_by_name="staff@example.com")
+        log_deleted("TST", document)
+        self.assertEqual(set(self.row["detail"]["data"]), {field.name for field in Document._meta.concrete_fields})
 
 
 class DiffTests(TestCase):
@@ -232,8 +371,9 @@ class DiffTests(TestCase):
         previous = Document(title="a", token="t1", private_notes="n1", created_by_name="a@example.com")
         current = Document(title="a", token="t2", private_notes="n2", created_by_name="b@example.com")
         changes = diff_instances(previous, current, ["token", "private_notes", "created_by_name"])
-        self.assertEqual([change["field"] for change in changes], ["token", "private_notes", "created_by_name"])
+        self.assertEqual([change["field"] for change in changes], ["token", "private_notes"])
         self.assertTrue(all(change["old"] == change["new"] == REDACTED for change in changes))
+        self.assertNotIn("example.com", str(changes))
 
     def test_json_field_stays_structured(self):
         previous = Document(title="a", extra={"n": 1})

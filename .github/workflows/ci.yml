@@ -68,17 +68,18 @@ jobs:
         env:
           DJANGO_SETTINGS_MODULE: tests.settings_username
 
-  # Same tests on PostgreSQL 17: only there select_for_update really locks, so the concurrency
-  # tests (skipped on SQLite) run here.
+  # Same tests on PostgreSQL 17 and 19 (the versions of the sites): only there select_for_update
+  # really locks, so the concurrency tests (skipped on SQLite) run here.
   test-postgres:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         django: ["6.0.*", "6.1.*"]
+        postgres: ["17", "19"]
     services:
       postgres:
-        image: postgres:17
+        image: postgres:${{ matrix.postgres }}
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: fmc_django

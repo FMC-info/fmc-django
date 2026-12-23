@@ -19,6 +19,17 @@ import re
 
 REDACTED = "[REDACTED]"
 
+# L22, L31: audit fields (who and when) are not changes of the record.
+AUDIT_FIELDS = frozenset({"created_by", "created_by_name", "created_at", "updated_by", "updated_by_name", "updated_at"})
+# L31: the same foreign keys named by their column, in changes composed by hand.
+_AUDIT_NAMES = AUDIT_FIELDS | {"created_by_id", "updated_by_id"}
+
+
+def is_automatic_field(name) -> bool:
+    """True for created_by, created_at, updated_by, updated_at and the copies of the authors' names."""
+    return isinstance(name, str) and name in _AUDIT_NAMES
+
+
 SECRET_NAME_PARTS = frozenset(
     {
         "password",

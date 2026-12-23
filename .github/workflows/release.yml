@@ -1,6 +1,6 @@
 # Release of fmc-django on a vX.Y.Z tag (K04).
 # Builds the wheel and the sdist and attaches them to a GitHub release, with their SHA-256:
-# projects install the wheel from the release URL with --hash. Stops if the tag is not on main,
+# projects install the wheel from the release URL with #sha256=. Stops if the tag is not on main,
 # if the version in pyproject.toml differs from the tag, or if CI fails.
 name: Release
 

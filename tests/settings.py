@@ -40,8 +40,23 @@ INSTALLED_APPS = [
     "tests",
     "tests.email_app",
     "tests.username_app",
+    "tests.reasons_app",
 ]
 ROOT_URLCONF = "tests.urls"
+# Object codes of the models of tests/models.py (L33); the package tables have their own.
+FMC_LOG_OBJECTS = {
+    "tests.Folder": "FD",
+    "tests.Tag": "TG",
+    "tests.Document": "DC",
+    "tests.Person": "PS",
+    "tests.Credential": "CR",
+    "tests.SmallRef": "SR",
+    "tests.UuidRef": "UR",
+    "tests.Parcel": "PC",
+    "tests.Entry": "EN",
+    "tests.Memo": "MM",
+    "tests.EmailUser": "EU",
+}
 # Accesso con l'email, come website_fmcinfo; `settings_username` rifà le prove con il nome utente.
 AUTH_USER_MODEL = "email_app.User"
 REST_FRAMEWORK = {

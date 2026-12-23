@@ -91,8 +91,9 @@ class RecordSentenceTests(SentenceTestCase):
         document.title, document.status = "Annual report", "sent"
         document.save()
         self.assertEqual(sentence(self.last()), "Edited the document «Annual report»: title, status")
+        pk = document.pk
         document.delete()
-        self.assertEqual(sentence(self.last()), "Deleted the document «Annual report»")
+        self.assertEqual(sentence(self.last()), f"Deleted the document «Annual report» (#{pk})")
 
     def test_gender_and_language(self):
         Document.objects.create(title="Verbale")
@@ -114,10 +115,10 @@ class RecordSentenceTests(SentenceTestCase):
     def test_field_unknown_to_the_model_uses_the_saved_label(self):
         document = Document.objects.create(title="A")
         row = Log.objects.create(
-            service="TST",
-            subsystem="DB",
-            code="TSTDB02I",
-            type="I",
+            domain="TST",
+            object_code="DC",
+            code="TSTDC02I",
+            severity="I",
             entity="tests.Document",
             object_id=str(document.pk),
             action="update",
@@ -130,10 +131,10 @@ class RecordSentenceTests(SentenceTestCase):
         labels = ["Titolo", "Descrizione", "P.IVA", "PEC", "IBAN", "SDI code", "Codice SDI", "X"]
         changes = [{"field": f"gone{i}", "label": label, "old": 1, "new": 2} for i, label in enumerate(labels)]
         row = Log.objects.create(
-            service="TST",
-            subsystem="DB",
-            code="TSTDB02I",
-            type="I",
+            domain="TST",
+            object_code="DC",
+            code="TSTDC02I",
+            severity="I",
             entity="tests.Document",
             object_id="1",
             action="update",
@@ -153,10 +154,10 @@ class RecordSentenceTests(SentenceTestCase):
     def test_update_without_fields_has_no_dangling_colon(self):
         document = Document.objects.create(title="A")
         row = Log.objects.create(
-            service="TST",
-            subsystem="DB",
-            code="TSTDB02I",
-            type="I",
+            domain="TST",
+            object_code="DC",
+            code="TSTDC02I",
+            severity="I",
             entity="tests.Document",
             object_id=str(document.pk),
             action="update",
@@ -176,10 +177,10 @@ class RecordSentenceTests(SentenceTestCase):
         self.assertLessEqual(len(sentence(self.last())), len("Created the document «»") + 80)
         changes = [{"field": f"f{i}", "label": f"Field {i}", "old": 1, "new": 2} for i in range(15)]
         row = Log.objects.create(
-            service="TST",
-            subsystem="DB",
-            code="TSTDB02I",
-            type="I",
+            domain="TST",
+            object_code="DC",
+            code="TSTDC02I",
+            severity="I",
             entity="tests.Document",
             object_id=str(document.pk),
             action="update",
@@ -219,10 +220,10 @@ class PersonalRecordTests(SentenceTestCase):
 
     def test_missing_model_with_a_personal_looking_info_uses_the_id(self):
         row = Log.objects.create(
-            service="TST",
-            subsystem="DB",
+            domain="TST",
+            object_code="DB",
             code="TSTDB03I",
-            type="I",
+            severity="I",
             entity="old_app.Customer",
             object_id="9",
             action="delete",
@@ -253,15 +254,16 @@ class GenericFormTests(SentenceTestCase):
         folder.name = "Old archive"
         folder.save()
         self.assertEqual(sentence(self.last(), "it"), "Modifica · folder «Old archive» · name")
+        pk = folder.pk
         folder.delete()
-        self.assertEqual(sentence(self.last(), "it"), "Eliminazione · folder «Old archive»")
+        self.assertEqual(sentence(self.last(), "it"), f"Eliminazione · folder «Old archive» (#{pk})")
 
     def test_model_that_no_longer_exists(self):
         row = Log.objects.create(
-            service="TST",
-            subsystem="DB",
+            domain="TST",
+            object_code="DB",
             code="TSTDB02I",
-            type="I",
+            severity="I",
             entity="gone.Thing",
             object_id="4",
             action="update",
@@ -276,10 +278,10 @@ class GenericFormTests(SentenceTestCase):
         # Una riga scritta prima delle frasi (nessuna chiave nuova nel dettaglio) ha la frase di oggi.
         folder = Folder.objects.create(name="Before")
         old = Log.objects.create(
-            service="TST",
-            subsystem="DB",
+            domain="TST",
+            object_code="DB",
             code="TSTDB01I",
-            type="I",
+            severity="I",
             entity="tests.Folder",
             object_id=str(folder.pk),
             action="create",
@@ -293,12 +295,34 @@ class GenericFormTests(SentenceTestCase):
 @override_settings(FMC_LOG_DOMAINS={"TST": "tests"})
 class OwnCodeTests(TestCase):
     def test_sentence_with_params_in_both_languages(self):
-        log_event(LOGIN_FAILED, "login_failed", info="Login failed", params={"user": 7, "ip": "93.40.12.8"})
+        entity = get_user_model()._meta.label
+        log_event(LOGIN_FAILED, "login_failed", entity=entity, object_id=7, params={"ip": "93.40.12.8"})
         row = Log.objects.get()
         self.assertEqual(sentence(row, "it"), "Accesso non riuscito per l'utente #7 da 93.40.12.8")
         self.assertEqual(sentence(row, "en"), "Login failed for user #7 from 93.40.12.8")
-        self.assertEqual(row.detail["params"], {"user": 7, "ip": "93.40.12.8"})
-        self.assertEqual(row.detail["message"], "Login failed for user #%(user)s from %(ip)s")
+        self.assertEqual(row.detail["params"], {"ip": "93.40.12.8"})
+        self.assertEqual(row.detail["message"], "Login failed for user %(record)s from %(ip)s")
+
+    def test_every_account_sentence_names_the_user_of_the_row(self):
+        # L31: the name when the page read it, `#id` without one; both languages have the placeholder.
+        user = get_user_model().objects.create_user("anna", password="x-long-password-1")
+        texts = {name: text for name, text in vars(log_messages).items() if name.isupper()}
+        self.assertGreater(len(texts), 10)
+        for number, (constant, text) in enumerate(sorted(texts.items()), start=4):
+            if constant == "LOGIN_FAILED_UNKNOWN_USER":
+                continue
+            code = LogCode("TST", "AU", number, "I", message=text)
+            log_event(code, "login", instance=user, params={"ip": "1.2.3.4", "method": "app", "removed": 2})
+            row = Log.objects.get(code=code.code)
+            for language in ("it", "en"):
+                with self.subTest(text=constant, language=language), translation.override(language):
+                    self.assertIn("«anna»", describe_row(row, name="anna"))
+                    self.assertIn(f"#{user.pk}", describe_row(row, name=None))
+
+    def test_a_row_written_with_the_sentences_of_before_is_still_translated(self):
+        old = "Backup codes renewed for user #%(user)s"
+        log_event(LogCode("TST", "AU", 4, "I", message=old), "login", params={"user": 7})
+        self.assertEqual(sentence(Log.objects.get(), "it"), "Codici di riserva rinnovati per l'utente #7")
 
     def test_summary_and_search_do_not_change(self):
         plain = LogCode("TST", "AU", 4, "W")
@@ -311,21 +335,24 @@ class OwnCodeTests(TestCase):
 
     def test_two_factor_texts_of_the_package(self):
         code = LogCode("TST", "AU", 5, "W", message=log_messages.MFA_FAILED)
-        log_event(code, "login_failed", params={"user": 7, "method": "app"})
+        entity = get_user_model()._meta.label
+        log_event(code, "login_failed", entity=entity, object_id=7, params={"method": "app"})
         self.assertEqual(sentence(Log.objects.get(), "it"), "Codice della doppia chiave errato (app) per l'utente #7")
 
     def test_rejection_message_of_the_package(self):
-        log_event(reserved("TST", 93, REJECTION_MESSAGES[93]), "rejected", params={"method": "GET", "status": 403})
+        log_event(
+            reserved("TST", "AU", 93, REJECTION_MESSAGES[93]), "rejected", params={"method": "GET", "status": 403}
+        )
         self.assertEqual(sentence(Log.objects.get(), "it"), "Accesso negato (GET, 403)")
 
     def test_row_without_message_falls_back_to_info_then_summary(self):
         log_event(LogCode("TST", "ML", 4, "I"), "bulk", info="Sent 3 emails")
         self.assertEqual(sentence(Log.objects.get()), "Sent 3 emails")
         row = Log.objects.create(
-            service="TST",
-            subsystem="ML",
+            domain="TST",
+            object_code="ML",
             code="TSTML04I",
-            type="I",
+            severity="I",
             action="bulk",
             summary="BULK | x\nline 2",
             detail={},
@@ -373,27 +400,27 @@ class OwnCodeTests(TestCase):
 
 @override_settings(FMC_LOG_DOMAINS={"SYS": "system"})
 class CommandSentenceTests(TestCase):
-    @override_settings(FMC_LOG_CLEANUP_CODE="SYSDB10I")
+    @override_settings(FMC_LOG_CLEANUP_CODE="SYSLG10I")
     def test_cleanup_summary_row_has_a_sentence(self):
         call_command("cleanup_old_logs", stdout=StringIO())
-        row = Log.objects.get(code="SYSDB10I")
+        row = Log.objects.get(code="SYSLG10I")
         self.assertEqual(row.detail["params"], {"info": 0, "warnings_and_errors": 0})
         self.assertEqual(sentence(row, "it"), "Righe del log scadute eliminate: 0 informazioni, 0 avvisi ed errori")
         self.assertEqual(sentence(row), "Old log rows deleted: 0 information, 0 warnings and errors")
 
-    @override_settings(FMC_SETTINGS_ROTATE_CODE="SYSDB11I", SETTINGS_ENCRYPTION_KEY=Fernet.generate_key().decode())
+    @override_settings(FMC_SETTINGS_ROTATE_CODE="SYSIS11I", SETTINGS_ENCRYPTION_KEY=Fernet.generate_key().decode())
     def test_rotation_summary_row_has_a_sentence(self):
         call_command("rotate_encryption_key", stdout=StringIO())
-        row = Log.objects.get(code="SYSDB11I")
+        row = Log.objects.get(code="SYSIS11I")
         self.assertEqual(sentence(row, "it"), "Chiave di cifratura ruotata: 0 segreti cifrati di nuovo, 0 illeggibili")
 
 
 def make_row(**fields):
     values = {
-        "service": "CMP",
-        "subsystem": "DB",
-        "code": "CMPDB02I",
-        "type": "I",
+        "domain": "CMP",
+        "object_code": "DC",
+        "code": "CMPDC02I",
+        "severity": "I",
         "entity": "tests.Document",
         "object_id": "1",
         "action": "update",
@@ -410,24 +437,24 @@ class CopiedRowTests(SentenceTestCase):
 
     def test_kind_comes_from_the_action_not_from_the_number(self):
         # Righe copiate da altre tabelle: CMP0002W è una cancellazione, CMP0003I una creazione.
-        deleted = make_row(code="CMPDB02W", type="W", action="delete")
-        created = make_row(code="CMPDB03I", action="create")
-        updated = make_row(code="CMPDB01I", action="m2m_add")
-        self.assertEqual(sentence(deleted), "Deleted the document «Box»")
+        deleted = make_row(object_code="DB", code="CMPDB02W", severity="W", action="delete")
+        created = make_row(object_code="DB", code="CMPDB03I", action="create")
+        updated = make_row(object_code="DB", code="CMPDB01I", action="m2m_add")
+        self.assertEqual(sentence(deleted), "Deleted the document «Box» (#1)")
         self.assertEqual(sentence(created), "Created the document «Box»")
         self.assertEqual(sentence(updated), "Edited the document «Box»")
 
     def test_unknown_or_missing_action_falls_back(self):
         for action in ("login", "bulk", ""):
             with self.subTest(action=action):
-                self.assertEqual(sentence(make_row(code="CMPDB03I", action=action)), "Box")
+                self.assertEqual(sentence(make_row(object_code="DB", code="CMPDB03I", action=action)), "Box")
 
 
 class SafeFormatTests(TestCase):
     def row(self, template, params):
         return make_row(
             code="CMPML04I",
-            subsystem="ML",
+            object_code="ML",
             entity="",
             action="bulk",
             detail={"info": "Fallback", "message": template, "params": params},
@@ -502,7 +529,7 @@ class UnknownActionTests(TestCase):
         def row(template):
             return make_row(
                 code="CMPML04I",
-                subsystem="ML",
+                object_code="ML",
                 entity="",
                 action="bulk",
                 detail={"info": "Fallback", "message": template, "params": {"a": [1, 2], "b": "ok", "c": {"x": 1}}},
@@ -525,13 +552,13 @@ class MalformedRowTests(TestCase):
             {"message": "Hello %(name)s", "params": "no"},
             {"message": "Hello %s %s", "params": {"a": 1}},
         ]
-        for code in ("TSTDB02I", "BAD", "", "TSTDB99E"):
+        for code in ("TSTDC02I", "BAD", "", "TSTDB99E"):
             for detail in details:
                 Log.objects.create(
-                    service="TST",
-                    subsystem="DB",
+                    domain="TST",
+                    object_code="DC",
                     code=code,
-                    type="I",
+                    severity="I",
                     entity="tests.Document",
                     object_id="1",
                     action="update",
@@ -570,11 +597,24 @@ class ApiTests(TestCase):
     @override_settings(FMC_LOG_DOMAINS={"TST": "tests"})
     def test_summary_and_detail_unchanged(self):
         document = Document.objects.create(title="Verbale")
+        saved = Log.objects.get().detail
         row = self.rows()[0]
         self.assertEqual(row["summary"], Log.objects.get().summary)
         self.assertTrue(row["summary"].startswith("CREATE | 'Verbale' | Document"))
-        self.assertEqual(row["detail"], Log.objects.get().detail)
-        self.assertNotIn("message", row["detail"])
+        self.assertEqual(
+            row["detail"],
+            {
+                "action": "create",
+                "info": "Verbale",
+                "changes": None,
+                "data": None,
+                "data_labels": {},
+                "reasons": None,
+            },
+        )
+        # The API shapes the detail when it reads it: the saved row stays as it was.
+        self.assertEqual(Log.objects.get().detail, saved)
+        self.assertNotIn("message", saved)
         self.assertEqual(row["object_id"], str(document.pk))
 
     @override_settings(FMC_LOG_DOMAINS={"TST": "tests"})
