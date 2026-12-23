@@ -237,6 +237,90 @@ class TableWithoutCodeTests(WritingTestCase):
         self.assertEqual(self.rows, [])
 
 
+AUTOMATIC = [
+    {"field": name, "label": name, "old": 1, "new": 2}
+    for name in (
+        "created_by",
+        "created_by_id",
+        "created_by_name",
+        "created_at",
+        "updated_by",
+        "updated_by_id",
+        "updated_by_name",
+        "updated_at",
+    )
+]
+
+
+class AutomaticFieldTests(WritingTestCase):
+    """created_by, created_at, updated_by and updated_at are never changes (L07, L31)."""
+
+    def test_not_even_when_they_are_asked_by_name(self):
+        previous = Document(title="a", created_by_name="one", updated_at=datetime.datetime(2026, 1, 1))
+        current = Document(title="a", created_by_name="two", updated_at=datetime.datetime(2026, 2, 1))
+        fields = ["created_by", "created_by_id", "created_by_name", "updated_at"]
+        self.assertEqual(diff_instances(previous, current, fields), [])
+
+    def test_an_update_of_automatic_fields_only_writes_nothing(self):
+        document = Document.objects.create(title="Offer")
+        log_updated("TST", document, AUTOMATIC)
+        log_event(SENT, "update", instance=document, changes=AUTOMATIC)
+        self.assertEqual(self.rows, [])
+
+    def test_they_are_dropped_from_the_changes_passed_by_hand(self):
+        document = Document.objects.create(title="Offer")
+        real = {"field": "title", "label": "Title", "old": "a", "new": "b"}
+        log_updated("TST", document, [*AUTOMATIC, real])
+        self.assertEqual(self.row["detail"]["changes"], [real])
+        self.assertEqual(self.row["summary"], "UPDATE | 'Offer' | Document\nTitle: a → b")
+
+    def test_changes_that_can_be_read_only_once(self):
+        document = Document.objects.create(title="Offer")
+        real = {"field": "title", "label": "Title", "old": "a", "new": "b"}
+        log_updated("TST", document, (change for change in [*AUTOMATIC, real]))
+        self.assertEqual(self.row["detail"]["changes"], [real])
+
+    def test_another_action_is_still_written_without_them(self):
+        log_event(SENT, "bulk", info="x", changes=AUTOMATIC)
+        self.assertIsNone(self.row["detail"]["changes"])
+
+    @override_settings(FMC_LOG_OBJECTS={})
+    def test_nothing_to_write_asks_for_no_code(self):
+        log_updated("TST", Document.objects.create(title="Offer"), AUTOMATIC)
+        self.assertEqual(self.rows, [])
+
+
+class DeletionSummaryTests(WritingTestCase):
+    def test_name_and_id(self):
+        document = Document.objects.create(title="Offer 2026")
+        log_deleted("TST", document)
+        self.assertEqual(self.row["summary"], f"DELETE | 'Offer 2026' (#{document.pk}) | Document")
+        self.assertEqual(self.row["detail"]["info"], "Offer 2026")
+
+    def test_a_personal_record_is_not_doubled(self):
+        person = Person.objects.create(name="Mario Rossi")
+        log_deleted("TST", person)
+        self.assertEqual(self.row["summary"], f"DELETE | 'Person #{person.pk}' | Person")
+
+    def test_by_hand_with_an_id_and_without(self):
+        log_event(SENT, "delete", entity="tests.Document", object_id=128, info="Rossi 2026")
+        log_event(SENT, "delete", info="Old files")
+        self.assertEqual(
+            [row["summary"] for row in self.rows],
+            ["DELETE | 'Rossi 2026' (#128) | Document", "DELETE | 'Old files'"],
+        )
+
+    def test_the_other_actions_have_no_id(self):
+        document = Document.objects.create(title="Offer")
+        log_created("TST", document)
+        self.assertEqual(self.row["summary"], "CREATE | 'Offer' | Document")
+
+    def test_the_copy_stays_whole(self):
+        document = Document.objects.create(title="Offer", created_by_name="staff@example.com")
+        log_deleted("TST", document)
+        self.assertEqual(set(self.row["detail"]["data"]), {field.name for field in Document._meta.concrete_fields})
+
+
 class DiffTests(TestCase):
     def test_changes_with_labels_ids_and_hidden_values(self):
         folder = Folder.objects.create(name="Clients")
@@ -276,8 +360,9 @@ class DiffTests(TestCase):
         previous = Document(title="a", token="t1", private_notes="n1", created_by_name="a@example.com")
         current = Document(title="a", token="t2", private_notes="n2", created_by_name="b@example.com")
         changes = diff_instances(previous, current, ["token", "private_notes", "created_by_name"])
-        self.assertEqual([change["field"] for change in changes], ["token", "private_notes", "created_by_name"])
+        self.assertEqual([change["field"] for change in changes], ["token", "private_notes"])
         self.assertTrue(all(change["old"] == change["new"] == REDACTED for change in changes))
+        self.assertNotIn("example.com", str(changes))
 
     def test_json_field_stays_structured(self):
         previous = Document(title="a", extra={"n": 1})

@@ -24,17 +24,20 @@ from types import ModuleType
 from typing import NamedTuple
 
 from django.apps import apps
+from django.utils.translation import pgettext_lazy
 
 from fmc_django.common.settings import fmc_setting
 
 SUBSYSTEMS = {
-    "FL": "files",
-    "ML": "mail",
-    "AU": "access",
-    "EX": "external services",
-    "RQ": "request to a view without a table",
+    "FL": pgettext_lazy("log area", "files"),
+    "ML": pgettext_lazy("log area", "mail"),
+    "AU": pgettext_lazy("log area", "access"),
+    "EX": pgettext_lazy("log area", "external services"),
+    "RQ": pgettext_lazy("log area", "request to a view without a table"),
 }
 FORBIDDEN_OBJECT = "DB"
+# L33: codes of the format before, never in a new code but still read in the old rows.
+OLD_OBJECTS = {FORBIDDEN_OBJECT: pgettext_lazy("log area", "database writes")}
 PACKAGE_OBJECTS = {"fmc_log.Log": "LG", "fmc_settings.AppSettings": "IS"}
 
 SEVERITIES = {
@@ -128,6 +131,20 @@ def object_codes() -> dict:
     """Every valid object code with its English description: the common areas and the tables (their label)."""
     tables = {code: label for label, code in objects().items() if _is_object_code(code)}
     return {**tables, **subsystems()}
+
+
+def object_label(object_code: str) -> str:
+    """The readable name of an object code in the active language: its area or table, else the code."""
+    text = {**subsystems(), **OLD_OBJECTS}.get(object_code)
+    if text is not None:
+        return str(text)
+    label = object_codes().get(object_code)
+    if label is None:
+        return object_code
+    try:
+        return str(apps.get_model(label)._meta.verbose_name)
+    except (LookupError, ValueError):
+        return str(label)
 
 
 def register_tracked(model) -> None:

@@ -12,8 +12,10 @@ Index:
 - record_label(), record_name(): how a record is named in the summary.
 
 Personal data (gdpr_sensitive_fields of the model) and secrets become [REDACTED] in changes and
-copies: the log says which field changed, never what it contained (L10). Audit fields are left out
-of the changes, foreign keys are kept as ids and fields with choices as their readable label (L14).
+copies: the log says which field changed, never what it contained (L10). Audit fields never enter the
+changes, however they are passed, and an update of those alone writes nothing (L07, L31); the copy of
+a deleted record stays whole (L09). Foreign keys are kept as ids and fields with choices as their
+readable label (L14).
 """
 
 from collections import Counter
@@ -39,7 +41,15 @@ from .codes import (
 )
 from .context import current_context
 from .messages import LogMessages, clean_params, is_personal_model, register_messages, source_text
-from .redaction import REDACTED, is_secret_field, is_secret_name, redact_secrets, redact_text
+from .redaction import (
+    AUDIT_FIELDS,
+    REDACTED,
+    is_automatic_field,
+    is_secret_field,
+    is_secret_name,
+    redact_secrets,
+    redact_text,
+)
 from .signals import audit_event
 
 ACTIONS = (
@@ -59,8 +69,6 @@ ACTIONS = (
     "error",
 )
 
-# Campi di audit (chi e quando): non sono modifiche del record (L22).
-AUDIT_FIELDS = frozenset({"created_by", "created_by_name", "created_at", "updated_by", "updated_by_name", "updated_at"})
 # Contengono il nome o l'email dell'autore: nella copia alla cancellazione restano solo gli id.
 AUTHOR_NAME_FIELDS = frozenset({"created_by_name", "updated_by_name"})
 
@@ -95,7 +103,8 @@ def record_name(instance) -> str:
     return record_label(instance) if is_personal_model(instance.__class__) else str(instance)
 
 
-def _hidden(model, field) -> bool:
+def is_hidden_field(model, field) -> bool:
+    """True when the value of a field never enters the log: personal data, a secret or an author's name."""
     return field.name in _sensitive(model) or field.name in AUTHOR_NAME_FIELDS or is_secret_field(field)
 
 
@@ -130,18 +139,25 @@ def _readable(field, raw):
 
 
 def _tracked_fields(model, fields=None):
-    concrete = [field for field in model._meta.concrete_fields if not field.primary_key]
-    if fields is not None:
-        wanted = set(fields)
-        return [field for field in concrete if field.name in wanted or field.attname in wanted]
-    return [field for field in concrete if field.name not in AUDIT_FIELDS]
+    # L31: the audit fields stay out also when `fields` names them.
+    concrete = [f for f in model._meta.concrete_fields if not f.primary_key and f.name not in AUDIT_FIELDS]
+    if fields is None:
+        return concrete
+    wanted = set(fields)
+    return [field for field in concrete if field.name in wanted or field.attname in wanted]
+
+
+def _without_automatic(changes) -> list:
+    """The changes passed by hand, without those of the automatic fields."""
+    return [c for c in changes if not (isinstance(c, dict) and is_automatic_field(c.get("field")))]
 
 
 def diff_instances(previous, instance, fields=None) -> list[dict]:
     """
     [{field, label, old, new}] for the fields whose value changed between two instances of a model.
-    By default all concrete fields except the primary key and the audit fields. The comparison uses
-    the real values, then personal data and secrets are replaced by REDACTED.
+    By default all concrete fields except the primary key and the audit fields, which are left out also
+    when `fields` names them. The comparison uses the real values, then personal data and secrets are
+    replaced by REDACTED.
     """
     model = instance.__class__
     changes = []
@@ -150,7 +166,7 @@ def diff_instances(previous, instance, fields=None) -> list[dict]:
         if old == new:
             continue
         change = {"field": field.name, "label": str(field.verbose_name)}
-        if _hidden(model, field):
+        if is_hidden_field(model, field):
             change.update(old=REDACTED, new=REDACTED)
         else:
             change.update(old=_readable(field, old), new=_readable(field, new))
@@ -166,7 +182,7 @@ def record_snapshot(instance) -> dict:
     model = instance.__class__
     data = {}
     for field in model._meta.concrete_fields:
-        if _hidden(model, field) or field.name in AUTHOR_NAME_FIELDS:
+        if is_hidden_field(model, field):
             data[field.name] = REDACTED
         elif isinstance(field, FileField):
             data[field.name] = _raw(instance, field) or None
@@ -196,14 +212,20 @@ def _reason_line(reason) -> str:
     return f"{name}: {value}" if name else str(value or "")
 
 
-def build_summary(action: str, name: str = "", entity: str = "", path: str = "", changes=None, reasons=None) -> str:
+def build_summary(
+    action: str, name: str = "", entity: str = "", path: str = "", changes=None, reasons=None, object_id: str = ""
+) -> str:
     """
     `VERB | 'name' | Table | path`, then one line per change and per reason, at most 2,000 characters (L08).
+    A deletion names the id too, `'name' (#128)`, unless the name already ends with it (L31).
     Secrets are hidden before cutting: [REDACTED] is longer than what it replaces.
     """
     parts = [action.upper()]
     if name:
-        parts.append(f"'{name}'")
+        quoted = f"'{name}'"
+        if action == "delete" and object_id and not str(name).endswith(f"#{object_id}"):
+            quoted = f"{quoted} (#{object_id})"
+        parts.append(quoted)
     if entity:
         parts.append(entity.rsplit(".", 1)[-1])
     if path:
@@ -254,6 +276,11 @@ def log_event(
     if action not in actions():
         raise ValueError(f"Unknown log action {action!r}: add it to FMC_LOG_ACTIONS")
     params = clean_params(params) if params else None
+    if changes:
+        changes = _without_automatic(changes)
+        # L07: an update of automatic fields only is no update, not even in the count of bulk_operation().
+        if not changes and action == "update":
+            return
     counts = _bulk.get()
     if counts is not None and code.number in _BULK_KEYS:
         counts[_BULK_KEYS[code.number]] += 1
@@ -280,15 +307,16 @@ def log_event(
     context = current_context()
     # L'autore (L32) si legge quando si scrive; il tipo sta nel dettaglio, per tradurre il nome alla lettura.
     user, user_name, detail["author_kind"] = author_of(context)
+    object_id = "" if object_id is None else str(object_id)
     row = {
         "domain": code.domain,
         "object_code": code.object_code,
         "code": code.code,
         "severity": code.severity,
         "entity": entity,
-        "object_id": "" if object_id is None else str(object_id),
+        "object_id": object_id,
         "action": action,
-        "summary": build_summary(action, name or info, entity, context.path, changes, reasons),
+        "summary": build_summary(action, name or info, entity, context.path, changes, reasons, object_id),
         "detail": detail,
         "created_by": user,
         "created_by_name": user_name,
@@ -312,7 +340,8 @@ def log_created(domain: str, instance, info: str = "") -> None:
 
 
 def log_updated(domain: str, instance, changes: list, info: str = "") -> None:
-    """Writes nothing when nothing changed (L07)."""
+    """Writes nothing when nothing changed, the automatic fields apart (L07)."""
+    changes = _without_automatic(changes or ())
     if changes:
         code = _record_code(domain, instance, RECORD_UPDATED)
         log_event(code, "update", instance=instance, info=info, changes=changes)

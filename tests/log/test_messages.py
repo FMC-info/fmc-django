@@ -91,8 +91,9 @@ class RecordSentenceTests(SentenceTestCase):
         document.title, document.status = "Annual report", "sent"
         document.save()
         self.assertEqual(sentence(self.last()), "Edited the document «Annual report»: title, status")
+        pk = document.pk
         document.delete()
-        self.assertEqual(sentence(self.last()), "Deleted the document «Annual report»")
+        self.assertEqual(sentence(self.last()), f"Deleted the document «Annual report» (#{pk})")
 
     def test_gender_and_language(self):
         Document.objects.create(title="Verbale")
@@ -253,8 +254,9 @@ class GenericFormTests(SentenceTestCase):
         folder.name = "Old archive"
         folder.save()
         self.assertEqual(sentence(self.last(), "it"), "Modifica · folder «Old archive» · name")
+        pk = folder.pk
         folder.delete()
-        self.assertEqual(sentence(self.last(), "it"), "Eliminazione · folder «Old archive»")
+        self.assertEqual(sentence(self.last(), "it"), f"Eliminazione · folder «Old archive» (#{pk})")
 
     def test_model_that_no_longer_exists(self):
         row = Log.objects.create(
@@ -415,7 +417,7 @@ class CopiedRowTests(SentenceTestCase):
         deleted = make_row(object_code="DB", code="CMPDB02W", severity="W", action="delete")
         created = make_row(object_code="DB", code="CMPDB03I", action="create")
         updated = make_row(object_code="DB", code="CMPDB01I", action="m2m_add")
-        self.assertEqual(sentence(deleted), "Deleted the document «Box»")
+        self.assertEqual(sentence(deleted), "Deleted the document «Box» (#1)")
         self.assertEqual(sentence(created), "Created the document «Box»")
         self.assertEqual(sentence(updated), "Edited the document «Box»")
 
@@ -572,11 +574,24 @@ class ApiTests(TestCase):
     @override_settings(FMC_LOG_DOMAINS={"TST": "tests"})
     def test_summary_and_detail_unchanged(self):
         document = Document.objects.create(title="Verbale")
+        saved = Log.objects.get().detail
         row = self.rows()[0]
         self.assertEqual(row["summary"], Log.objects.get().summary)
         self.assertTrue(row["summary"].startswith("CREATE | 'Verbale' | Document"))
-        self.assertEqual(row["detail"], Log.objects.get().detail)
-        self.assertNotIn("message", row["detail"])
+        self.assertEqual(
+            row["detail"],
+            {
+                "action": "create",
+                "info": "Verbale",
+                "changes": None,
+                "data": None,
+                "data_labels": {},
+                "reasons": None,
+            },
+        )
+        # The API shapes the detail when it reads it: the saved row stays as it was.
+        self.assertEqual(Log.objects.get().detail, saved)
+        self.assertNotIn("message", saved)
         self.assertEqual(row["object_id"], str(document.pk))
 
     @override_settings(FMC_LOG_DOMAINS={"TST": "tests"})

@@ -3,7 +3,12 @@
 The project mounts `fmc_django.system.log.urls` under its management prefix (e.g.
 `/api/manage/system/`). Pagination and authentication come from the project's REST_FRAMEWORK
 (set DEFAULT_PAGINATION_CLASS, D19); a project that needs more subclasses LogViewSet.
-Each row also has `message`, a readable sentence in the language of the request (see messages.py).
+
+A row has, besides the saved columns, what is composed when it is read, in the language of the request:
+the readable names of its codes, `record_name` (names.py, one query per model of the page), `message`
+(messages.py), the author (`author_kind`, `author_display`) and `detail` with exactly action, info,
+changes, data, data_labels and reasons, without the automatic fields. The saved row is never changed.
+`choices/` gives the options of the filters.
 The old names `service`, `subsystem`, `type` and `type_display` are still in the output and in the filters
 for one version, next to `domain`, `object_code`, `severity` and `severity_display` (L19).
 """
@@ -11,20 +16,34 @@ for one version, next to `domain`, `object_code`, `severity` and `severity_displ
 import re
 from datetime import UTC, datetime, time, timedelta
 
+from django.contrib.auth import get_user_model
 from django.core.validators import ProhibitNullCharactersValidator
-from django.db.models import Q
+from django.db.models import Manager, Q
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.utils.translation import gettext_lazy as _
+from django.utils.translation import pgettext, pgettext_lazy
 from rest_framework import serializers
+from rest_framework.decorators import action
 from rest_framework.exceptions import ErrorDetail, ValidationError
 from rest_framework.permissions import BasePermission
+from rest_framework.response import Response
 
 from fmc_django.common.lookups import has_wildcards
 from fmc_django.common.views import ReadOnlyModelViewSet
 
-from .messages import describe_row
-from .models import Log
+from .authors import AUTHOR_ANONYMOUS, AUTHOR_COMMAND, AUTHOR_SYSTEM, AUTHOR_USER
+from .codes import PACKAGE_OBJECTS, domains, object_codes, object_label, objects
+from .messages import describe_row, field_label, model_of
+from .models import Log, Severity
+from .names import record_names
+from .redaction import is_automatic_field
+
+_AUTHOR_TEXTS = {
+    AUTHOR_ANONYMOUS: pgettext_lazy("log author", "Anonymous"),
+    AUTHOR_SYSTEM: pgettext_lazy("log author", "System"),
+}
+_REASON_KEYS = ("field", "label", "code", "message", "count")
 
 
 class IsStaffOrSuperuser(BasePermission):
@@ -35,8 +54,92 @@ class IsStaffOrSuperuser(BasePermission):
         return bool(user and user.is_authenticated and (user.is_staff or user.is_superuser))
 
 
+def _entity_label(entity: str) -> str:
+    """The verbose_name of the table, the entity itself when the model no longer exists."""
+    model = model_of(entity) if entity else None
+    return str(model._meta.verbose_name) if model is not None else entity
+
+
+def _domain_label(domain: str) -> str:
+    return str(domains().get(domain, domain))
+
+
+def _author(log) -> tuple[str, str]:
+    """(author_kind, author_display); a row written before the kinds has a user or nobody known."""
+    detail = log.detail if isinstance(log.detail, dict) else {}
+    kind = detail.get("author_kind")
+    if kind not in (AUTHOR_USER, AUTHOR_ANONYMOUS, AUTHOR_COMMAND, AUTHOR_SYSTEM):
+        # L32: rows written before the kinds; without a user the author is unknown, none is invented.
+        if log.created_by_id is None and not log.created_by_name:
+            return AUTHOR_SYSTEM, ""
+        kind = AUTHOR_USER
+    if kind == AUTHOR_USER:
+        return kind, log.created_by_name
+    if kind == AUTHOR_COMMAND:
+        return kind, pgettext("log author", "Command: %(name)s") % {"name": log.created_by_name}
+    return kind, str(_AUTHOR_TEXTS[kind])
+
+
+def _changes(model, changes) -> list[dict] | None:
+    """[{field, label, old, new}] without the automatic fields; None when nothing is left."""
+    rows = []
+    for change in changes if isinstance(changes, list) else ():
+        if not isinstance(change, dict) or is_automatic_field(change.get("field")):
+            continue
+        name, saved = change.get("field"), change.get("label")
+        name = name if isinstance(name, str) else ""
+        label = field_label(model, name) or (saved if isinstance(saved, str) and saved else name)
+        rows.append({"field": name, "label": label, "old": change.get("old"), "new": change.get("new")})
+    return rows or None
+
+
+def _detail(log) -> dict:
+    """The detail of a row as the API gives it, whatever was saved; the saved one is not touched."""
+    saved = log.detail if isinstance(log.detail, dict) else {}
+    model = model_of(log.entity) if log.entity else None
+    name, info, data = saved.get("action"), saved.get("info"), saved.get("data")
+    labels, reasons = saved.get("data_labels"), saved.get("reasons")
+    labels = labels if isinstance(labels, dict) else {}
+    if isinstance(data, dict):
+        data = {key: value for key, value in data.items() if not is_automatic_field(key)} or None
+    else:
+        data = None
+    data_labels = {}
+    for key in data or ():
+        label = labels.get(key)
+        data_labels[key] = field_label(model, key) or (label if isinstance(label, str) and label else key)
+    reasons = [
+        {key: reason[key] for key in _REASON_KEYS if key in reason}
+        for reason in (reasons if isinstance(reasons, list) else ())
+        if isinstance(reason, dict)
+    ]
+    return {
+        "action": name if isinstance(name, str) else log.action,
+        "info": info if isinstance(info, str) else "",
+        "changes": _changes(model, saved.get("changes")),
+        "data": data,
+        "data_labels": data_labels,
+        "reasons": [reason for reason in reasons if reason] or None,
+    }
+
+
+class LogListSerializer(serializers.ListSerializer):
+    """A page of rows: the names of their records are read together, not one row at a time (no N+1)."""
+
+    def to_representation(self, data):
+        rows = list(data.all() if isinstance(data, Manager) else data)
+        self.child._record_names = record_names(rows)
+        return super().to_representation(rows)
+
+
 class LogSerializer(serializers.ModelSerializer):
+    """One row of the log. A subclass whose Meta inherits this one keeps the names read by page."""
+
+    domain_display = serializers.SerializerMethodField()
+    object_display = serializers.SerializerMethodField()
     severity_display = serializers.CharField(source="get_severity_display", read_only=True)
+    entity_display = serializers.SerializerMethodField()
+    record_name = serializers.SerializerMethodField()
     # L19: nomi vecchi per una versione, letti dai campi nuovi (le proprietà del modello avviserebbero).
     service = serializers.CharField(source="domain", read_only=True)
     subsystem = serializers.CharField(source="object_code", read_only=True)
@@ -44,14 +147,20 @@ class LogSerializer(serializers.ModelSerializer):
     type_display = serializers.CharField(source="get_severity_display", read_only=True)
     # Frase composta alla lettura nella lingua attiva: non è salvata e non cambia summary.
     message = serializers.SerializerMethodField()
+    author_kind = serializers.SerializerMethodField()
+    author_display = serializers.SerializerMethodField()
+    detail = serializers.SerializerMethodField()
 
     class Meta:
         model = Log
+        list_serializer_class = LogListSerializer
         fields = [
             "id",
             "code",
             "domain",
+            "domain_display",
             "object_code",
+            "object_display",
             "severity",
             "severity_display",
             "service",
@@ -59,19 +168,51 @@ class LogSerializer(serializers.ModelSerializer):
             "type",
             "type_display",
             "entity",
+            "entity_display",
             "object_id",
+            "record_name",
             "action",
             "summary",
             "message",
-            "detail",
+            "author_kind",
+            "author_display",
             "created_by",
             "created_by_name",
             "created_at",
+            "detail",
         ]
         read_only_fields = fields
 
+    def _name_of(self, obj) -> str | None:
+        names = self.__dict__.setdefault("_record_names", {})
+        # L31: one row alone (the detail) reads its own name, once.
+        if obj.pk not in names:
+            names.update(record_names([obj]))
+        return names[obj.pk]
+
+    def get_domain_display(self, obj) -> str:
+        return _domain_label(obj.domain)
+
+    def get_object_display(self, obj) -> str:
+        return object_label(obj.object_code)
+
+    def get_entity_display(self, obj) -> str:
+        return _entity_label(obj.entity)
+
+    def get_record_name(self, obj) -> str | None:
+        return self._name_of(obj)
+
     def get_message(self, obj) -> str:
-        return describe_row(obj)
+        return describe_row(obj, name=self._name_of(obj))
+
+    def get_author_kind(self, obj) -> str:
+        return _author(obj)[0]
+
+    def get_author_display(self, obj) -> str:
+        return _author(obj)[1]
+
+    def get_detail(self, obj) -> dict:
+        return _detail(obj)
 
 
 # Parametro della query -> campo; valori uguali, vuoto = nessun filtro.
@@ -122,6 +263,10 @@ class LogViewSet(ReadOnlyModelViewSet):
     lower case: `ACC*01I` finds ACCCL01I and ACCFT01I, `ACCCL0%I` finds ACCCL01I. A code without
     `*` or `%` is compared as it is. `*01I` is also how the reserved codes are written by
     `manage.py log_codes`, for every domain and object at once. The search is plain text, without wildcards.
+
+    `choices/` gives {domains, objects, severities, entities, users} for the filters, each a list of
+    {value, label} sorted by label: the vocabulary plus the values found in the rows (also the old ones),
+    and the users with at least one row. A subclass changes one list with its `get_..._choices()`.
     """
 
     serializer_class = LogSerializer
@@ -158,6 +303,55 @@ class LogViewSet(ReadOnlyModelViewSet):
                 condition |= Q(**{f"{field}__icontains": params["search"]})
             queryset = queryset.filter(condition)
         return queryset
+
+    @action(detail=False, methods=["get"])
+    def choices(self, request):
+        """Options of the filters of the log page."""
+        return Response(
+            {
+                "domains": self.get_domain_choices(),
+                "objects": self.get_object_choices(),
+                "severities": self.get_severity_choices(),
+                "entities": self.get_entity_choices(),
+                "users": self.get_user_choices(),
+            }
+        )
+
+    def get_domain_choices(self) -> list[dict]:
+        values = set(domains()) | self._values_in_the_rows("domain")
+        return self._options({value: _domain_label(value) for value in values})
+
+    def get_object_choices(self) -> list[dict]:
+        # L25: the tables of the package whose app is not installed are no option of the filter.
+        absent = {code for label, code in PACKAGE_OBJECTS.items() if model_of(label) is None}
+        values = (set(object_codes()) - absent) | self._values_in_the_rows("object_code")
+        return self._options({value: object_label(value) for value in values})
+
+    def get_severity_choices(self) -> list[dict]:
+        labels = dict(Severity.choices)
+        values = set(labels) | self._values_in_the_rows("severity")
+        return self._options({value: str(labels.get(value, value)) for value in values})
+
+    def get_entity_choices(self) -> list[dict]:
+        absent = {label for label in PACKAGE_OBJECTS if model_of(label) is None}
+        values = (set(objects()) - absent) | self._values_in_the_rows("entity")
+        return self._options({value: _entity_label(value) for value in values})
+
+    def get_user_choices(self) -> list[dict]:
+        user_model = get_user_model()
+        authors = self.get_queryset().order_by().filter(created_by__isnull=False).values("created_by")
+        users = user_model._base_manager.filter(pk__in=authors).values_list("pk", user_model.USERNAME_FIELD)
+        return self._options({pk: str(name) for pk, name in users})
+
+    def _values_in_the_rows(self, field) -> set:
+        # D07: without order_by() the ordering of the model enters the DISTINCT and every row comes back.
+        values = self.get_queryset().order_by().values_list(field, flat=True).distinct()
+        return {value for value in values if value}
+
+    @staticmethod
+    def _options(labels: dict) -> list[dict]:
+        ordered = sorted(labels.items(), key=lambda item: (item[1].casefold(), str(item[0])))
+        return [{"value": value, "label": label} for value, label in ordered]
 
     @staticmethod
     def _user_id(value):

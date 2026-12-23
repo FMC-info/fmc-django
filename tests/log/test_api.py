@@ -77,7 +77,12 @@ class LogApiTests(TestCase):
                 "created_by_name": "staff",
             },
         )
-        self.assertEqual(row["detail"], {"action": "create"})
+        self.assertEqual(
+            row["detail"],
+            {"action": "create", "info": "", "changes": None, "data": None, "data_labels": {}, "reasons": None},
+        )
+        log.refresh_from_db()
+        self.assertEqual(log.detail, {"action": "create"})
 
     def test_row_has_the_new_names_and_the_old_ones(self):
         make_log(domain="CRM", object_code="ML", severity="W", code="CRMML04W")

@@ -32,7 +32,8 @@ class Command(BaseCommand):
         # Tutte le voci, anche due con la stessa sigla: il comando stampa, i controlli stanno altrove.
         tables = [(str(code), label) for label, code in objects().items()]
         self._heading("Objects")
-        for code, description in sorted([*subsystems().items(), *tables], key=lambda row: (row[0], str(row[1]))):
+        areas = [(code, source_text(text)) for code, text in subsystems().items()]
+        for code, description in sorted([*areas, *tables], key=lambda row: (row[0], str(row[1]))):
             self.stdout.write(f"  {code}  {description}")
         self._section("Severities", SEVERITIES)
         self._heading("Reserved codes (the same for every domain and object: * stands for them)")

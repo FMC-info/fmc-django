@@ -234,6 +234,12 @@ class BulkTests(TestCase):
         self.assertEqual(summary.detail["data"], {"created": 2, "updated": 1, "deleted": 0})
         self.assertEqual(summary.summary, "BULK | 'import: created 2, updated 1, deleted 0' | Document")
 
+    def test_an_update_of_automatic_fields_only_is_not_counted(self):
+        document = Document.objects.create(title="a")
+        with bulk_operation(LogCode("TST", "DC", 10, "I")):
+            log_updated("TST", document, [{"field": "updated_at", "old": 1, "new": 2}])
+        self.assertEqual(Log.objects.get().detail["data"]["updated"], 0)
+
     def test_nested_blocks_add_to_the_outer_one(self):
         code = LogCode("TST", "DC", 10, "I")
         with bulk_operation(code):
