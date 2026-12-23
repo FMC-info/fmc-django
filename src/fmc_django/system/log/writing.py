@@ -258,10 +258,10 @@ def log_event(
     context = current_context()
     user, user_name = _author(context.actor)
     row = {
-        "service": code.domain,
-        "subsystem": code.subsystem,
+        "domain": code.domain,
+        "object_code": code.subsystem,
         "code": code.code,
-        "type": code.severity,
+        "severity": code.severity,
         "entity": entity,
         "object_id": "" if object_id is None else str(object_id),
         "action": action,

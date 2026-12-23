@@ -114,10 +114,10 @@ class RecordSentenceTests(SentenceTestCase):
     def test_field_unknown_to_the_model_uses_the_saved_label(self):
         document = Document.objects.create(title="A")
         row = Log.objects.create(
-            service="TST",
-            subsystem="DB",
+            domain="TST",
+            object_code="DB",
             code="TSTDB02I",
-            type="I",
+            severity="I",
             entity="tests.Document",
             object_id=str(document.pk),
             action="update",
@@ -130,10 +130,10 @@ class RecordSentenceTests(SentenceTestCase):
         labels = ["Titolo", "Descrizione", "P.IVA", "PEC", "IBAN", "SDI code", "Codice SDI", "X"]
         changes = [{"field": f"gone{i}", "label": label, "old": 1, "new": 2} for i, label in enumerate(labels)]
         row = Log.objects.create(
-            service="TST",
-            subsystem="DB",
+            domain="TST",
+            object_code="DB",
             code="TSTDB02I",
-            type="I",
+            severity="I",
             entity="tests.Document",
             object_id="1",
             action="update",
@@ -153,10 +153,10 @@ class RecordSentenceTests(SentenceTestCase):
     def test_update_without_fields_has_no_dangling_colon(self):
         document = Document.objects.create(title="A")
         row = Log.objects.create(
-            service="TST",
-            subsystem="DB",
+            domain="TST",
+            object_code="DB",
             code="TSTDB02I",
-            type="I",
+            severity="I",
             entity="tests.Document",
             object_id=str(document.pk),
             action="update",
@@ -176,10 +176,10 @@ class RecordSentenceTests(SentenceTestCase):
         self.assertLessEqual(len(sentence(self.last())), len("Created the document «»") + 80)
         changes = [{"field": f"f{i}", "label": f"Field {i}", "old": 1, "new": 2} for i in range(15)]
         row = Log.objects.create(
-            service="TST",
-            subsystem="DB",
+            domain="TST",
+            object_code="DB",
             code="TSTDB02I",
-            type="I",
+            severity="I",
             entity="tests.Document",
             object_id=str(document.pk),
             action="update",
@@ -219,10 +219,10 @@ class PersonalRecordTests(SentenceTestCase):
 
     def test_missing_model_with_a_personal_looking_info_uses_the_id(self):
         row = Log.objects.create(
-            service="TST",
-            subsystem="DB",
+            domain="TST",
+            object_code="DB",
             code="TSTDB03I",
-            type="I",
+            severity="I",
             entity="old_app.Customer",
             object_id="9",
             action="delete",
@@ -258,10 +258,10 @@ class GenericFormTests(SentenceTestCase):
 
     def test_model_that_no_longer_exists(self):
         row = Log.objects.create(
-            service="TST",
-            subsystem="DB",
+            domain="TST",
+            object_code="DB",
             code="TSTDB02I",
-            type="I",
+            severity="I",
             entity="gone.Thing",
             object_id="4",
             action="update",
@@ -276,10 +276,10 @@ class GenericFormTests(SentenceTestCase):
         # Una riga scritta prima delle frasi (nessuna chiave nuova nel dettaglio) ha la frase di oggi.
         folder = Folder.objects.create(name="Before")
         old = Log.objects.create(
-            service="TST",
-            subsystem="DB",
+            domain="TST",
+            object_code="DB",
             code="TSTDB01I",
-            type="I",
+            severity="I",
             entity="tests.Folder",
             object_id=str(folder.pk),
             action="create",
@@ -322,10 +322,10 @@ class OwnCodeTests(TestCase):
         log_event(LogCode("TST", "ML", 4, "I"), "bulk", info="Sent 3 emails")
         self.assertEqual(sentence(Log.objects.get()), "Sent 3 emails")
         row = Log.objects.create(
-            service="TST",
-            subsystem="ML",
+            domain="TST",
+            object_code="ML",
             code="TSTML04I",
-            type="I",
+            severity="I",
             action="bulk",
             summary="BULK | x\nline 2",
             detail={},
@@ -390,10 +390,10 @@ class CommandSentenceTests(TestCase):
 
 def make_row(**fields):
     values = {
-        "service": "CMP",
-        "subsystem": "DB",
+        "domain": "CMP",
+        "object_code": "DB",
         "code": "CMPDB02I",
-        "type": "I",
+        "severity": "I",
         "entity": "tests.Document",
         "object_id": "1",
         "action": "update",
@@ -410,7 +410,7 @@ class CopiedRowTests(SentenceTestCase):
 
     def test_kind_comes_from_the_action_not_from_the_number(self):
         # Righe copiate da altre tabelle: CMP0002W è una cancellazione, CMP0003I una creazione.
-        deleted = make_row(code="CMPDB02W", type="W", action="delete")
+        deleted = make_row(code="CMPDB02W", severity="W", action="delete")
         created = make_row(code="CMPDB03I", action="create")
         updated = make_row(code="CMPDB01I", action="m2m_add")
         self.assertEqual(sentence(deleted), "Deleted the document «Box»")
@@ -427,7 +427,7 @@ class SafeFormatTests(TestCase):
     def row(self, template, params):
         return make_row(
             code="CMPML04I",
-            subsystem="ML",
+            object_code="ML",
             entity="",
             action="bulk",
             detail={"info": "Fallback", "message": template, "params": params},
@@ -502,7 +502,7 @@ class UnknownActionTests(TestCase):
         def row(template):
             return make_row(
                 code="CMPML04I",
-                subsystem="ML",
+                object_code="ML",
                 entity="",
                 action="bulk",
                 detail={"info": "Fallback", "message": template, "params": {"a": [1, 2], "b": "ok", "c": {"x": 1}}},
@@ -528,10 +528,10 @@ class MalformedRowTests(TestCase):
         for code in ("TSTDB02I", "BAD", "", "TSTDB99E"):
             for detail in details:
                 Log.objects.create(
-                    service="TST",
-                    subsystem="DB",
+                    domain="TST",
+                    object_code="DB",
                     code=code,
-                    type="I",
+                    severity="I",
                     entity="tests.Document",
                     object_id="1",
                     action="update",

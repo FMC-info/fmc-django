@@ -55,10 +55,10 @@ class LogEventTests(WritingTestCase):
         self.assertEqual(
             self.row,
             {
-                "service": "TST",
-                "subsystem": "ML",
+                "domain": "TST",
+                "object_code": "ML",
                 "code": "TSTML04I",
-                "type": "I",
+                "severity": "I",
                 "entity": "",
                 "object_id": "",
                 "action": "create",
@@ -181,7 +181,7 @@ class RecordHelpersTests(WritingTestCase):
         log_deleted("TST", document)
         created, deleted = self.rows
         self.assertEqual((created["code"], created["action"]), ("TSTDB01I", "create"))
-        self.assertEqual((deleted["code"], deleted["type"], deleted["action"]), ("TSTDB03I", "I", "delete"))
+        self.assertEqual((deleted["code"], deleted["severity"], deleted["action"]), ("TSTDB03I", "I", "delete"))
         self.assertEqual(deleted["detail"]["data"]["title"], "Offer")
 
     def test_update_without_changes_writes_nothing(self):

@@ -65,7 +65,7 @@ class AppSettingsApiTests(TestCase):
     def test_log_names_the_secret_field_without_its_value(self):
         self.client.patch(URL, {"mail_password": "s3cret-pass", "mail_host": "smtp.example.it"}, format="json")
         row = Log.objects.filter(entity=AppSettings._meta.label).latest("pk")
-        self.assertEqual(row.service, "SYS")
+        self.assertEqual(row.domain, "SYS")
         self.assertNotIn("s3cret-pass", str(row.detail) + row.summary)
         self.assertIn("mail_password", str(row.detail))
 

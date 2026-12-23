@@ -455,7 +455,7 @@ class DatabaseErrorTests(RefusedRequestTestCase):
         before = self.last_pk()
         self.api.post("/entries/", {"title": "taken"}, format="json")
         [row] = self.new_rows(before)
-        self.assertEqual((row.code, row.type, row.entity), ("SYSDB91W", "W", "tests.Entry"))
+        self.assertEqual((row.code, row.severity, row.entity), ("SYSDB91W", "W", "tests.Entry"))
 
 
 @override_settings(**settings_for_tests)
@@ -662,7 +662,7 @@ class RefusedRequestLogTests(RefusedRequestTestCase):
         with patch("tests.common.test_exceptions.EntryViewSet.list", side_effect=RuntimeError("path /srv/secret")):
             self.assertEqual(self.api.get("/entries/").status_code, 500)
         [row] = self.new_rows(before)
-        self.assertEqual((row.code, row.type, row.action), ("SYSDB99E", "E", "error"))
+        self.assertEqual((row.code, row.severity, row.action), ("SYSDB99E", "E", "error"))
         self.assertIn("RuntimeError", row.detail["info"])
         self.assertNotIn("secret", f"{row.summary} {row.detail}")
 
@@ -1147,7 +1147,7 @@ class DomainTests(TestCase):
             api.get("/declared/")
         row = Log.objects.order_by("-pk").first()
         self.assertEqual(Log.objects.count(), before + 1)
-        self.assertEqual((row.code, row.service), ("TSTDB95W", "TST"))
+        self.assertEqual((row.code, row.domain), ("TSTDB95W", "TST"))
 
     @override_settings(**settings_for_tests, FMC_LOG_APP_DOMAINS={"tests.common": "APP"})
     def test_the_row_is_written_in_the_domain_of_the_app_setting(self):

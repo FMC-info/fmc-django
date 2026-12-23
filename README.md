@@ -140,7 +140,7 @@ classify_area("Milano Nord")   # "place" (AREA_CITY / AREA_PLACE)
 
 ```python
 REST_FRAMEWORK = {
-    "DEFAULT_PAGINATION_CLASS": "fmc_django.common.paginations.CustomPagination",
+    "DEFAULT_PAGINATION_CLASS": "fmc_django.common.pagination.CustomPagination",
     "DEFAULT_METADATA_CLASS": "fmc_django.common.metadata.RelationalMetadata",
     "EXCEPTION_HANDLER": "fmc_django.common.exceptions.exception_handler",
 }

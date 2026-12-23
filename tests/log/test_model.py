@@ -43,7 +43,7 @@ class ReceiverTests(TestCase):
             log_created("TST", document)
         log = Log.objects.get()
         self.assertEqual(
-            (log.service, log.subsystem, log.code, log.type, log.entity, log.object_id, log.action),
+            (log.domain, log.object_code, log.code, log.severity, log.entity, log.object_id, log.action),
             ("TST", "DB", "TSTDB01I", "I", "tests.Document", str(document.pk), "create"),
         )
         self.assertEqual((log.created_by, log.created_by_name), (user, "staff1"))
@@ -309,10 +309,10 @@ class MiddlewareTests(TestCase):
 class CleanupTests(TestCase):
     def make(self, service, severity, days):
         log = Log.objects.create(
-            service=service,
-            subsystem="DB",
+            domain=service,
+            object_code="DB",
             code=f"{service}DB04{severity}",
-            type=severity,
+            severity=severity,
             action="create",
             summary="x",
         )
@@ -353,7 +353,7 @@ class CleanupTests(TestCase):
     @override_settings(FMC_LOG_SYSTEM_DOMAIN="TST")
     def test_system_domain_from_the_settings(self):
         self.run_command()
-        self.assertEqual(set(Log.objects.values_list("service", flat=True)), {"TST"})
+        self.assertEqual(set(Log.objects.values_list("domain", flat=True)), {"TST"})
         self.assertEqual(Log.objects.count(), 3 + len(self.deleted))
 
     def test_no_summary_row_by_default(self):

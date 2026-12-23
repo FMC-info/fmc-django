@@ -11,7 +11,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
-from fmc_django.common.paginations import CustomPagination
+from fmc_django.common.pagination import CustomPagination
 from fmc_django.common.viewsets import (
     ClientReadViewSet,
     FilterByMapMixin,

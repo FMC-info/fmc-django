@@ -16,7 +16,7 @@ from rest_framework.exceptions import ErrorDetail, ValidationError
 from rest_framework.response import Response
 
 from fmc_django.common.filters import FilterMapMixin
-from fmc_django.common.paginations import CustomPagination
+from fmc_django.common.pagination import CustomPagination
 from fmc_django.common.permissions import IsClient, IsStaff, PublicReadOnly
 from fmc_django.common.views import ModelViewSet, ReadOnlyModelViewSet
 from fmc_django.system.log import log_event

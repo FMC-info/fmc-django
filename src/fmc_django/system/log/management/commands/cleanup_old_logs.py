@@ -31,12 +31,12 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         now = timezone.now()
-        rows = Log.objects.exclude(service=fmc_setting("FMC_LOG_SYSTEM_DOMAIN"))
+        rows = Log.objects.exclude(domain=fmc_setting("FMC_LOG_SYSTEM_DOMAIN"))
         info_limit = now - timedelta(days=fmc_setting("FMC_LOG_RETENTION_DAYS"))
         error_limit = now - timedelta(days=fmc_setting("FMC_LOG_ERROR_RETENTION_DAYS"))
         groups = {
-            "info": rows.filter(type=Severity.INFO, created_at__lt=info_limit),
-            "warnings_and_errors": rows.exclude(type=Severity.INFO).filter(created_at__lt=error_limit),
+            "info": rows.filter(severity=Severity.INFO, created_at__lt=info_limit),
+            "warnings_and_errors": rows.exclude(severity=Severity.INFO).filter(created_at__lt=error_limit),
         }
         if options["dry_run"]:
             counts = {name: queryset.count() for name, queryset in groups.items()}

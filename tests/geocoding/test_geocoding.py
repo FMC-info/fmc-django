@@ -176,7 +176,7 @@ class FailureTests(TestCase):
     def test_failure_writes_one_row_with_reason_and_status_only(self):
         self.failing(GeocoderUnavailable("http_error", 503))
         row = Log.objects.get()
-        self.assertEqual((row.service, row.subsystem, row.code, row.type), ("SYS", "EX", "SYSEX04S", "S"))
+        self.assertEqual((row.domain, row.object_code, row.code, row.severity), ("SYS", "EX", "SYSEX04S", "S"))
         self.assertEqual(row.detail["params"], {"reason": "http_error", "status": 503})
         self.assertEqual(row.action, "error")
         text = f"{row.summary} {row.detail} {row.entity} {row.object_id}"
