@@ -59,11 +59,11 @@ from fmc_django.common.exceptions import (
     VALIDATION,
     ConfirmationRequired,
     _domain,
-    _field_codes,
     describe_records,
     exception_handler,
 )
 from fmc_django.common.permissions import IsStaff
+from fmc_django.common.reasons import validation_reasons
 from fmc_django.common.viewsets import FilterByMapMixin
 from fmc_django.system.log.models import Log
 from tests.models import Entry, Folder, Memo
@@ -620,8 +620,11 @@ class RefusedRequestLogTests(RefusedRequestTestCase):
         self.assertEqual(response.status_code, 400)
         [row] = self.new_rows(before)
         self.assertEqual((row.code, row.action), ("SYSEN90W", "rejected"))
-        self.assertIn("title", row.detail["data"]["fields"])
-        self.assertIn("folder", row.detail["data"]["fields"])
+        self.assertEqual(
+            [(reason["field"], reason["code"]) for reason in row.detail["reasons"]],
+            [("title", "blank"), ("folder", "incorrect_type")],
+        )
+        self.assertIsNone(row.detail["data"])
         self.assertNotIn("secret-value-123", f"{row.summary} {row.detail}")
 
     def test_access_denied_of_a_logged_user_is_logged(self):
@@ -700,15 +703,20 @@ class RefusedRequestLogTests(RefusedRequestTestCase):
         self.assertIn("IntegrityError", line)
         self.assertNotIn("secret-value-123", line)
 
-    def test_validation_codes_of_a_dict_field_never_carry_the_keys_sent(self):
-        # Le chiavi di un DictField le sceglie il client: un indirizzo email non deve finire nel log.
+    def test_the_keys_of_a_dict_field_never_reach_the_log(self):
+        # The client chooses the keys of a DictField, also when they look like identifiers.
         self.api.force_authenticate(self.staff)
         before = self.last_pk()
-        response = self.api.post("/dict/", {"extra": {"mario.rossi@example.com": "x", "count": "y"}}, format="json")
+        sent = {"mario.rossi@example.com": "x", "mario_rossi": "y"}
+        response = self.api.post("/dict/", {"extra": sent}, format="json")
         self.assertEqual(response.status_code, 400)
         [row] = self.new_rows(before)
-        self.assertEqual(row.detail["data"]["fields"], {"extra": {"?": ["invalid"], "count": ["invalid"]}})
+        self.assertEqual(
+            [(reason["field"], reason["code"]) for reason in row.detail["reasons"]],
+            [("extra.?", "invalid"), ("extra.?", "invalid")],
+        )
         self.assertNotIn("mario", f"{row.summary} {row.detail}")
+        self.assertNotIn("rossi", f"{row.summary} {row.detail}")
 
     def test_django_validation_errors_are_a_400(self):
         raising = patch.object(
@@ -720,7 +728,9 @@ class RefusedRequestLogTests(RefusedRequestTestCase):
             response = self.api.get("/raising/")
         self.assertEqual((response.status_code, response.data), (400, {"title": ["Bad"]}))
         [row] = self.new_rows(before)
-        self.assertEqual((row.code, row.detail["data"]["fields"]), ("SYSRQ90W", {"title": ["bad"]}))
+        self.assertEqual(
+            (row.code, row.detail["reasons"]), ("SYSRQ90W", [{"field": "title", "label": "Title", "code": "bad"}])
+        )
 
     def test_a_django_validation_error_without_fields_answers_in_detail(self):
         self.api.force_authenticate(self.staff)
@@ -1209,58 +1219,53 @@ class DomainTests(TestCase):
         self.assertEqual(Log.objects.order_by("-pk").first().code, "TSTFD93W")
 
 
-class FieldCodesTests(SimpleTestCase):
+class FieldReasonsTests(SimpleTestCase):
+    """The reasons of a validation error raised without a serializer: names chosen by the code of the view."""
+
+    def fields(self, exc):
+        return [(reason.get("field"), reason["code"]) for reason in validation_reasons(exc)]
+
     def test_django_validation_error_by_field_and_as_list(self):
         by_field = DjangoValidationError({"year": [DjangoValidationError("Bad 2026", code="invalid_year")]})
-        self.assertEqual(_field_codes(by_field), {"year": ["invalid_year"]})
+        self.assertEqual(self.fields(by_field), [("year", "invalid_year")])
         as_list = DjangoValidationError(["Value 'x' wrong", DjangoValidationError("y", code="required")])
-        self.assertEqual(_field_codes(as_list), {"non_field_errors": ["invalid", "required"]})
+        self.assertEqual(self.fields(as_list), [(None, "invalid"), (None, "required")])
 
     def test_drf_validation_error_codes(self):
         self.assertEqual(
-            _field_codes(ValidationError({"name": [ErrorDetail("Wrong.", code="blank")]})), {"name": ["blank"]}
+            self.fields(ValidationError({"name": [ErrorDetail("Wrong.", code="blank")]})), [("name", "blank")]
         )
-        self.assertEqual(_field_codes(ValidationError("x", code="oops")), {"non_field_errors": ["oops"]})
+        self.assertEqual(self.fields(ValidationError("x", code="oops")), [(None, "oops")])
 
     def test_names_that_are_not_identifiers_are_hidden(self):
-        # Le chiavi di un DictField le sceglie il client; gli indici di un ListField restano.
-        codes = _field_codes(
-            ValidationError({"extra": {"mario.rossi@example.com": ["x"], "Rossi Mario": ["x"], "count": ["x"]}})
-        )
-        self.assertEqual(codes, {"extra": {"?": ["invalid"], "count": ["invalid"]}})
+        exc = ValidationError({"extra": {"mario.rossi@example.com": ["x"], "Rossi Mario": ["x"], "count": ["x"]}})
+        self.assertEqual(self.fields(exc), [("extra.?", "invalid"), ("extra.?", "invalid"), ("extra.count", "invalid")])
         self.assertEqual(
-            _field_codes(ValidationError({"tags": {0: ["x"], 3: ["x"]}})),
-            {"tags": {"0": ["invalid"], "3": ["invalid"]}},
+            self.fields(ValidationError({"tags": {0: ["x"], 3: ["x"]}})),
+            [("tags.0", "invalid"), ("tags.3", "invalid")],
         )
 
     def test_long_names_and_codes_are_cut(self):
         long_name = "n" * 200
-        codes = _field_codes(ValidationError({long_name: [ErrorDetail("x", code="c" * 200)]}))
-        [(name, [code])] = codes.items()
+        [(name, code)] = self.fields(ValidationError({long_name: [ErrorDetail("x", code="c" * 200)]}))
         self.assertEqual(name, "n" * (FIELD_NAME_MAX_LENGTH - 1) + "…")
         self.assertEqual(code, "c" * (FIELD_NAME_MAX_LENGTH - 1) + "…")
 
     def test_the_entries_beyond_the_limit_are_only_counted(self):
         extra = FIELDS_MAX_ITEMS + 7
-        codes = _field_codes(ValidationError({f"field_{index}": ["x"] for index in range(extra)}))
-        self.assertEqual(len(codes), FIELDS_MAX_ITEMS + 1)
-        self.assertEqual(codes["+"], 7)
-        # many=True: una voce per riga inviata, anche quelle senza errori.
-        rows = _field_codes(ValidationError({"lines": [{"qty": ["x"]}] + [{}] * (extra - 1)}))["lines"]
-        self.assertEqual(len(rows), FIELDS_MAX_ITEMS + 1)
-        self.assertEqual((rows[0], rows[-1]), ({"qty": ["invalid"]}, "+7"))
+        reasons = validation_reasons(ValidationError({f"field_{index}": ["x"] for index in range(extra)}))
+        self.assertEqual(len(reasons), FIELDS_MAX_ITEMS + 1)
+        self.assertEqual(reasons[-1], {"code": "more", "count": 7})
+        # many=True: the rows without errors make no item.
+        rows = self.fields(ValidationError({"lines": [{"qty": ["x"]}] + [{}] * (extra - 1)}))
+        self.assertEqual(rows, [("lines.0.qty", "invalid")])
 
     def test_the_depth_is_limited(self):
         nested = ["x"]
         for _ in range(FIELDS_MAX_DEPTH + 3):
             nested = {"inner": nested}
-        codes = _field_codes(ValidationError({"outer": nested}))
-        depth = 0
-        while isinstance(codes, dict):
-            codes = codes.get("outer", codes.get("inner"))
-            depth += 1
-        self.assertEqual(codes, "…")
-        self.assertEqual(depth, FIELDS_MAX_DEPTH)
+        [(name, _)] = self.fields(ValidationError({"outer": nested}))
+        self.assertEqual(name.split("."), ["outer", *["inner"] * (FIELDS_MAX_DEPTH - 1), "…"])
 
 
 class HandlerWithoutAViewTests(SimpleTestCase):

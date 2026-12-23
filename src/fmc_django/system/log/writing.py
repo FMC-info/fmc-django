@@ -184,9 +184,21 @@ def _redact_change(change):
     return {**change, **{key: redact_secrets(change[key]) for key in ("old", "new") if key in change}}
 
 
-def build_summary(action: str, name: str = "", entity: str = "", path: str = "", changes=None) -> str:
+def _reason_line(reason) -> str:
+    """`Title: required`, `entries: 3`, or the code alone when the reason has no field (L32)."""
+    if not isinstance(reason, dict):
+        return ""
+    count = reason.get("count")
+    if reason.get("code") == "more":
+        return f"+{count}"
+    name = reason.get("label") or reason.get("field")
+    value = reason.get("code") if count is None else count
+    return f"{name}: {value}" if name else str(value or "")
+
+
+def build_summary(action: str, name: str = "", entity: str = "", path: str = "", changes=None, reasons=None) -> str:
     """
-    `VERB | 'name' | Table | path`, then one line per change, at most 2,000 characters (L08).
+    `VERB | 'name' | Table | path`, then one line per change and per reason, at most 2,000 characters (L08).
     Secrets are hidden before cutting: [REDACTED] is longer than what it replaces.
     """
     parts = [action.upper()]
@@ -201,6 +213,7 @@ def build_summary(action: str, name: str = "", entity: str = "", path: str = "",
         if isinstance(change, dict):
             label = change.get("label") or change.get("field")
             lines.append(f"{label}: {change.get('old')} → {change.get('new')}")
+    lines.extend(line for line in map(_reason_line, reasons or ()) if line)
     summary = redact_text("\n".join(lines))
     if len(summary) > SUMMARY_MAX_LENGTH:
         summary = summary[: SUMMARY_MAX_LENGTH - 1] + "…"
@@ -219,6 +232,7 @@ def log_event(
     changes: list | None = None,
     data: dict | None = None,
     params: dict | None = None,
+    reasons: list | None = None,
 ) -> None:
     """
     Write one row. `code` is a LogCode of the project's registry or from reserved(); `action` one of
@@ -232,6 +246,9 @@ def log_event(
     choices as text, never names, emails or free text of people (L10, L28). Other types raise
     TypeError; the value of a secret key and a text that looks like an email address are hidden.
     The summary does not change.
+
+    `reasons` are why a request was refused (L32), saved in `detail["reasons"]` with one line each in the
+    summary; common.reasons builds them without values or personal data, here they only pass the secret filter.
     """
     code.validate()
     if action not in actions():
@@ -251,8 +268,11 @@ def log_event(
     info = redact_text(str(info) if info else "")
     changes = [_redact_change(_jsonify(change)) for change in changes] if changes else None
     data = redact_secrets(_jsonify(data)) if data else None
+    reasons = redact_secrets(_jsonify(reasons)) if reasons else None
     detail = {"action": action, "info": info, "changes": changes, "data": data}
     # Le chiavi nuove entrano solo quando servono: le righe senza frase restano identiche a prima.
+    if reasons:
+        detail["reasons"] = reasons
     if code.message:
         detail["message"] = source_text(code.message)
     if params:
@@ -268,7 +288,7 @@ def log_event(
         "entity": entity,
         "object_id": "" if object_id is None else str(object_id),
         "action": action,
-        "summary": build_summary(action, name or info, entity, context.path, changes),
+        "summary": build_summary(action, name or info, entity, context.path, changes, reasons),
         "detail": detail,
         "created_by": user,
         "created_by_name": user_name,

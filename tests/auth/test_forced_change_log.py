@@ -61,10 +61,13 @@ class MiddlewareRowTests(TestCase):
             ("SYS", "AU", "SYSAU93W", "W", "rejected", "", ""),
         )
         self.assertEqual((row.created_by, row.created_by_name), (self.blocked, self.blocked.get_username()))
-        self.assertEqual(row.summary, "REJECTED | '403 POST PasswordChangeRequiredError' | /nowhere/")
+        self.assertEqual(
+            row.summary, "REJECTED | '403 POST PasswordChangeRequiredError' | /nowhere/\npassword_change_required"
+        )
         self.assertEqual(row.detail["info"], "403 POST PasswordChangeRequiredError")
         self.assertEqual(row.detail["params"], {"method": "POST", "status": 403})
         self.assertIsNone(row.detail["data"])
+        self.assertEqual(row.detail["reasons"], [{"code": CODE}])
         with translation.override("en"):
             self.assertEqual(describe_row(row), "Access denied (POST, 403)")
         text = repr(list(Log.objects.values()))
@@ -80,7 +83,8 @@ class MiddlewareRowTests(TestCase):
     def test_the_same_row_with_the_log_middleware_after_it(self):
         self.assert_blocked(self.client.get("/nowhere/"))
         [row] = Log.objects.all()
-        self.assertEqual((row.created_by, row.summary.rsplit(" | ", 1)[-1]), (self.blocked, "/nowhere/"))
+        first_line = row.summary.splitlines()[0]
+        self.assertEqual((row.created_by, first_line.rsplit(" | ", 1)[-1]), (self.blocked, "/nowhere/"))
 
     def test_a_drf_route_of_the_package_writes_one_row(self):
         self.assert_blocked(self.client.get(MFA))
@@ -90,6 +94,8 @@ class MiddlewareRowTests(TestCase):
         with self.settings(MIDDLEWARE=[name for name in settings.MIDDLEWARE if name != MIDDLEWARE]):
             self.assert_blocked(self.client.get(MFA))
         self.assertEqual([row.code for row in Log.objects.all()], ["SYSRQ93W"])
+        # The same reasons as the row of the middleware.
+        self.assertEqual([row.detail["reasons"] for row in Log.objects.all()], [[{"code": CODE}]])
 
     def test_a_user_of_another_authentication_gets_one_row_from_the_view(self):
         # La sessione è di chi non è fermato (o non c'è): il middleware lascia passare e scrive solo la vista.

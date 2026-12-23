@@ -19,6 +19,7 @@ may come later.
 import logging
 
 from fmc_django.common.exceptions import _traceback_without_text
+from fmc_django.common.reasons import refusal_reasons
 from fmc_django.common.settings import fmc_setting
 from fmc_django.system.log import REJECTION_MESSAGES, log_context, log_event, reserved
 
@@ -71,6 +72,8 @@ def _log_refusal(request):
             return
         code = reserved(fmc_setting("FMC_LOG_SYSTEM_DOMAIN"), "AU", 93, REJECTION_MESSAGES[93])
         with log_context(request=request, path=request.path):
-            log_event(code, "rejected", info=info, params={"method": request.method, "status": 403})
+            params = {"method": request.method, "status": 403}
+            reasons = refusal_reasons(PasswordChangeRequiredError())
+            log_event(code, "rejected", info=info, params=params, reasons=reasons)
     except Exception as failure:
         logger.error("Could not log the outcome of the request: %s\n%s", info, _traceback_without_text(failure))

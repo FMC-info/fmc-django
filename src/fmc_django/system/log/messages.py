@@ -4,7 +4,8 @@ The saved rows stay as they are (summary, search, model): the sentence is never 
 it needs. Three sources, in this order:
 - an own code with a message (`LogCode(..., message=_("..."))`): the English text is saved in
   `detail["message"]`, the values in `detail["params"]`; at reading the text is translated and the
-  values are put in it;
+  values are put in it. The sentence of a refused request (action rejected) then names what
+  `detail["reasons"]` say: the labels of the fields, or of the linked tables with their count;
 - a row of a table with action create, update (also m2m_*) or delete (the kind comes from the action,
   never from the code number: copied rows have other numbers): the three sentences of `LogMessages` given to
   `track_model()` (found again by table, so also the rows written before the sentences existed) or,
@@ -221,11 +222,36 @@ def _read_params(params) -> dict:
     return values
 
 
+def _with_reasons(text, reasons) -> str:
+    """The sentence of a refused request plus the labels of its reasons (`· Title, Status`, `· entries: 3`)."""
+    parts = []
+    for reason in reasons if isinstance(reasons, list) else ():
+        if not isinstance(reason, dict):
+            continue
+        label, count = reason.get("label"), reason.get("count")
+        if reason.get("code") == "more":
+            label = "…" if parts else ""
+        if not isinstance(label, str) or not label.strip():
+            continue
+        label = _short(label)
+        if isinstance(count, int) and not isinstance(count, bool):
+            label = f"{label}: {count}"
+        if label not in parts:
+            parts.append(label)
+    if not parts:
+        return text
+    if len(parts) > FIELDS_MAX:
+        parts = [*parts[:FIELDS_MAX], "…"]
+    text = f"{text} · {', '.join(parts)}"
+    return text if len(text) <= SENTENCE_MAX_LENGTH else text[: SENTENCE_MAX_LENGTH - 1] + "…"
+
+
 def _compose(log) -> str:
     detail = log.detail if isinstance(log.detail, dict) else {}
     source = detail.get("message")
     if isinstance(source, str) and source:
-        return _fill(gettext(source), _read_params(detail.get("params")))
+        text = _fill(gettext(source), _read_params(detail.get("params")))
+        return _with_reasons(text, detail.get("reasons")) if text and log.action == "rejected" else text
     kind = _KINDS.get(log.action)
     if kind and log.entity:
         return _record_sentence(log, detail, kind)

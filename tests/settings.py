@@ -40,6 +40,7 @@ INSTALLED_APPS = [
     "tests",
     "tests.email_app",
     "tests.username_app",
+    "tests.reasons_app",
 ]
 ROOT_URLCONF = "tests.urls"
 # Object codes of the models of tests/models.py (L33); the package tables have their own.
