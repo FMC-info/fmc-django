@@ -340,11 +340,14 @@ class PhoneFieldsMixin:
 
     def get_fields(self):
         fields = super().get_fields()
+        text = (models.CharField, models.TextField)
+        columns = {field.name for field in self.Meta.model._meta.concrete_fields if isinstance(field, text)}
+        # The columns written under another name: there the spaces would stay.
+        columns -= {field.source for field in fields.values()}
         for name in self._phone_fields():
-            # Un nome sbagliato lascerebbe gli spazi nel database senza dirlo.
-            assert isinstance(fields.get(name), PhoneField), (
-                f"{type(self).__name__}.Meta.phone_fields: {name!r} is not a text field of this serializer."
-            )
+            # A wrong name would leave the spaces in the database without saying so; a subclass may have fewer fields.
+            right = isinstance(fields[name], PhoneField) if name in fields else name in columns
+            assert right, f"{type(self).__name__}.Meta.phone_fields: {name!r} is not a text field of this serializer."
         return fields
 
     def _phone_fields(self):

@@ -20,10 +20,12 @@ crashes on a malformed one: it reports it (fmc_log.E001 and E002).
 
 import re
 import warnings
+import weakref
 from types import ModuleType
 from typing import NamedTuple
 
 from django.apps import apps
+from django.db.models.signals import m2m_changed
 from django.utils.translation import pgettext_lazy
 
 from fmc_django.common.settings import fmc_setting
@@ -150,6 +152,21 @@ def object_label(object_code: str) -> str:
 def register_tracked(model) -> None:
     """Remember a table logged by track_model(), for vocabulary_errors()."""
     _tracked[model._meta.label] = model
+
+
+def _many_to_many_tables() -> dict:
+    """The tables on the two sides of the many-to-many fields logged by m2m_receiver(), label -> model: the change
+    is written on the side that starts it, so both need a code."""
+    models = apps.get_models(include_auto_created=True)
+    through_of = {id(model): model for model in models}
+    logged = set()
+    for entry in m2m_changed.receivers:
+        receiver = entry[1]() if isinstance(entry[1], weakref.ReferenceType) else entry[1]
+        if hasattr(receiver, "fmc_log_m2m"):
+            logged.add(through_of.get(entry[0][1]))
+    fields = [field for model in models for field in model._meta.local_many_to_many]
+    sides = [side for f in fields if f.remote_field.through in logged for side in (f.model, f.related_model)]
+    return {side._meta.label: side for side in sides}
 
 
 class LogCode(NamedTuple):
@@ -310,9 +327,9 @@ def vocabulary_errors() -> list[str]:
         if len(labels) > 1:
             problems.append(f"the object code {code!r} is used by more than one table: {', '.join(labels)}")
 
-    for label, model in sorted(_tracked.items()):
+    for label, model in sorted({**_many_to_many_tables(), **_tracked}.items()):
         if object_for(model) is None:
-            problems.append(f"{label}: tracked table without an object code, add it to FMC_LOG_OBJECTS")
+            problems.append(f"{label}: logged table without an object code, add it to FMC_LOG_OBJECTS")
     return problems
 
 

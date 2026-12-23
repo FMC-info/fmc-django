@@ -5,6 +5,7 @@ from types import ModuleType
 from unittest.mock import patch
 
 from django.conf import settings
+from django.db.models.signals import m2m_changed
 from django.test import SimpleTestCase, override_settings
 from django.test.utils import isolate_apps
 
@@ -14,6 +15,7 @@ from fmc_django.system.log import (
     RECORD_UPDATED,
     LogCode,
     codes,
+    m2m_receiver,
     registry_errors,
     reserved,
 )
@@ -204,6 +206,25 @@ class VocabularyTests(SimpleTestCase):
 
     def test_a_tracked_table_without_a_code(self):
         self.assert_one_error("tests.Folder", "FMC_LOG_OBJECTS", FMC_LOG_OBJECTS={"tests.Tag": "TG"})
+
+    def test_both_tables_of_a_logged_many_to_many_need_a_code(self):
+        # tag.documents.add(document) writes a row of Tag: without a code it would fail in the middle of a request.
+        def other(sender, **kwargs):
+            pass
+
+        for receiver, uid in ((m2m_receiver("PLN"), "tests.vocabulary"), (other, "tests.other")):
+            m2m_changed.connect(receiver, sender=Document.tags.through, weak=False, dispatch_uid=uid)
+            self.addCleanup(m2m_changed.disconnect, sender=Document.tags.through, dispatch_uid=uid)
+        with self.settings(FMC_LOG_OBJECTS={"tests.Folder": "FD", "tests.Tag": "TG", "tests.Document": "DC"}):
+            self.assertEqual(codes.vocabulary_errors(), [])
+        self.assert_one_error("tests.Tag", FMC_LOG_OBJECTS={"tests.Folder": "FD", "tests.Document": "DC"})
+        self.assert_one_error("tests.Document", FMC_LOG_OBJECTS={"tests.Folder": "FD", "tests.Tag": "TG"})
+
+    def test_a_many_to_many_receiver_connected_with_a_weak_reference(self):
+        receiver = m2m_receiver("PLN")
+        m2m_changed.connect(receiver, sender=Document.tags.through)
+        self.addCleanup(m2m_changed.disconnect, receiver, sender=Document.tags.through)
+        self.assert_one_error("tests.Tag", FMC_LOG_OBJECTS={"tests.Folder": "FD", "tests.Document": "DC"})
 
     def test_a_tracked_package_table_has_its_code(self):
         with patch.dict(codes._tracked, {"fmc_log.Log": Log}):

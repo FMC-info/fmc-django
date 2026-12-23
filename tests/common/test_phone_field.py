@@ -124,6 +124,21 @@ class PhoneFieldsMixinTests(TestCase):
         with self.assertRaisesMessage(AssertionError, "phone_fields"):
             _ = DocumentSerializer().fields
 
+        class RenamedSerializer(PhoneFieldsMixin, serializers.ModelSerializer):
+            name = serializers.CharField(source="title")
+
+            class Meta:
+                model = Document
+                fields = ["name"]
+                phone_fields = ("title",)
+
+        with self.assertRaisesMessage(AssertionError, "phone_fields"):
+            _ = RenamedSerializer().fields
+
+    def test_a_subclass_with_fewer_fields_inherits_the_list(self):
+        serializer = self.serializer(phone_fields=("phone",), fields=["name"])
+        self.assertEqual(list(serializer().fields), ["name"])
+
     def test_options_describe_a_text(self):
         field = self.serializer(phone_fields=("phone",))().fields["phone"]
         info = RelationalMetadata().get_field_info(field)

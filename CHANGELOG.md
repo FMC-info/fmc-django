@@ -4,7 +4,7 @@
 Codice del log `APP OG NN S`, righe leggibili (nome del record, autore, motivo di un rifiuto), telefono senza spazi, autore e date nell'API. **Un progetto che la adotta cambia il suo codice**: i passi in ordine sono nel `README.md`, «Passare alla 0.8.0». Le righe del log già scritte non si convertono: si leggono e si filtrano come prima.
 
 ### Cosa cambia un sito che adotta la 0.8.0
-1. `FMC_LOG_OBJECTS`: una sigla di due lettere per ogni tabella tracciata e per ogni tabella usata nei codici propri. Senza, `check`, `migrate` e i test si fermano (`fmc_log.E001`).
+1. `FMC_LOG_OBJECTS`: una sigla di due lettere per ogni tabella tracciata, per le due tabelle di ogni molti-a-molti nel log e per ogni tabella usata nei codici propri. Senza, `check`, `migrate` e i test si fermano (`fmc_log.E001`).
 2. `common/log_codes.py`: nessun `"DB"`, ogni codice prende la sigla della sua tabella. `DB` esce anche da `FMC_LOG_SUBSYSTEMS`.
 3. `FMC_LOG_CLEANUP_CODE`, `FMC_SETTINGS_ROTATE_CODE` e `FMC_GEOCODER_LOG_CODE`: validi e con un numero proprio (04-89), senza `DB` (`fmc_log.E002`).
 4. `reserved(dominio, oggetto, numero, messaggio="")`: l'oggetto prima del numero; la chiamata vecchia solleva un `TypeError` che lo spiega.
@@ -19,7 +19,7 @@ Codice del log `APP OG NN S`, righe leggibili (nome del record, autore, motivo d
 - Codice `APP OG NN S` (L02, L05, L33): l'oggetto è una tabella (`FMC_LOG_OBJECTS`; nel pacchetto `LG` per `fmc_log.Log`, `IS` per `fmc_settings.AppSettings`) o un'area comune: `FL`, `ML`, `AU`, `EX` e la nuova `RQ` (richiesta a una vista senza tabella). `DB` è vietata. I numeri riservati valgono per ogni oggetto, `01`-`03` solo per le tabelle.
 - Nuovi in `fmc_django.system.log.codes`: `objects()`, `object_for(modello)`, `object_codes()`, `object_label()`, `vocabulary_errors()`, `settings_codes()`, `setting_code()`. `registry_errors()` controlla anche le sigle e i codici dei settings. `LogCode.subsystem` diventa `object_code`.
 - Controlli `fmc_log.E001` ed `E002`. `cleanup_old_logs` e `rotate_encryption_key` controllano il loro codice prima di toccare i dati. `log_codes` stampa gli oggetti e i riservati come `*01I`.
-- Modello `Log` (L19): `service` diventa `domain`, `subsystem` `object_code`, `type` `severity`. Cambiano solo i nomi Django (`db_column`): la migrazione `fmc_log.0003_new_field_names` scrive tre commenti su PostgreSQL e niente su SQLite, si annulla, e le migrazioni che copiano righe con il modello di `0001` continuano a funzionare.
+- Modello `Log` (L19): `service` diventa `domain`, `subsystem` `object_code`, `type` `severity`. Cambiano solo i nomi Django (`db_column`): la migrazione `fmc_log.0003_new_field_names` scrive tre commenti su PostgreSQL e niente su SQLite, si annulla, e le migrazioni già committate dei siti che copiano righe con i nomi vecchi continuano a funzionare, prima e dopo la `0003`.
 - Nomi vecchi per una versione: nell'API in uscita e nei filtri, come proprietà del modello e nel modulo `fmc_django.common.paginations`, con `DeprecationWarning` per le proprietà e il modulo.
 
 ### Log: cosa dice una riga

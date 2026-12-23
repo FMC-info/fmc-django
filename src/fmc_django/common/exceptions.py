@@ -64,8 +64,9 @@ in the console; the rate limit of a view; database errors and transactions; what
   the console gets a warning with the traceback, frames and type only.
 - The row of the log has method, status, type of the exception and why it was refused (`detail["reasons"]`, L32:
   see `common.reasons`, with its limits `FIELDS_MAX_DEPTH`, `FIELDS_MAX_ITEMS`, `FIELD_NAME_MAX_LENGTH`), and the
-  id of the record of a detail view; never the path. Reasons or an id that cannot be read leave the row without
-  them; a log that cannot be written never changes the answer: the console gets its traceback.
+  id of the record of a detail view; the path only in the summary, without the query string, when the log
+  middleware is on. Reasons or an id that cannot be read leave the row without them; a log that cannot be written
+  never changes the answer: the console gets its traceback.
 - Never in the log nor in the console: the values sent (personal data) and the text of an exception (it can
   contain data, names of tables and columns, paths). A message in the reasons is a template of DRF or Django
   written again without what was filled in it, never for a personal or secret field. A traceback written in the

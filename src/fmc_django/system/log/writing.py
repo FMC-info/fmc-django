@@ -466,6 +466,8 @@ def m2m_receiver(domain: str):
         else:
             log_m2m(domain, instance, _M2M_ACTIONS[action], field, label, pending.pop(field, ()))
 
+    # The check of the vocabulary finds the logged fields by this mark (fmc_log.E001).
+    receiver.fmc_log_m2m = True
     return receiver
 
 

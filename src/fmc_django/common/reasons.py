@@ -44,9 +44,11 @@ from django.utils.text import capfirst
 
 # Aliased on purpose: makemessages must not copy a msgid of Django into the package catalog (see _templates).
 from django.utils.translation import gettext_lazy as django_text
+from rest_framework import mixins
 from rest_framework.exceptions import APIException, NotFound, PermissionDenied
 from rest_framework.fields import get_error_detail
 from rest_framework.settings import api_settings
+from rest_framework.viewsets import ViewSetMixin
 
 from fmc_django.system.log.redaction import is_secret_field, is_secret_name
 
@@ -539,7 +541,10 @@ def _referenced(expression):
         return [expression.split("__")[0]]
     if isinstance(expression, F):
         return [expression.name.split("__")[0]]
-    sources = getattr(expression, "get_source_expressions", list)()
+    sources = list(getattr(expression, "get_source_expressions", list)())
+    # A comparison not yet resolved does not count an F on its right among its sources.
+    if isinstance(getattr(expression, "rhs", None), F):
+        sources.append(expression.rhs)
     return [name for source in sources if source is not None for name in _referenced(source)]
 
 
@@ -549,7 +554,9 @@ def _fields_of_constraint(model, name):
         if constraint.name != name:
             continue
         if isinstance(constraint, models.CheckConstraint):
-            names = set(constraint.condition.referenced_base_fields)
+            # A Q knows its fields; any other boolean expression is read like those of an index.
+            condition = constraint.condition
+            names = set(getattr(condition, "referenced_base_fields", None) or _referenced(condition))
         else:
             names = set(getattr(constraint, "fields", ()))
             for expression in getattr(constraint, "expressions", ()):
@@ -671,11 +678,22 @@ def refusal_reasons(exc) -> list[dict]:
 _DIGITS = re.compile(r"[0-9]{1,19}")
 
 
+def _is_collection(view) -> bool:
+    """True for a list or a creation: a key in its URL is the one of a parent (`parents/<int:pk>/children/`)."""
+    detail = getattr(view, "detail", None)
+    if detail is not None:
+        return not detail
+    if isinstance(view, ViewSetMixin):
+        return getattr(view, "action", None) in ("list", "create")
+    on_one = (mixins.RetrieveModelMixin, mixins.UpdateModelMixin, mixins.DestroyModelMixin)
+    return isinstance(view, mixins.ListModelMixin | mixins.CreateModelMixin) and not isinstance(view, on_one)
+
+
 def record_id(view) -> str:
     """The primary key asked to a detail view, only when it is an integer or a UUID; "" otherwise."""
     model = view_model(view)
     lookup = getattr(view, "lookup_field", None)
-    if model is None or not isinstance(lookup, str):
+    if model is None or not isinstance(lookup, str) or _is_collection(view):
         return ""
     value = (getattr(view, "kwargs", None) or {}).get(getattr(view, "lookup_url_kwarg", None) or lookup)
     key = model._meta.pk

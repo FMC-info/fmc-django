@@ -22,11 +22,13 @@ from django.core.validators import (
     RegexValidator,
 )
 from django.db import IntegrityError, connection, models, transaction
-from django.db.models import ProtectedError, RestrictedError
+from django.db.models import F, ProtectedError, RestrictedError
+from django.db.models.lookups import GreaterThan
 from django.http import Http404
 from django.test import TestCase, override_settings, skipUnlessDBFeature
+from django.test.utils import isolate_apps
 from django.utils import translation
-from rest_framework import generics, serializers
+from rest_framework import generics, serializers, viewsets
 from rest_framework.exceptions import (
     APIException,
     ErrorDetail,
@@ -41,6 +43,7 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 from rest_framework.views import APIView
 
 from fmc_django.common.exceptions import ConfirmationRequired
+from fmc_django.common.reasons import _fields_of_constraint, record_id
 from fmc_django.system.log import log_event, reserved
 from fmc_django.system.log.messages import describe_row
 from fmc_django.system.log.models import Log
@@ -673,6 +676,23 @@ class ConstraintTests(ReasonsTestCase):
         self.assertEqual(row.detail["data"], {"constraint": "reasons_box_size_positive"})
         self.assert_never(row, "424242424")
 
+    @isolate_apps("tests")
+    def test_a_check_written_as_an_expression(self):
+        class Crate(models.Model):
+            size = models.IntegerField()
+            weight = models.IntegerField()
+
+            class Meta:
+                app_label = "tests"
+                constraints = [
+                    models.CheckConstraint(condition=GreaterThan(F("size"), F("weight")), name="crate_expression")
+                ]
+
+            def __str__(self):
+                return str(self.size)
+
+        self.assertEqual([field.name for field in _fields_of_constraint(Crate, "crate_expression")], ["size", "weight"])
+
     def test_not_null(self):
         row = self.violate(needed=None)
         self.assertEqual(self.reasons(row), [{"field": "needed", "label": "Needed", "code": "not_null"}])
@@ -893,6 +913,20 @@ class ObjectIdTests(ReasonsTestCase):
         self.assertEqual(self.object_id(), "")
         self.assertEqual(self.object_id(view=NoneQuerysetView, pk="12"), "")
         self.assertEqual(self.object_id(initkwargs={"queryset": Code.objects.all()}, pk="12"), "")
+
+    def test_the_key_of_a_parent_in_a_list_route_is_not_the_record(self):
+        # parents/<int:pk>/boxes/: pk is the parent, not a box.
+        class BoxViewSet(viewsets.ModelViewSet):
+            queryset = Box.objects.all()
+
+        listed = generics.ListCreateAPIView(queryset=Box.objects.all())
+        detail = generics.RetrieveUpdateDestroyAPIView(queryset=Box.objects.all())
+        collection, one = BoxViewSet(detail=False, action="create"), BoxViewSet(detail=True, action="update")
+        by_hand, by_hand_list = BoxViewSet(action="partial_update"), BoxViewSet(action="list")
+        for view in (listed, detail, collection, one, by_hand, by_hand_list):
+            view.kwargs = {"pk": 12}
+        self.assertEqual([record_id(view) for view in (listed, collection, by_hand_list)], ["", "", ""])
+        self.assertEqual([record_id(view) for view in (detail, one, by_hand)], ["12", "12", "12"])
 
     def test_a_uuid_key_is_written_again(self):
         key = uuid.uuid4()
