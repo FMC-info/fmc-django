@@ -5,7 +5,7 @@ from io import StringIO
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.db import transaction
 from django.db.models.signals import m2m_changed, post_delete, post_save, pre_save
 from django.http import HttpResponse
@@ -21,7 +21,7 @@ from fmc_django.system.log import (
     log_updated,
     track_model,
 )
-from fmc_django.system.log.codes import SEVERITIES
+from fmc_django.system.log.codes import SEVERITIES, vocabulary_errors
 from fmc_django.system.log.context import current_context
 from fmc_django.system.log.middleware import LogContextMiddleware
 from fmc_django.system.log.models import Log, Severity
@@ -44,7 +44,7 @@ class ReceiverTests(TestCase):
         log = Log.objects.get()
         self.assertEqual(
             (log.domain, log.object_code, log.code, log.severity, log.entity, log.object_id, log.action),
-            ("TST", "DB", "TSTDB01I", "I", "tests.Document", str(document.pk), "create"),
+            ("TST", "DC", "TSTDC01I", "I", "tests.Document", str(document.pk), "create"),
         )
         self.assertEqual((log.created_by, log.created_by_name), (user, "staff1"))
         self.assertEqual(log.summary, "CREATE | 'Offer' | Document | /api/manage/documents/")
@@ -83,7 +83,7 @@ class TrackModelTests(TestCase):
         pk = folder.pk
         folder.delete()
         rows = list(Log.objects.order_by("id"))
-        self.assertEqual([row.code for row in rows], ["TSTDB01I", "TSTDB02I", "TSTDB03I"])
+        self.assertEqual([row.code for row in rows], ["TSTFD01I", "TSTFD02I", "TSTFD03I"])
         self.assertEqual(
             rows[1].detail["changes"], [{"field": "name", "label": "name", "old": "Clients", "new": "Customers"}]
         )
@@ -101,7 +101,15 @@ class TrackModelTests(TestCase):
 
     def test_explicit_pk_on_create(self):
         Folder.objects.create(pk=99, name="Fixed")
-        self.assertEqual(Log.objects.get().code, "TSTDB01I")
+        self.assertEqual(Log.objects.get().code, "TSTFD01I")
+
+    @override_settings(FMC_LOG_OBJECTS={})
+    def test_a_tracked_table_without_a_code_is_listed_and_cannot_be_saved(self):
+        self.assertIn("tests.Folder", " ".join(vocabulary_errors()))
+        with self.assertRaisesMessage(ValueError, "FMC_LOG_OBJECTS"), transaction.atomic():
+            Folder.objects.create(name="Clients")
+        self.assertFalse(Folder.objects.exists())
+        self.assertFalse(Log.objects.exists())
 
 
 @override_settings(FMC_LOG_DOMAINS=DOMAINS)
@@ -168,9 +176,9 @@ class ManyToManyTests(TestCase):
         self.assertEqual(
             self.rows(),
             [
-                ("m2m_add", "TSTDB02I", [{**change, "old": None, "new": ids}]),
-                ("m2m_remove", "TSTDB02I", [{**change, "old": [self.blue.pk], "new": None}]),
-                ("m2m_clear", "TSTDB02I", [{**change, "old": [self.red.pk], "new": None}]),
+                ("m2m_add", "TSTDC02I", [{**change, "old": None, "new": ids}]),
+                ("m2m_remove", "TSTDC02I", [{**change, "old": [self.blue.pk], "new": None}]),
+                ("m2m_clear", "TSTDC02I", [{**change, "old": [self.red.pk], "new": None}]),
             ],
         )
         self.assertEqual(Log.objects.first().entity, "tests.Document")
@@ -179,6 +187,7 @@ class ManyToManyTests(TestCase):
         self.red.documents.add(self.document)
         log = Log.objects.get()
         self.assertEqual((log.entity, log.object_id, log.action), ("tests.Tag", str(self.red.pk), "m2m_add"))
+        self.assertEqual(log.code, "TSTTG02I")
         self.assertEqual(log.detail["changes"][0]["field"], "documents")
 
     def test_removing_ids_that_were_not_linked_writes_nothing(self):
@@ -211,21 +220,21 @@ class ManyToManyTests(TestCase):
 @override_settings(FMC_LOG_DOMAINS=DOMAINS)
 class BulkTests(TestCase):
     def test_one_summary_row_with_the_counts(self):
-        with bulk_operation(LogCode("TST", "DB", 10, "I"), entity="tests.Document", info="import"):
+        with bulk_operation(LogCode("TST", "DC", 10, "I"), entity="tests.Document", info="import"):
             first = Document.objects.create(title="a")
             log_created("TST", first)
             log_created("TST", Document.objects.create(title="b"))
             log_updated("TST", first, [{"field": "title", "old": "a", "new": "c"}])
             log_event(SENT, "create", info="own operation")
         rows = list(Log.objects.order_by("id"))
-        self.assertEqual([row.code for row in rows], ["TSTML04I", "TSTDB10I"])
+        self.assertEqual([row.code for row in rows], ["TSTML04I", "TSTDC10I"])
         summary = rows[1]
         self.assertEqual(summary.action, "bulk")
         self.assertEqual(summary.detail["data"], {"created": 2, "updated": 1, "deleted": 0})
         self.assertEqual(summary.summary, "BULK | 'import: created 2, updated 1, deleted 0' | Document")
 
     def test_nested_blocks_add_to_the_outer_one(self):
-        code = LogCode("TST", "DB", 10, "I")
+        code = LogCode("TST", "DC", 10, "I")
         with bulk_operation(code):
             with bulk_operation(code):
                 log_created("TST", Document.objects.create(title="a"))
@@ -234,17 +243,17 @@ class BulkTests(TestCase):
 
     def test_wrong_code_is_refused_before_the_operation(self):
         ran = []
-        with self.assertRaises(ValueError), bulk_operation(LogCode("ZZZ", "DB", 10, "I")):
+        with self.assertRaises(ValueError), bulk_operation(LogCode("ZZZ", "DC", 10, "I")):
             ran.append(True)
         self.assertEqual(ran, [])
 
     def test_failed_block_writes_no_summary_and_rows_come_back(self):
-        with self.assertRaises(RuntimeError), bulk_operation(LogCode("TST", "DB", 10, "I")):
+        with self.assertRaises(RuntimeError), bulk_operation(LogCode("TST", "DC", 10, "I")):
             log_created("TST", Document.objects.create(title="a"))
             raise RuntimeError("stop")
         self.assertFalse(Log.objects.exists())
         log_created("TST", Document.objects.create(title="b"))
-        self.assertEqual(Log.objects.get().code, "TSTDB01I")
+        self.assertEqual(Log.objects.get().code, "TSTDC01I")
 
 
 class MiddlewareTests(TestCase):
@@ -310,8 +319,8 @@ class CleanupTests(TestCase):
     def make(self, service, severity, days):
         log = Log.objects.create(
             domain=service,
-            object_code="DB",
-            code=f"{service}DB04{severity}",
+            object_code="DC",
+            code=f"{service}DC04{severity}",
             severity=severity,
             action="create",
             summary="x",
@@ -344,11 +353,20 @@ class CleanupTests(TestCase):
         self.assertEqual(Log.objects.count(), len(self.kept) + len(self.deleted))
         self.assertIn("info=1, warnings_and_errors=4", output)
 
-    @override_settings(FMC_LOG_CLEANUP_CODE="SYSDB10I")
+    @override_settings(FMC_LOG_CLEANUP_CODE="SYSLG10I")
     def test_summary_row_in_the_system_domain(self):
         self.run_command()
-        row = Log.objects.get(code="SYSDB10I")
+        row = Log.objects.get(code="SYSLG10I")
         self.assertEqual((row.action, row.detail["data"]), ("bulk", {"info": 1, "warnings_and_errors": 4}))
+
+    def test_a_wrong_code_in_the_settings_deletes_nothing(self):
+        # SYSDB04I is the code a project of the format before may still have.
+        for value in ("SYSDB04I", "SYSLG01I", "SYSZZ10I", "ZZZLG10I", "nonsense"):
+            for args in ((), ("--dry-run",)):
+                with self.subTest(value=value, args=args), override_settings(FMC_LOG_CLEANUP_CODE=value):
+                    with self.assertRaisesMessage(CommandError, "FMC_LOG_CLEANUP_CODE"):
+                        self.run_command(*args)
+                    self.assertEqual(Log.objects.count(), len(self.kept) + len(self.deleted))
 
     @override_settings(FMC_LOG_SYSTEM_DOMAIN="TST")
     def test_system_domain_from_the_settings(self):

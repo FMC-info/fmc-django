@@ -13,6 +13,9 @@ in the console; the rate limit of a view; database errors and transactions; what
   is the `log_domain` attribute of the view, otherwise the one of the longest module prefix of FMC_LOG_APP_DOMAINS
   that contains the module of the view (`apps.contacts.public` wins over `apps.contacts`, whatever the order of the
   setting), otherwise FMC_LOG_SYSTEM_DOMAIN.
+- The object of the code is the one of the table of the view (the model of its `queryset`, FMC_LOG_OBJECTS). A view
+  without a table, or whose table has no code, uses `RQ` (the table, if there is one, stays in `entity`); an access
+  denied before any view uses `AU`.
 - The user of the request is read after the error. When the error comes before the authentication (406, version)
   reading it runs the authentication: an authenticator that refuses (the CSRF check of the login, a wrong token)
   makes the request anonymous, and the answer stays the one of the original error.
@@ -31,6 +34,8 @@ in the console; the rate limit of a view; database errors and transactions; what
       reports), even with a limit, so they are not counted in the ceiling.
   An anonymous 4xx raised by the method of a view with its own limit keeps its row: the ceiling is then known
   (e.g. contacts 10/min, about 14,400 rows per IP per day). Every 4xx of a logged user and every 5xx keep their row.
+  A request stopped by the middleware of the forced password change never reaches this handler: the middleware
+  writes the row (93) of that logged user itself.
 - The console line of an anonymous refusal is an INFO of the logger `fmc_django.common.exceptions`: status, method,
   type of the exception and the path without the query string (`request.path`: filters and tokens of the query can
   carry personal data). The project shows it with its LOGGING (README).
@@ -90,7 +95,7 @@ from rest_framework.views import APIView, set_rollback
 from rest_framework.views import exception_handler as drf_exception_handler
 
 from fmc_django.common.settings import fmc_setting
-from fmc_django.system.log import REJECTION_MESSAGES, log_event, reserved
+from fmc_django.system.log import REJECTION_MESSAGES, log_event, object_for, reserved
 
 logger = logging.getLogger(__name__)
 
@@ -228,7 +233,7 @@ def _log_outcome(exc, context, response):
         return
     try:
         log_event(
-            reserved(_domain(view), number, REJECTION_MESSAGES.get(number, "")),
+            reserved(_domain(view), _object_code(view, number), number, REJECTION_MESSAGES.get(number, "")),
             "error" if status_code >= 500 else "rejected",
             entity=_entity(view),
             info=info,
@@ -368,11 +373,23 @@ def _domain(view):
     return fmc_setting("FMC_LOG_SYSTEM_DOMAIN")
 
 
+def _model(view):
+    """The model of the `queryset` of the view, or None."""
+    return getattr(getattr(view, "queryset", None), "model", None)
+
+
 def _entity(view):
     """Table of the view ("app.Model"), so the row can be filtered by table (L05); empty when unknown."""
-    queryset = getattr(view, "queryset", None)
-    model = getattr(queryset, "model", None)
+    model = _model(view)
     return model._meta.label if model is not None else ""
+
+
+def _object_code(view, number):
+    """The object of the code: the table of the view, `RQ` without one, `AU` for an access denied before any view."""
+    if view is None and number == DENIED:
+        return "AU"
+    model = _model(view)
+    return (object_for(model) if model is not None else None) or "RQ"
 
 
 def _field_codes(exc):

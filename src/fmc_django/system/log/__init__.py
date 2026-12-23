@@ -8,6 +8,7 @@ from .codes import RECORD_CREATED as RECORD_CREATED
 from .codes import RECORD_DELETED as RECORD_DELETED
 from .codes import RECORD_UPDATED as RECORD_UPDATED
 from .codes import LogCode as LogCode
+from .codes import object_for as object_for
 from .codes import registry_errors as registry_errors
 from .codes import reserved as reserved
 from .context import log_context as log_context

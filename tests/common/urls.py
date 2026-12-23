@@ -14,7 +14,7 @@ from fmc_django.common.viewsets import (
 from fmc_django.system.log import LogCode
 from tests.models import Entry
 
-REORDER_CODE = LogCode("TST", "DB", 4, "I")
+REORDER_CODE = LogCode("TST", "EN", 4, "I")
 
 
 class EntrySerializer(serializers.ModelSerializer):

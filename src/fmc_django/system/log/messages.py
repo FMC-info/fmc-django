@@ -271,7 +271,7 @@ def describe_row(log) -> str:
         return ""
 
 
-# Frasi pronte per le richieste rifiutate (numeri 90-99), da passare a reserved(domain, number, message=...).
+# Frasi pronte per le richieste rifiutate (numeri 90-99), da passare a reserved(domain, object_code, number, message=...).
 # Valori: method e status della richiesta; mai il percorso né i dati inviati.
 REJECTION_MESSAGES = {
     90: _("Request with invalid data (%(method)s, %(status)s)"),

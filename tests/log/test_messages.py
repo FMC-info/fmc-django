@@ -115,8 +115,8 @@ class RecordSentenceTests(SentenceTestCase):
         document = Document.objects.create(title="A")
         row = Log.objects.create(
             domain="TST",
-            object_code="DB",
-            code="TSTDB02I",
+            object_code="DC",
+            code="TSTDC02I",
             severity="I",
             entity="tests.Document",
             object_id=str(document.pk),
@@ -131,8 +131,8 @@ class RecordSentenceTests(SentenceTestCase):
         changes = [{"field": f"gone{i}", "label": label, "old": 1, "new": 2} for i, label in enumerate(labels)]
         row = Log.objects.create(
             domain="TST",
-            object_code="DB",
-            code="TSTDB02I",
+            object_code="DC",
+            code="TSTDC02I",
             severity="I",
             entity="tests.Document",
             object_id="1",
@@ -154,8 +154,8 @@ class RecordSentenceTests(SentenceTestCase):
         document = Document.objects.create(title="A")
         row = Log.objects.create(
             domain="TST",
-            object_code="DB",
-            code="TSTDB02I",
+            object_code="DC",
+            code="TSTDC02I",
             severity="I",
             entity="tests.Document",
             object_id=str(document.pk),
@@ -177,8 +177,8 @@ class RecordSentenceTests(SentenceTestCase):
         changes = [{"field": f"f{i}", "label": f"Field {i}", "old": 1, "new": 2} for i in range(15)]
         row = Log.objects.create(
             domain="TST",
-            object_code="DB",
-            code="TSTDB02I",
+            object_code="DC",
+            code="TSTDC02I",
             severity="I",
             entity="tests.Document",
             object_id=str(document.pk),
@@ -315,7 +315,9 @@ class OwnCodeTests(TestCase):
         self.assertEqual(sentence(Log.objects.get(), "it"), "Codice della doppia chiave errato (app) per l'utente #7")
 
     def test_rejection_message_of_the_package(self):
-        log_event(reserved("TST", 93, REJECTION_MESSAGES[93]), "rejected", params={"method": "GET", "status": 403})
+        log_event(
+            reserved("TST", "AU", 93, REJECTION_MESSAGES[93]), "rejected", params={"method": "GET", "status": 403}
+        )
         self.assertEqual(sentence(Log.objects.get(), "it"), "Accesso negato (GET, 403)")
 
     def test_row_without_message_falls_back_to_info_then_summary(self):
@@ -373,26 +375,26 @@ class OwnCodeTests(TestCase):
 
 @override_settings(FMC_LOG_DOMAINS={"SYS": "system"})
 class CommandSentenceTests(TestCase):
-    @override_settings(FMC_LOG_CLEANUP_CODE="SYSDB10I")
+    @override_settings(FMC_LOG_CLEANUP_CODE="SYSLG10I")
     def test_cleanup_summary_row_has_a_sentence(self):
         call_command("cleanup_old_logs", stdout=StringIO())
-        row = Log.objects.get(code="SYSDB10I")
+        row = Log.objects.get(code="SYSLG10I")
         self.assertEqual(row.detail["params"], {"info": 0, "warnings_and_errors": 0})
         self.assertEqual(sentence(row, "it"), "Righe del log scadute eliminate: 0 informazioni, 0 avvisi ed errori")
         self.assertEqual(sentence(row), "Old log rows deleted: 0 information, 0 warnings and errors")
 
-    @override_settings(FMC_SETTINGS_ROTATE_CODE="SYSDB11I", SETTINGS_ENCRYPTION_KEY=Fernet.generate_key().decode())
+    @override_settings(FMC_SETTINGS_ROTATE_CODE="SYSIS11I", SETTINGS_ENCRYPTION_KEY=Fernet.generate_key().decode())
     def test_rotation_summary_row_has_a_sentence(self):
         call_command("rotate_encryption_key", stdout=StringIO())
-        row = Log.objects.get(code="SYSDB11I")
+        row = Log.objects.get(code="SYSIS11I")
         self.assertEqual(sentence(row, "it"), "Chiave di cifratura ruotata: 0 segreti cifrati di nuovo, 0 illeggibili")
 
 
 def make_row(**fields):
     values = {
         "domain": "CMP",
-        "object_code": "DB",
-        "code": "CMPDB02I",
+        "object_code": "DC",
+        "code": "CMPDC02I",
         "severity": "I",
         "entity": "tests.Document",
         "object_id": "1",
@@ -410,9 +412,9 @@ class CopiedRowTests(SentenceTestCase):
 
     def test_kind_comes_from_the_action_not_from_the_number(self):
         # Righe copiate da altre tabelle: CMP0002W è una cancellazione, CMP0003I una creazione.
-        deleted = make_row(code="CMPDB02W", severity="W", action="delete")
-        created = make_row(code="CMPDB03I", action="create")
-        updated = make_row(code="CMPDB01I", action="m2m_add")
+        deleted = make_row(object_code="DB", code="CMPDB02W", severity="W", action="delete")
+        created = make_row(object_code="DB", code="CMPDB03I", action="create")
+        updated = make_row(object_code="DB", code="CMPDB01I", action="m2m_add")
         self.assertEqual(sentence(deleted), "Deleted the document «Box»")
         self.assertEqual(sentence(created), "Created the document «Box»")
         self.assertEqual(sentence(updated), "Edited the document «Box»")
@@ -420,7 +422,7 @@ class CopiedRowTests(SentenceTestCase):
     def test_unknown_or_missing_action_falls_back(self):
         for action in ("login", "bulk", ""):
             with self.subTest(action=action):
-                self.assertEqual(sentence(make_row(code="CMPDB03I", action=action)), "Box")
+                self.assertEqual(sentence(make_row(object_code="DB", code="CMPDB03I", action=action)), "Box")
 
 
 class SafeFormatTests(TestCase):
@@ -525,11 +527,11 @@ class MalformedRowTests(TestCase):
             {"message": "Hello %(name)s", "params": "no"},
             {"message": "Hello %s %s", "params": {"a": 1}},
         ]
-        for code in ("TSTDB02I", "BAD", "", "TSTDB99E"):
+        for code in ("TSTDC02I", "BAD", "", "TSTDB99E"):
             for detail in details:
                 Log.objects.create(
                     domain="TST",
-                    object_code="DB",
+                    object_code="DC",
                     code=code,
                     severity="I",
                     entity="tests.Document",

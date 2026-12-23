@@ -1,8 +1,9 @@
 """Prints the vocabulary and the codes of the audit log (L26).
 
-Sections: domains, subsystems, severities, the reserved codes (the same in every domain, written with
-`*` in place of the domain: `*DB01I` is also a valid filter in the log page) and the codes of the
-project, sorted by code, with the name of the constant and the English sentence.
+Sections: domains, objects (common areas and tables, sorted by code, a table with its label), severities,
+the reserved codes (the same for every domain and object, written with `*` in place of the two: `*01I` is
+also a valid filter in the log page) and the codes of the project, sorted by code, with the name of the
+constant and the English sentence.
 
 The codes of the project are the LogCode constants of the module `FMC_LOG_CODES_MODULE` (default
 `common.log_codes`). The command prints on stdout only and writes no file; it does not check the
@@ -16,23 +17,27 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 from fmc_django.common.settings import fmc_setting
-from fmc_django.system.log.codes import RESERVED, SEVERITIES, LogCode, domains, subsystems
+from fmc_django.system.log.codes import RESERVED, SEVERITIES, LogCode, domains, objects, subsystems
 from fmc_django.system.log.messages import source_text
 
 
 class Command(BaseCommand):
-    help = "Print the domains, subsystems, severities, reserved codes and the codes of the project."
+    help = "Print the domains, objects, severities, reserved codes and the codes of the project."
 
     def handle(self, *args, **options):
         # Prima il modulo: se manca per davvero l'errore esce senza aver stampato metà elenco.
         module = self._load_module()
         known_domains = domains()
         self._section("Domains", {key: known_domains[key] for key in sorted(known_domains)}, "FMC_LOG_DOMAINS")
-        self._section("Subsystems", subsystems())
+        # Tutte le voci, anche due con la stessa sigla: il comando stampa, i controlli stanno altrove.
+        tables = [(str(code), label) for label, code in objects().items()]
+        self._heading("Objects")
+        for code, description in sorted([*subsystems().items(), *tables], key=lambda row: (row[0], str(row[1]))):
+            self.stdout.write(f"  {code}  {description}")
         self._section("Severities", SEVERITIES)
-        self._heading("Reserved codes (the same in every domain: * stands for it)")
-        for number, (subsystem, severity, operation) in sorted(RESERVED.items()):
-            self.stdout.write(f"  *{subsystem}{number:02d}{severity}  {operation}")
+        self._heading("Reserved codes (the same for every domain and object: * stands for them)")
+        for number, (severity, operation) in sorted(RESERVED.items()):
+            self.stdout.write(f"  *{number:02d}{severity}  {operation}")
         self._heading("Codes of the project")
         if module is None:
             path = fmc_setting("FMC_LOG_CODES_MODULE")

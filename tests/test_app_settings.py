@@ -5,7 +5,7 @@ from io import StringIO
 from cryptography.fernet import Fernet
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.db import connection
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
@@ -65,7 +65,7 @@ class AppSettingsApiTests(TestCase):
     def test_log_names_the_secret_field_without_its_value(self):
         self.client.patch(URL, {"mail_password": "s3cret-pass", "mail_host": "smtp.example.it"}, format="json")
         row = Log.objects.filter(entity=AppSettings._meta.label).latest("pk")
-        self.assertEqual(row.domain, "SYS")
+        self.assertEqual((row.domain, row.code), ("SYS", "SYSIS02I"))
         self.assertNotIn("s3cret-pass", str(row.detail) + row.summary)
         self.assertIn("mail_password", str(row.detail))
 
@@ -159,11 +159,24 @@ class RotateKeyCommandTests(TestCase):
             settings_row = get_settings()
             settings_row.mail_password = "s3cret-pass"
             settings_row.save()
-        with override_settings(SETTINGS_ENCRYPTION_KEY=f"{KEY_B},{KEY_A}", FMC_SETTINGS_ROTATE_CODE="SYSDB11I"):
+        with override_settings(SETTINGS_ENCRYPTION_KEY=f"{KEY_B},{KEY_A}", FMC_SETTINGS_ROTATE_CODE="SYSIS11I"):
             call_command("rotate_encryption_key", stdout=StringIO())
-        row = Log.objects.get(code="SYSDB11I")
+        row = Log.objects.get(code="SYSIS11I")
         self.assertEqual(row.detail.get("data"), {"rotated": 1, "unreadable": 0})
         self.assertNotIn("s3cret-pass", str(row.detail))
+
+    def test_a_wrong_code_in_the_settings_rewrites_nothing(self):
+        with override_settings(SETTINGS_ENCRYPTION_KEY=KEY_A):
+            settings_row = get_settings()
+            settings_row.mail_password = "s3cret-pass"
+            settings_row.save()
+        token, rows = raw_password(), Log.objects.count()
+        for value in ("SYSDB11I", "SYSIS02I", "nonsense"):
+            with self.subTest(value=value):
+                with override_settings(SETTINGS_ENCRYPTION_KEY=f"{KEY_B},{KEY_A}", FMC_SETTINGS_ROTATE_CODE=value):
+                    with self.assertRaisesMessage(CommandError, "FMC_SETTINGS_ROTATE_CODE"):
+                        call_command("rotate_encryption_key", stdout=StringIO())
+                self.assertEqual((raw_password(), Log.objects.count()), (token, rows))
 
     def test_rotation_moves_the_secrets_to_the_new_key(self):
         with override_settings(SETTINGS_ENCRYPTION_KEY=KEY_A):

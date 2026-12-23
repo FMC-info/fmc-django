@@ -18,12 +18,14 @@ from fmc_django.system.log import (
     log_created,
     log_deleted,
     log_event,
+    log_m2m,
     log_updated,
     record_snapshot,
 )
 from fmc_django.system.log.receivers import save_row
 from fmc_django.system.log.redaction import REDACTED
 from fmc_django.system.log.writing import SUMMARY_MAX_LENGTH, build_summary
+from fmc_django.system.settings.models import AppSettings
 from tests.models import Document, Folder, Person
 
 SENT = LogCode("TST", "ML", 4, "I")
@@ -180,8 +182,9 @@ class RecordHelpersTests(WritingTestCase):
         log_created("TST", document)
         log_deleted("TST", document)
         created, deleted = self.rows
-        self.assertEqual((created["code"], created["action"]), ("TSTDB01I", "create"))
-        self.assertEqual((deleted["code"], deleted["severity"], deleted["action"]), ("TSTDB03I", "I", "delete"))
+        self.assertEqual((created["code"], created["action"]), ("TSTDC01I", "create"))
+        self.assertEqual((created["object_code"], deleted["object_code"]), ("DC", "DC"))
+        self.assertEqual((deleted["code"], deleted["severity"], deleted["action"]), ("TSTDC03I", "I", "delete"))
         self.assertEqual(deleted["detail"]["data"]["title"], "Offer")
 
     def test_update_without_changes_writes_nothing(self):
@@ -189,8 +192,39 @@ class RecordHelpersTests(WritingTestCase):
         log_updated("TST", document, [])
         self.assertEqual(self.rows, [])
         log_updated("TST", document, [{"field": "title", "label": "Title", "old": "a", "new": "b"}])
-        self.assertEqual(self.row["code"], "TSTDB02I")
+        self.assertEqual(self.row["code"], "TSTDC02I")
         self.assertEqual(self.row["summary"], "UPDATE | 'Offer' | Document\nTitle: a → b")
+
+    def test_a_package_table_has_its_code(self):
+        log_created("TST", AppSettings(pk=1))
+        self.assertEqual(self.row["code"], "TSTIS01I")
+
+
+@override_settings(FMC_LOG_OBJECTS={})
+class TableWithoutCodeTests(WritingTestCase):
+    """The helpers of a record take the code of its table: without one they fail and name what to add."""
+
+    def test_the_helpers_name_the_table_and_the_setting(self):
+        document = Document.objects.create(title="Offer")
+        change = {"field": "title", "label": "Title", "old": "a", "new": "b"}
+        calls = {
+            "created": lambda: log_created("TST", document),
+            "updated": lambda: log_updated("TST", document, [change]),
+            "deleted": lambda: log_deleted("TST", document),
+            "m2m": lambda: log_m2m("TST", document, "m2m_add", "tags", "Tags", [1]),
+        }
+        for name, call in calls.items():
+            with self.subTest(name=name):
+                with self.assertRaisesMessage(ValueError, "tests.Document") as caught:
+                    call()
+                self.assertIn("FMC_LOG_OBJECTS", str(caught.exception))
+        self.assertEqual(self.rows, [])
+
+    def test_nothing_to_write_asks_for_no_code(self):
+        document = Document.objects.create(title="Offer")
+        log_updated("TST", document, [])
+        log_m2m("TST", document, "m2m_add", "tags", "Tags", [])
+        self.assertEqual(self.rows, [])
 
 
 class DiffTests(TestCase):

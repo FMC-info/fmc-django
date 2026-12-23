@@ -119,9 +119,9 @@ class LogViewSet(ReadOnlyModelViewSet):
 
     The code accepts wildcards: `*` is any sequence of characters (also empty), `%` exactly one
     character, `_` an underscore. The pattern covers the whole code and does not tell upper from
-    lower case: `ACC*01I` finds ACCDB01I and ACCAU01I, `ACCDB0%I` finds ACCDB01I. A code without
-    `*` or `%` is compared as it is. `*DB01I` is also how the reserved codes are written by
-    `manage.py log_codes`, for every domain at once. The search is plain text, without wildcards.
+    lower case: `ACC*01I` finds ACCCL01I and ACCFT01I, `ACCCL0%I` finds ACCCL01I. A code without
+    `*` or `%` is compared as it is. `*01I` is also how the reserved codes are written by
+    `manage.py log_codes`, for every domain and object at once. The search is plain text, without wildcards.
     """
 
     serializer_class = LogSerializer

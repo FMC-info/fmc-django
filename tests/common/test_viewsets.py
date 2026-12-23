@@ -306,7 +306,7 @@ class ReorderTests(TestCase):
         before = list(Log.objects.values_list("pk", flat=True))
         self.reorder([self.c.pk, self.a.pk, self.b.pk])
         [row] = Log.objects.exclude(pk__in=before)
-        self.assertEqual((row.code, row.action, row.entity), ("TSTDB04I", "reorder", "tests.Entry"))
+        self.assertEqual((row.code, row.action, row.entity), ("TSTEN04I", "reorder", "tests.Entry"))
         self.assertEqual(row.detail["data"]["before"], [self.a.pk, self.b.pk, self.c.pk])
         self.assertEqual(row.detail["data"]["after"], [self.c.pk, self.a.pk, self.b.pk])
         self.assertEqual(row.detail["params"], {"count": 3})

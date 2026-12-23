@@ -17,8 +17,8 @@ def make_log(**fields):
     days = fields.pop("days", 0)
     values = {
         "domain": "ACC",
-        "object_code": "DB",
-        "code": "ACCDB01I",
+        "object_code": "US",
+        "code": "ACCUS01I",
         "severity": "I",
         "entity": "account.User",
         "object_id": "1",
@@ -70,7 +70,7 @@ class LogApiTests(TestCase):
             {key: row[key] for key in ("id", "code", "type", "type_display", "created_by", "created_by_name")},
             {
                 "id": log.pk,
-                "code": "ACCDB01I",
+                "code": "ACCUS01I",
                 "type": "I",
                 "type_display": "Information",
                 "created_by": self.staff.pk,
@@ -146,8 +146,8 @@ class LogApiTests(TestCase):
 
     def test_filters_together(self):
         make_log(domain="CRM")
-        make_log(severity="W", code="ACCDB90W")
-        both = make_log(domain="CRM", severity="W", code="CRMDB90W")
+        make_log(severity="W", code="ACCUS90W")
+        both = make_log(domain="CRM", object_code="CL", severity="W", code="CRMCL90W")
         self.assertEqual(self.ids(self.get(service="CRM", type="W")), [both.pk])
         self.assertEqual(self.ids(self.get(domain="CRM", severity="W")), [both.pk])
         self.assertEqual(self.ids(self.get(domain="CRM", type="W")), [both.pk])
@@ -195,11 +195,11 @@ class LogApiWildcardTests(TestCase):
         self.staff = get_user_model().objects.create_user("staff", password="x-long-password", is_staff=True)
         self.api = APIClient(raise_request_exception=False)
         self.api.force_authenticate(self.staff)
-        self.acc_db01 = make_log()
-        self.acc_au01 = make_log(object_code="AU", code="ACCAU01I")
-        self.acc_db90 = make_log(code="ACCDB90W", severity="W")
-        self.reg_db01 = make_log(domain="REG", code="REGDB01I")
-        self.reg_db02 = make_log(domain="REG", code="REGDB02I")
+        self.acc_us01 = make_log()
+        self.acc_ft01 = make_log(object_code="FT", code="ACCFT01I")
+        self.acc_us90 = make_log(code="ACCUS90W", severity="W")
+        self.reg_cl01 = make_log(domain="REG", object_code="CL", code="REGCL01I")
+        self.reg_cl02 = make_log(domain="REG", object_code="CL", code="REGCL02I")
 
     def get(self, **params):
         return self.api.get(URL, params)
@@ -214,30 +214,31 @@ class LogApiWildcardTests(TestCase):
 
     def test_a_trailing_asterisk_finds_the_code(self):
         # Prima del 0.5.0 `*` era un carattere come gli altri e qui non usciva niente.
-        self.assertEqual(self.ids(code="REGDB01*"), self.pks(self.reg_db01))
+        self.assertEqual(self.ids(code="REGCL01*"), self.pks(self.reg_cl01))
 
-    def test_a_leading_asterisk_finds_the_reserved_code_of_every_domain(self):
-        self.assertEqual(self.ids(code="*DB01I"), self.pks(self.acc_db01, self.reg_db01))
+    def test_a_leading_asterisk_finds_the_reserved_code_of_every_domain_and_object(self):
+        self.assertEqual(self.ids(code="*01I"), self.pks(self.acc_us01, self.acc_ft01, self.reg_cl01))
+        self.assertEqual(self.ids(code="*CL01I"), self.pks(self.reg_cl01))
 
     def test_the_percent_is_one_character(self):
-        self.assertEqual(self.ids(code="REGDB0%I"), self.pks(self.reg_db01, self.reg_db02))
-        self.assertEqual(self.ids(code="REGDB%I"), [])
+        self.assertEqual(self.ids(code="REGCL0%I"), self.pks(self.reg_cl01, self.reg_cl02))
+        self.assertEqual(self.ids(code="REGCL%I"), [])
         self.assertEqual(self.ids(code="%"), [])
 
     def test_the_asterisk_in_the_middle_and_the_case(self):
-        self.assertEqual(self.ids(code="ACC*01I"), self.pks(self.acc_db01, self.acc_au01))
-        self.assertEqual(self.ids(code="acc*01i"), self.pks(self.acc_db01, self.acc_au01))
-        self.assertEqual(self.ids(code="ACC*"), self.pks(self.acc_db01, self.acc_au01, self.acc_db90))
+        self.assertEqual(self.ids(code="ACC*01I"), self.pks(self.acc_us01, self.acc_ft01))
+        self.assertEqual(self.ids(code="acc*01i"), self.pks(self.acc_us01, self.acc_ft01))
+        self.assertEqual(self.ids(code="ACC*"), self.pks(self.acc_us01, self.acc_ft01, self.acc_us90))
 
     def test_only_the_asterisk_finds_everything(self):
-        everything = self.pks(self.acc_db01, self.acc_au01, self.acc_db90, self.reg_db01, self.reg_db02)
+        everything = self.pks(self.acc_us01, self.acc_ft01, self.acc_us90, self.reg_cl01, self.reg_cl02)
         self.assertEqual(self.ids(code="*"), everything)
         self.assertEqual(self.ids(code="**"), everything)
 
     def test_the_pattern_covers_the_whole_code(self):
-        self.assertEqual(self.ids(code="ACCDB01*I*"), self.pks(self.acc_db01))
-        self.assertEqual(self.ids(code="CDB01*"), [])
-        self.assertEqual(self.ids(code="*DB01"), [])
+        self.assertEqual(self.ids(code="ACCUS01*I*"), self.pks(self.acc_us01))
+        self.assertEqual(self.ids(code="CUS01*"), [])
+        self.assertEqual(self.ids(code="*US01"), [])
 
     def test_the_underscore_is_a_plain_underscore(self):
         underscore = make_log(code="ACC_D05I")
@@ -247,17 +248,17 @@ class LogApiWildcardTests(TestCase):
         self.assertEqual(self.ids(code="ACC_D05"), [])
 
     def test_without_wildcards_the_code_is_exact_and_case_sensitive_as_before(self):
-        self.assertEqual(self.ids(code="ACCDB01I"), self.pks(self.acc_db01))
-        self.assertEqual(self.ids(code="accdb01i"), [])
-        self.assertEqual(self.ids(code="ACCDB01"), [])
-        self.assertEqual(self.ids(code="ACCDB01I "), [])
+        self.assertEqual(self.ids(code="ACCUS01I"), self.pks(self.acc_us01))
+        self.assertEqual(self.ids(code="accus01i"), [])
+        self.assertEqual(self.ids(code="ACCUS01"), [])
+        self.assertEqual(self.ids(code="ACCUS01I "), [])
 
     def test_the_wildcards_work_with_the_other_filters(self):
-        self.assertEqual(self.ids(code="*DB*", type="W"), self.pks(self.acc_db90))
-        self.assertEqual(self.ids(code="*DB01I", service="REG"), self.pks(self.reg_db01))
+        self.assertEqual(self.ids(code="*US*", type="W"), self.pks(self.acc_us90))
+        self.assertEqual(self.ids(code="*01I", service="REG"), self.pks(self.reg_cl01))
         self.assertEqual(self.ids(code="ACC*", service="REG"), [])
-        self.assertEqual(self.ids(code="*DB01I", search="reg"), self.pks(self.reg_db01))
-        self.assertEqual(self.ids(code="*", subsystem="AU"), self.pks(self.acc_au01))
+        self.assertEqual(self.ids(code="*01I", search="reg"), self.pks(self.reg_cl01))
+        self.assertEqual(self.ids(code="*", subsystem="FT"), self.pks(self.acc_ft01))
 
     def test_the_other_filters_do_not_take_wildcards(self):
         for param, value in (
@@ -265,7 +266,7 @@ class LogApiWildcardTests(TestCase):
             ("action", "cr%"),
             ("service", "A*"),
             ("domain", "A*"),
-            ("object_code", "D%"),
+            ("object_code", "U%"),
             ("severity", "*"),
             ("object_id", "*"),
         ):
@@ -274,7 +275,7 @@ class LogApiWildcardTests(TestCase):
 
     def test_the_search_is_plain_text(self):
         self.assertEqual(self.ids(search="ACC*"), [])
-        self.assertEqual(self.ids(search="ACCAU"), self.pks(self.acc_au01))
+        self.assertEqual(self.ids(search="ACCFT"), self.pks(self.acc_ft01))
 
     def test_odd_characters_in_the_pattern_do_not_break_the_query(self):
         for value in ("O'*", 'a"*', "a\\*", "*\\", "😀*", "é*", "; DROP TABLE x;--*", "A" * 5000 + "*"):
@@ -348,9 +349,41 @@ class LogApiWildcardTests(TestCase):
         response = self.api.options(URL)
         self.assertEqual(response.status_code, 200, response.content)
         description = response.json()["description"]
-        for text in ("`*` is any sequence", "`%` exactly one", "ACC*01I", "ACCDB0%I", "`*DB01I`", "null character"):
+        for text in ("`*` is any sequence", "`%` exactly one", "ACC*01I", "ACCCL0%I", "`*01I`", "null character"):
             with self.subTest(text=text):
                 self.assertIn(text, description)
+
+
+class OldFormatRowTests(TestCase):
+    """Rows written before the object codes (`DOM DB NN S`) are never converted: still read and filtered."""
+
+    def setUp(self):
+        staff = get_user_model().objects.create_user("staff", password="x-long-password", is_staff=True)
+        self.api = APIClient()
+        self.api.force_authenticate(staff)
+        client = {"domain": "REG", "entity": "registry.Client"}
+        self.created = make_log(**client, object_code="DB", code="REGDB01I")
+        self.updated = make_log(**client, object_code="DB", code="REGDB02I", action="update")
+        self.new = make_log(**client, object_code="CL", code="REGCL01I")
+
+    def ids(self, **params):
+        response = self.api.get(URL, params)
+        self.assertEqual(response.status_code, 200, response.content)
+        return sorted(row["id"] for row in response.json()["results"])
+
+    def test_filtered_by_code_object_and_table(self):
+        old = sorted([self.created.pk, self.updated.pk])
+        for params in ({"code": "REGDB*"}, {"object_code": "DB"}, {"subsystem": "DB"}):
+            with self.subTest(params=params):
+                self.assertEqual(self.ids(**params), old)
+        self.assertEqual(self.ids(code="REGDB01I"), [self.created.pk])
+        self.assertEqual(self.ids(entity="registry.Client"), sorted([*old, self.new.pk]))
+
+    def test_read_as_it_was_written(self):
+        response = self.api.get(f"{URL}{self.created.pk}/")
+        row = response.json()
+        self.assertEqual((row["code"], row["object_code"], row["entity"]), ("REGDB01I", "DB", "registry.Client"))
+        self.assertTrue(row["message"])
 
 
 class LogApiDateTimeTests(TestCase):

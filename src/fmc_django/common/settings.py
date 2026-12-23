@@ -8,8 +8,10 @@ from django.conf import settings
 DEFAULTS = {
     # Domini del log del progetto, {sigla di 3 lettere: descrizione} (K06, L02).
     "FMC_LOG_DOMAINS": {},
-    # Sottosistemi propri del progetto, oltre a quelli comuni di codes.SUBSYSTEMS: {sigla di 2 lettere: descrizione}.
+    # Project areas that are not tables, besides codes.SUBSYSTEMS: {two capital letters: description}; never DB.
     "FMC_LOG_SUBSYSTEMS": {},
+    # Object codes of the project's tables (L33), {"app_label.Model": "CL"}: needed by every tracked table.
+    "FMC_LOG_OBJECTS": {},
     # Dominio del log di ogni app che serve una richiesta rifiutata (gestore delle eccezioni, L12):
     # {prefisso del modulo della vista: dominio}, es. {"apps.registry": "REG"}. Una vista può dichiarare
     # il suo con l'attributo `log_domain`; senza né l'uno né l'altro vale FMC_LOG_SYSTEM_DOMAIN.
@@ -23,11 +25,11 @@ DEFAULTS = {
     "FMC_LOG_ERROR_RETENTION_DAYS": 730,
     # Dominio di sistema: le sue righe non si cancellano mai.
     "FMC_LOG_SYSTEM_DOMAIN": "SYS",
-    # Codice (es. "SYSDB10I") della riga di riepilogo di cleanup_old_logs; None: nessuna riga.
+    # Codice (es. "SYSLG10I") della riga di riepilogo di cleanup_old_logs; None: nessuna riga.
     "FMC_LOG_CLEANUP_CODE": None,
     # Dominio del log delle modifiche alle Impostazioni (fmc_django.system.settings).
     "FMC_SETTINGS_LOG_DOMAIN": "SYS",
-    # Codice (es. "SYSDB11I") della riga di riepilogo di rotate_encryption_key; None: nessuna riga.
+    # Codice (es. "SYSIS11I") della riga di riepilogo di rotate_encryption_key; None: nessuna riga.
     "FMC_SETTINGS_ROTATE_CODE": None,
     # Backend della casella delle Impostazioni; i test lo cambiano per non aprire connessioni SMTP.
     "FMC_APP_EMAIL_BACKEND": "django.core.mail.backends.smtp.EmailBackend",

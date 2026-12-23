@@ -8,8 +8,8 @@ from django.test import TestCase
 
 from fmc_django.system.log.models import Log
 
-OLD_NAMES = (("service", "domain", "ACC"), ("subsystem", "object_code", "DB"), ("type", "severity", "I"))
-NEW_VALUES = {"domain": "ACC", "object_code": "DB", "severity": "I", "code": "ACCDB01I", "action": "create"}
+OLD_NAMES = (("service", "domain", "ACC"), ("subsystem", "object_code", "CL"), ("type", "severity", "I"))
+NEW_VALUES = {"domain": "ACC", "object_code": "CL", "severity": "I", "code": "ACCCL01I", "action": "create"}
 
 
 class FieldNamesTests(TestCase):
@@ -91,7 +91,7 @@ class DeprecatedNamesTests(TestCase):
         caught = self.catch()
         row = Log.objects.create(**NEW_VALUES)
         row.refresh_from_db()
-        self.assertEqual((row.domain, row.object_code, row.get_severity_display()), ("ACC", "DB", "Information"))
+        self.assertEqual((row.domain, row.object_code, row.get_severity_display()), ("ACC", "CL", "Information"))
         self.assertEqual(caught, [])
 
     def test_the_old_names_are_not_query_lookups(self):

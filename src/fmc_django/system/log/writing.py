@@ -3,7 +3,8 @@
 Index:
 - log_event(): validates code and action, hides secrets, builds the summary and sends the row
   with audit_event; the readable sentence is not written here but composed at reading (messages.py);
-- log_created(), log_updated(), log_deleted(): reserved numbers 01-03 for one record;
+- log_created(), log_updated(), log_deleted(): reserved numbers 01-03 for one record, with the object
+  code of its table (FMC_LOG_OBJECTS);
 - track_model(): create, update and delete of a model from its signals (L17);
 - log_m2m(), m2m_receiver(): additions, removals and clears of many-to-many fields (L15);
 - bulk_operation(): one summary row with the counts instead of one row per record (L16);
@@ -26,7 +27,15 @@ from django.db.models.signals import post_delete, post_save, pre_save
 
 from fmc_django.common.settings import fmc_setting
 
-from .codes import RECORD_CREATED, RECORD_DELETED, RECORD_UPDATED, LogCode, reserved
+from .codes import (
+    RECORD_CREATED,
+    RECORD_DELETED,
+    RECORD_UPDATED,
+    LogCode,
+    object_for,
+    register_tracked,
+    reserved,
+)
 from .context import current_context
 from .messages import LogMessages, clean_params, is_personal_model, register_messages, source_text
 from .redaction import REDACTED, is_secret_field, is_secret_name, redact_secrets, redact_text
@@ -259,7 +268,7 @@ def log_event(
     user, user_name = _author(context.actor)
     row = {
         "domain": code.domain,
-        "object_code": code.subsystem,
+        "object_code": code.object_code,
         "code": code.code,
         "severity": code.severity,
         "entity": entity,
@@ -275,19 +284,30 @@ def log_event(
     audit_event.send(sender=LogCode, row=row)
 
 
+def _record_code(domain: str, instance, number: int) -> LogCode:
+    """The reserved code of the table of a record; ValueError when the table has no object code (L33)."""
+    model = instance.__class__
+    object_code = object_for(model)
+    if object_code is None:
+        raise ValueError(f"The table {model._meta.label} has no object code: add it to FMC_LOG_OBJECTS")
+    return reserved(domain, object_code, number)
+
+
 def log_created(domain: str, instance, info: str = "") -> None:
-    log_event(reserved(domain, RECORD_CREATED), "create", instance=instance, info=info)
+    log_event(_record_code(domain, instance, RECORD_CREATED), "create", instance=instance, info=info)
 
 
 def log_updated(domain: str, instance, changes: list, info: str = "") -> None:
     """Writes nothing when nothing changed (L07)."""
     if changes:
-        log_event(reserved(domain, RECORD_UPDATED), "update", instance=instance, info=info, changes=changes)
+        code = _record_code(domain, instance, RECORD_UPDATED)
+        log_event(code, "update", instance=instance, info=info, changes=changes)
 
 
 def log_deleted(domain: str, instance, info: str = "") -> None:
     """Call it from post_delete, where the instance still has its pk."""
-    log_event(reserved(domain, RECORD_DELETED), "delete", instance=instance, info=info, data=record_snapshot(instance))
+    code = _record_code(domain, instance, RECORD_DELETED)
+    log_event(code, "delete", instance=instance, info=info, data=record_snapshot(instance))
 
 
 def track_model(domain: str, model, *, fields=None, messages: LogMessages | None = None) -> None:
@@ -303,6 +323,7 @@ def track_model(domain: str, model, *, fields=None, messages: LogMessages | None
     also for the rows already written. Without them the API uses a generic form.
     """
     uid = f"fmc_log.{model._meta.label}"
+    register_tracked(model)
     if messages is not None:
         register_messages(model, messages)
 
@@ -357,7 +378,7 @@ def log_m2m(domain: str, instance, action: str, field: str, label: str, ids) -> 
         ids = REDACTED
     old, new = (None, ids) if action == "m2m_add" else (ids, None)
     change = {"field": field, "label": label, "old": old, "new": new}
-    log_event(reserved(domain, RECORD_UPDATED), action, instance=instance, changes=[change])
+    log_event(_record_code(domain, instance, RECORD_UPDATED), action, instance=instance, changes=[change])
 
 
 def _m2m_field(instance, through):
