@@ -7,7 +7,7 @@ Codice comune dei progetti Django di FMC-info (regole K03-K09 di fmc-standards).
 Dalla release, a versione fissata (K04), in `requirements.txt`:
 
 ```
-fmc-django[exports,images] @ https://github.com/FMC-info/fmc-django/releases/download/v0.7.0/fmc_django-0.7.0-py3-none-any.whl
+fmc-django[exports,images] @ https://github.com/FMC-info/fmc-django/releases/download/v0.8.0/fmc_django-0.8.0-py3-none-any.whl
 ```
 
 Gli extra sono facoltativi: `exports` (openpyxl e reportlab) per gli elenchi in xlsx e PDF, `images` (pillow) per `AspectRatioValidator`. Senza extra: `fmc-django @ <stesso indirizzo>`.
@@ -29,6 +29,30 @@ In `INSTALLED_APPS` `"fmc_django.system.log"`; in `MIDDLEWARE`, dopo `Authentica
 **`%(record)s`**: nel messaggio di un codice proprio è il record della riga (la sua `entity` e il suo `object_id`), composto alla lettura: `LogCode("REG", "CL", 4, "I", message=_("Reminder sent for %(record)s"))` con `log_event(code, action, instance=client)`. Usatelo al posto di testi come `#%(customer)s`. Un `params` di nome `record` vince; senza record la riga ripiega su `info`. `LogMessages` continua con `%(name)s`. `describe_row(riga)` senza `name` non fa query (nome salvato, o `#id` per i dati personali).
 
 **Risposta dell'API**: `id, code, domain, domain_display, object_code, object_display, severity, severity_display, entity, entity_display, object_id, record_name, action, summary, message, author_kind, author_display, created_by, created_by_name, created_at, detail` (più, per una versione, `service, subsystem, type, type_display`). `detail` ha sempre `action, info, changes, data, data_labels, reasons`, senza i campi automatici, con le etichette dei campi nella lingua della richiesta; la riga salvata non cambia. Una sottoclasse di `LogSerializer` che eredita la sua `Meta` ha i nomi per pagina senza altro codice. `GET logs/choices/` (stesso permesso dell'elenco) dà `{domains, objects, severities, entities, users}`, ognuno una lista di `{value, label}` ordinata per etichetta: vocabolario più valori presenti nelle righe (anche quelle vecchie) e utenti con almeno una riga; per cambiarne una si ridefinisce `get_domain_choices()`, `get_object_choices()`, `get_severity_choices()`, `get_entity_choices()` o `get_user_choices()`.
+
+### Passare alla 0.8.0
+
+Cosa deve fare un progetto, in quest'ordine:
+
+1. **Sigle delle tabelle**: nei settings, accanto a `FMC_LOG_DOMAINS`, `FMC_LOG_OBJECTS = {"registry.Customer": "CL", ...}`: due lettere maiuscole diverse per ogni tabella tracciata con `track_model()` o nominata nei codici propri. Vietate `DB`, le aree comuni (`FL`, `ML`, `AU`, `EX`, `RQ`), quelle di `FMC_LOG_SUBSYSTEMS` e le sigle del pacchetto (`LG`, `IS`). `DB` esce anche da `FMC_LOG_SUBSYSTEMS`.
+2. **Codici propri** (`common/log_codes.py`): al posto di `"DB"` la sigla della tabella, `LogCode("REG", "DB", 4, "I")` diventa `LogCode("REG", "CL", 4, "I")`. `FL`, `ML`, `AU`, `EX` restano. Un codice usato solo da una migrazione già committata esce dal registro; la migrazione non si tocca (D29).
+3. **Codici nei settings**: `FMC_LOG_CLEANUP_CODE` (es. `SYSLG04I`), `FMC_SETTINGS_ROTATE_CODE` (es. `SYSIS04I`), `FMC_GEOCODER_LOG_CODE` (`SYSEX04S` resta).
+4. **`reserved()`**: `reserved(dominio, numero, messaggio)` diventa `reserved(dominio, oggetto, numero, messaggio)`, con `object_for(Modello)` o un'area comune. `LogCode(subsystem=...)` diventa `object_code=`.
+5. **ORM**: `filter`, `exclude`, `values`, `order_by`, `only` e `update` su `Log` con `domain`, `object_code`, `severity` al posto di `service`, `subsystem`, `type`. Un ricevente proprio di `audit_event` legge le stesse chiavi nuove in `row`. Le migrazioni che usano il modello storico di `fmc_log.0001` non si toccano.
+6. **Paginazione**: `fmc_django.common.pagination.CustomPagination` (era `paginations`).
+7. **`__str__` che legge una relazione**: il modello dichiara `log_name_related = ("customer",)`, altrimenti nella pagina dei log manca il nome di oggi e la console avvisa.
+8. **Frasi con `#%(customer)s`**: `%(record)s` e `instance=` in `log_event()`.
+9. **API dei log**: chi legge dal `detail` della risposta chiavi diverse da `action, info, changes, data, data_labels, reasons` non le trova più; i motivi di un rifiuto stanno in `reasons`, non in `data.fields`.
+10. `python manage.py migrate` (`fmc_log.0003`: solo nomi Django e commenti, nessuna colonna rinominata; si torna indietro), poi `python manage.py check`:
+
+    | Controllo | Cosa dice |
+    |---|---|
+    | `fmc_log.E001` (errore) | una tabella tracciata senza sigla, una sigla doppia, malfatta, comune o `DB` |
+    | `fmc_log.E002` (errore) | un codice dei settings non valido: lo svecchiamento e la rotazione della chiave si fermano prima di toccare i dati |
+
+11. **Test**: codici con `DB`, autore vuoto (ora `anonymous`, il comando o `system`), `detail["data"]["fields"]`, sintesi delle cancellazioni (`'Nome' (#id)`).
+
+Facoltativi: `PhoneFieldsMixin` e `AuditFieldsMixin` (vedi «Basi delle API»). I nomi vecchi (`service`, `subsystem`, `type`, `type_display` nell'API e nei filtri, gli attributi del modello, `paginations`) valgono solo per questa versione; attributi e modulo avvisano con `DeprecationWarning`.
 
 ## Filtri delle liste (`filter_map`)
 
@@ -175,6 +199,8 @@ FMC_LOG_APP_DOMAINS = {"apps.registry": "REG", "apps.accounting": "ACC"}   # pre
   (il logger `fmc_django` copre tutti i moduli del pacchetto; nei container la console finisce nei log di Docker).
 - **Viewset e paginazione**: le basi di gestione e cliente paginano con il `DEFAULT_PAGINATION_CLASS` del progetto, quella pubblica con `CustomPagination`.
 - **Campi dei serializer** (`fmc_django.common.serializers`): `WebAddressField` (indirizzo con o senza `https://`, D54) e `WebAddressFieldsMixin` (tutti gli `URLField` del modello), `GoogleMapsEmbedField` (solo l'indirizzo di incorporamento di Google Maps, anche incollato con l'iframe), `LinesField` (elenco di nomi scritto una riga per voce, `metadata_type = "lines"`).
+- **Telefono** (D65): `PhoneField` toglie ogni spazio e i segni invisibili di un numero copiato prima dei validatori, lunghezza compresa (`+39 02 1234567` diventa `+39021234567`). In un `ModelSerializer`: `class ContactSerializer(PhoneFieldsMixin, serializers.ModelSerializer)` con `Meta.phone_fields = ("phone",)`; etichetta, lunghezza e validatori restano quelli del modello, nessuna migrazione. Vale per il telefono scritto dalle API, non riscrive i numeri già salvati.
+- **Chi e quando** (U40): `AuditFieldsMixin` dà `created_by`, `updated_by` come testo (`str()` dell'utente, o `null`) e `created_at`, `updated_at` ISO, in sola lettura, solo se elencati in `Meta.fields`. Un elenco vuole `select_related("created_by", "updated_by")`.
 
 ## Validatori, province, importi e date
 

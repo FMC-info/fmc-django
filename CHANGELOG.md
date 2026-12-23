@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.8.0 (2026-12-23)
+Codice del log `APP OG NN S`, righe leggibili (nome del record, autore, motivo di un rifiuto), telefono senza spazi, autore e date nell'API. **Un progetto che la adotta cambia il suo codice**: i passi in ordine sono nel `README.md`, «Passare alla 0.8.0». Le righe del log già scritte non si convertono: si leggono e si filtrano come prima.
+
+### Cosa cambia un sito che adotta la 0.8.0
+1. `FMC_LOG_OBJECTS`: una sigla di due lettere per ogni tabella tracciata e per ogni tabella usata nei codici propri. Senza, `check`, `migrate` e i test si fermano (`fmc_log.E001`).
+2. `common/log_codes.py`: nessun `"DB"`, ogni codice prende la sigla della sua tabella. `DB` esce anche da `FMC_LOG_SUBSYSTEMS`.
+3. `FMC_LOG_CLEANUP_CODE`, `FMC_SETTINGS_ROTATE_CODE` e `FMC_GEOCODER_LOG_CODE`: validi e con un numero proprio (04-89), senza `DB` (`fmc_log.E002`).
+4. `reserved(dominio, oggetto, numero, messaggio="")`: l'oggetto prima del numero; la chiamata vecchia solleva un `TypeError` che lo spiega.
+5. Query su `Log` e riceventi di `audit_event`: `domain`, `object_code`, `severity` al posto di `service`, `subsystem`, `type`.
+6. `DEFAULT_PAGINATION_CLASS`: `fmc_django.common.pagination.CustomPagination`.
+7. Modelli il cui `__str__` legge una relazione: `log_name_related`.
+8. Chi legge l'API dei log: `detail` ha solo `action, info, changes, data, data_labels, reasons`; i campi rifiutati stanno in `reasons`, non in `data.fields`.
+9. Test con codici `DB`, autore vuoto, `data.fields` o la sintesi di una cancellazione.
+10. `python manage.py migrate` (`fmc_log.0003`); nessuna migrazione del progetto.
+
+### Log: codici e nomi
+- Codice `APP OG NN S` (L02, L05, L33): l'oggetto è una tabella (`FMC_LOG_OBJECTS`; nel pacchetto `LG` per `fmc_log.Log`, `IS` per `fmc_settings.AppSettings`) o un'area comune: `FL`, `ML`, `AU`, `EX` e la nuova `RQ` (richiesta a una vista senza tabella). `DB` è vietata. I numeri riservati valgono per ogni oggetto, `01`-`03` solo per le tabelle.
+- Nuovi in `fmc_django.system.log.codes`: `objects()`, `object_for(modello)`, `object_codes()`, `object_label()`, `vocabulary_errors()`, `settings_codes()`, `setting_code()`. `registry_errors()` controlla anche le sigle e i codici dei settings. `LogCode.subsystem` diventa `object_code`.
+- Controlli `fmc_log.E001` ed `E002`. `cleanup_old_logs` e `rotate_encryption_key` controllano il loro codice prima di toccare i dati. `log_codes` stampa gli oggetti e i riservati come `*01I`.
+- Modello `Log` (L19): `service` diventa `domain`, `subsystem` `object_code`, `type` `severity`. Cambiano solo i nomi Django (`db_column`): la migrazione `fmc_log.0003_new_field_names` scrive tre commenti su PostgreSQL e niente su SQLite, si annulla, e le migrazioni che copiano righe con il modello di `0001` continuano a funzionare.
+- Nomi vecchi per una versione: nell'API in uscita e nei filtri, come proprietà del modello e nel modulo `fmc_django.common.paginations`, con `DeprecationWarning` per le proprietà e il modulo.
+
+### Log: cosa dice una riga
+- **Autore** (L32): mai vuoto. `detail["author_kind"]` è `user`, `anonymous`, `command` o `system`; `created_by_name` è il nome utente, il comando (`log_context(command=...)` o quello di `manage.py`) o la parola fissa. `created_by` resta vuoto salvo che per gli utenti.
+- **Motivo dei rifiuti** (L32): `detail["reasons"]`, una lista di `{field, label, code, message, count}` (modulo `fmc_django.common.reasons`). Validazione: campi e codici; vincolo del database: campi e tipo, con il nome del vincolo in `data.constraint`; cancellazione bloccata: tabelle collegate e quanti record; accesso negato, non trovato e altri: il codice. Il messaggio si salva solo quando è uno di quelli standard di DRF o Django, riscritto dal modello senza ciò che l'utente ha inviato; di un messaggio scritto da un progetto resta il codice; di un campo personale o segreto mai valore né messaggio. I nomi che può scegliere il client (chiavi di un `DictField`) diventano `?`. `object_id` c'è quando la richiesta riguarda un record per chiave intera o UUID.
+- L'oggetto di un rifiuto è la tabella della vista, `RQ` senza tabella, `AU` per un accesso negato prima di una vista. Le richieste fermate da `PasswordChangeRequiredMiddleware` hanno ora la loro riga (`AU`, 93).
+- **Campi automatici** (L31): `created_by`, `created_at`, `updated_by`, `updated_at` non entrano mai fra le modifiche, e un salvataggio che cambia solo quelli non scrive righe. La copia di una cancellazione resta intera.
+- Nella sintesi e nella frase una cancellazione ha nome e id: `«Rossi 2026» (#128)`.
+- Un `__str__` che fallisce non impedisce più di scrivere la riga: il record è `Model #id` (L28).
+
+### Log: API
+- Nuovi campi: `domain_display`, `object_display`, `severity_display`, `entity_display`, `record_name`, `author_kind`, `author_display`; `detail` ha chiavi fisse, senza i campi automatici, con `data_labels` e `reasons`.
+- Il nome del record si legge quando il log si mostra, con una query per modello della pagina, e non si salva mai: anche per i modelli con dati personali, se il record esiste ancora. Per uno eliminato si ricava dalla copia, solo dai campi non oscurati. `%(record)s` mette lo stesso nome nel messaggio di un codice proprio.
+- `GET logs/choices/`: le voci dei filtri `{domains, objects, severities, entities, users}`.
+- `date_from` e `date_to` accettano anche data e ora ISO, estremi compresi; `created_by=none` trova le righe senza utente; filtri `domain`, `object_code`, `severity`.
+
+### Serializer e validatori
+- `PhoneField` e `PhoneFieldsMixin` (`Meta.phone_fields`): gli spazi di un telefono si tolgono prima dei validatori (D65). Il messaggio di `validate_italian_phone` mostra il numero senza spazio; lo spazio dopo `+39` dei dati vecchi resta accettato.
+- `AuditFieldsMixin`: `created_by`, `created_at`, `updated_by`, `updated_at` in sola lettura (U40).
+
+### Pacchetto
+- CI su PostgreSQL 17 e 19. Traduzioni italiane dei testi nuovi.
+
 ## 0.7.3 (2026-12-22)
 - **Sicurezza**: nella gestione utenti (`UserManageViewSetBase`) cambiare l'email di un **altro** utente chiede nel corpo `current_password`, la password di chi agisce. Prima bastava una sessione dello staff lasciata aperta per mettere la propria email a un altro utente, chiedere il link di recupero e prendersi l'account. Vale per PUT e PATCH quando l'email si mette, si sostituisce o si toglie; il confronto è senza maiuscole e senza spazi intorno, quindi un form che rimanda la stessa email non deve mandare niente. Senza password, o sbagliata: 400 su `current_password` e nessun campo scritto. La creazione non cambia; la propria email resta rifiutata (400 su `email`).
 - Il limite è `password_change`, lo stesso contatore dell'eliminazione e di `reset-password`, e conta solo le password sbagliate. Si prende solo quando la password serve: chi l'ha esaurito modifica ancora gli altri campi. Permesso mancante (403) ed email non valida o già usata (400 su `email`) arrivano prima e non consumano tentativi.
