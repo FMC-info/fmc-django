@@ -41,7 +41,7 @@ Cosa deve fare un progetto, in quest'ordine:
 5. **ORM**: `filter`, `exclude`, `values`, `order_by`, `only` e `update` su `Log` con `domain`, `object_code`, `severity` al posto di `service`, `subsystem`, `type`. Un ricevente proprio di `audit_event` legge le stesse chiavi nuove in `row`. Le migrazioni già committate che copiano righe nel modello storico `Log` non si toccano: vi scrivono e leggono ancora `service`, `subsystem`, `type`, anche quando girano con la `0003` applicata (non `filter()` con quei nomi).
 6. **Paginazione**: `fmc_django.common.pagination.CustomPagination` (era `paginations`).
 7. **`__str__` che legge una relazione**: il modello dichiara `log_name_related = ("customer",)`, altrimenti nella pagina dei log manca il nome di oggi e la console avvisa.
-8. **Frasi con `#%(customer)s`**: `%(record)s` e `instance=` in `log_event()`.
+8. **Frasi con `#%(customer)s`**: `%(record)s` e `instance=` in `log_event()`. Vale anche per le frasi di `fmc_django.auth.log_messages`: ogni riga che ne usa una passa l'utente con `instance=user`, o mostra `info`.
 9. **API dei log**: chi legge dal `detail` della risposta chiavi diverse da `action, info, changes, data, data_labels, reasons` non le trova più; i motivi di un rifiuto stanno in `reasons`, non in `data.fields`.
 10. `python manage.py migrate` (`fmc_log.0003`: solo nomi Django e commenti, nessuna colonna rinominata; si torna indietro), poi `python manage.py check`:
 

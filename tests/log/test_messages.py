@@ -295,12 +295,34 @@ class GenericFormTests(SentenceTestCase):
 @override_settings(FMC_LOG_DOMAINS={"TST": "tests"})
 class OwnCodeTests(TestCase):
     def test_sentence_with_params_in_both_languages(self):
-        log_event(LOGIN_FAILED, "login_failed", info="Login failed", params={"user": 7, "ip": "93.40.12.8"})
+        entity = get_user_model()._meta.label
+        log_event(LOGIN_FAILED, "login_failed", entity=entity, object_id=7, params={"ip": "93.40.12.8"})
         row = Log.objects.get()
         self.assertEqual(sentence(row, "it"), "Accesso non riuscito per l'utente #7 da 93.40.12.8")
         self.assertEqual(sentence(row, "en"), "Login failed for user #7 from 93.40.12.8")
-        self.assertEqual(row.detail["params"], {"user": 7, "ip": "93.40.12.8"})
-        self.assertEqual(row.detail["message"], "Login failed for user #%(user)s from %(ip)s")
+        self.assertEqual(row.detail["params"], {"ip": "93.40.12.8"})
+        self.assertEqual(row.detail["message"], "Login failed for user %(record)s from %(ip)s")
+
+    def test_every_account_sentence_names_the_user_of_the_row(self):
+        # L31: the name when the page read it, `#id` without one; both languages have the placeholder.
+        user = get_user_model().objects.create_user("anna", password="x-long-password-1")
+        texts = {name: text for name, text in vars(log_messages).items() if name.isupper()}
+        self.assertGreater(len(texts), 10)
+        for number, (constant, text) in enumerate(sorted(texts.items()), start=4):
+            if constant == "LOGIN_FAILED_UNKNOWN_USER":
+                continue
+            code = LogCode("TST", "AU", number, "I", message=text)
+            log_event(code, "login", instance=user, params={"ip": "1.2.3.4", "method": "app", "removed": 2})
+            row = Log.objects.get(code=code.code)
+            for language in ("it", "en"):
+                with self.subTest(text=constant, language=language), translation.override(language):
+                    self.assertIn("«anna»", describe_row(row, name="anna"))
+                    self.assertIn(f"#{user.pk}", describe_row(row, name=None))
+
+    def test_a_row_written_with_the_sentences_of_before_is_still_translated(self):
+        old = "Backup codes renewed for user #%(user)s"
+        log_event(LogCode("TST", "AU", 4, "I", message=old), "login", params={"user": 7})
+        self.assertEqual(sentence(Log.objects.get(), "it"), "Codici di riserva rinnovati per l'utente #7")
 
     def test_summary_and_search_do_not_change(self):
         plain = LogCode("TST", "AU", 4, "W")
@@ -313,7 +335,8 @@ class OwnCodeTests(TestCase):
 
     def test_two_factor_texts_of_the_package(self):
         code = LogCode("TST", "AU", 5, "W", message=log_messages.MFA_FAILED)
-        log_event(code, "login_failed", params={"user": 7, "method": "app"})
+        entity = get_user_model()._meta.label
+        log_event(code, "login_failed", entity=entity, object_id=7, params={"method": "app"})
         self.assertEqual(sentence(Log.objects.get(), "it"), "Codice della doppia chiave errato (app) per l'utente #7")
 
     def test_rejection_message_of_the_package(self):

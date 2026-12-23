@@ -222,9 +222,9 @@ class IssueTests(TestCase):
 
     def test_the_log_sentences(self):
         self.assertEqual(
-            str(log_messages.TEMPORARY_PASSWORD_ISSUED) % {"user": 7}, "Temporary password given to user #7"
+            str(log_messages.TEMPORARY_PASSWORD_ISSUED) % {"record": "#7"}, "Temporary password given to user #7"
         )
-        self.assertIn("#7", str(log_messages.TEMPORARY_PASSWORD_ISSUED_WITH_EMAIL) % {"user": 7})
+        self.assertIn("#7", str(log_messages.TEMPORARY_PASSWORD_ISSUED_WITH_EMAIL) % {"record": "#7"})
 
 
 class FlowTests(TestCase):
