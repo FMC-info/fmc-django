@@ -1,6 +1,9 @@
 # L19, P11: only the field names change. No column is renamed (db_column), so the data migrations that depend
 # on 0001 and the previous release keep working. The database gets three new comments and nothing else.
+# Those data migrations may also run with this one in their state (a RunPython gets every applied migration, not
+# only its dependencies): there the historical model keeps the old names as properties, to write and to read.
 from django.db import migrations, models
+from django.db.migrations.operations.base import Operation
 
 SEVERITY_CHOICES = [('I', 'Information'), ('W', 'Warning'), ('E', 'Error'), ('S', 'Severe'), ('F', 'Fatal')]
 
@@ -10,6 +13,35 @@ OLD_OBJECT_COMMENT = 'Technical area, two letters, such as DB for the database.'
 OLD_CODE_COMMENT = 'Full code of the event: domain, subsystem, number and severity.'
 NAME_COMMENT = 'Who did it: login name of the user, name of the command, anonymous or system.'
 OLD_NAME_COMMENT = 'Login name of the author, kept after the user is deleted.'
+
+
+def old_name(new):
+    return property(lambda self: getattr(self, new), lambda self, value: setattr(self, new, value))
+
+
+class OldNames:
+    service = old_name('domain')
+    subsystem = old_name('object_code')
+    type = old_name('severity')
+
+
+class KeepOldNames(Operation):
+    # State only: Model(service=...) accepts a property, so the committed copies of the logs still run (D29).
+    reduces_to_sql = False
+    reversible = True
+
+    def state_forwards(self, app_label, state):
+        state.models[app_label, 'log'].bases = (OldNames, *state.models[app_label, 'log'].bases)
+        state.reload_model(app_label, 'log', delay=True)
+
+    def database_forwards(self, app_label, schema_editor, from_state, to_state):
+        pass
+
+    def database_backwards(self, app_label, schema_editor, from_state, to_state):
+        pass
+
+    def describe(self):
+        return 'Keep the old names of the Log fields on the historical model'
 
 
 def comment_on(column, text):
@@ -75,6 +107,7 @@ class Migration(migrations.Migration):
                     model_name='log',
                     index=models.Index(fields=['object_code'], name='fmc_log_subsystem_idx'),
                 ),
+                KeepOldNames(),
             ],
             # D62: plain COMMENT ON, an AlterField of a comment also rewrites the column type.
             database_operations=[

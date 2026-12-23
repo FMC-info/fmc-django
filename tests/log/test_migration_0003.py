@@ -1,11 +1,12 @@
 """fmc_log.0003 renames fields, never columns: rows, indexes and the writers of 0001 survive (L19, P11)."""
 
+import warnings
 from datetime import UTC, datetime
 from io import StringIO
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
-from django.db import connection
+from django.db import connection, migrations
 from django.db.migrations.executor import MigrationExecutor
 from django.test import TransactionTestCase, skipUnlessDBFeature
 
@@ -124,6 +125,36 @@ class RenameFieldsMigrationTests(MigrationTestCase):
         self.assertEqual(
             (row.domain, row.object_code, row.severity, row.code, row.action, row.summary),
             ("CMP", "DB", "W", "CMPDB02W", "delete", "DELETE | 'x'"),
+        )
+
+    def test_a_copy_that_runs_with_0003_applied_still_writes_the_old_names(self):
+        """A RunPython gets the state of every applied migration, not the one of its dependencies: a site that goes
+        back and forward over its copy runs it with 0003 in the state."""
+        migrate()
+        old_names = {"service": "CMP", "subsystem": "DB", "type": "W", "code": "CMPDB02W", "action": "legacy"}
+        seen = []
+
+        def copy(apps, schema_editor):
+            log = apps.get_model("fmc_log", "Log")
+            log.objects.bulk_create([log(**old_names, summary="one")])
+            row = log.objects.create(**old_names, summary="two")
+            row.service = "REG"
+            row.save()
+            seen.extend((row.service, row.subsystem, row.type) for row in log.objects.order_by("pk"))
+
+        class Copy(migrations.Migration):
+            operations = [migrations.RunPython(copy, copy)]
+
+        executor = MigrationExecutor(connection)
+        state = executor._create_project_state(with_applied_migrations=True)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", DeprecationWarning)
+            with connection.schema_editor(atomic=True) as editor:
+                Copy("0001_copy", "tests").apply(state, editor)
+        self.assertEqual(seen, [("CMP", "DB", "W"), ("REG", "DB", "W")])
+        self.assertEqual(
+            list(Log.objects.order_by("pk").values_list("domain", "object_code", "severity", "summary")),
+            [("CMP", "DB", "W", "one"), ("REG", "DB", "W", "two")],
         )
 
 
