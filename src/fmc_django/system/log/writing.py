@@ -99,8 +99,14 @@ def record_name(instance) -> str:
     A model whose str() shows a name, an email or a phone must list them in gdpr_sensitive_fields,
     otherwise they reach the summary. A model whose str() shows personal data of another record
     (e.g. the name of the client company) sets `gdpr_str_is_personal = True` (L10, derived data).
+    A str() that fails gives `Model #id` too: the row is written anyway (L28).
     """
-    return record_label(instance) if is_personal_model(instance.__class__) else str(instance)
+    if is_personal_model(instance.__class__):
+        return record_label(instance)
+    try:
+        return str(instance)
+    except Exception:
+        return record_label(instance)
 
 
 def is_hidden_field(model, field) -> bool:

@@ -205,6 +205,17 @@ class RecordHelpersTests(WritingTestCase):
         self.assertEqual(self.row["code"], "TSTDC02I")
         self.assertEqual(self.row["summary"], "UPDATE | 'Offer' | Document\nTitle: a → b")
 
+    def test_a_failing_str_never_stops_the_row(self):
+        document = Document.objects.create(title="Offer")
+        for error in (ValueError("Mario Rossi"), AttributeError("x"), TypeError("x")):
+            with self.subTest(error=error), patch.object(Document, "__str__", side_effect=error):
+                self.rows.clear()
+                log_created("TST", document)
+                log_deleted("TST", document)
+                self.assertEqual(self.rows[0]["detail"]["info"], f"Document #{document.pk}")
+                self.assertEqual(self.rows[1]["summary"], f"DELETE | 'Document #{document.pk}' | Document")
+                self.assertNotIn("Mario", str(self.rows))
+
     def test_a_package_table_has_its_code(self):
         log_created("TST", AppSettings(pk=1))
         self.assertEqual(self.row["code"], "TSTIS01I")
