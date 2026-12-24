@@ -481,7 +481,7 @@ class RowOutputTests(NamesTestCase):
             (row["domain_display"], row["object_display"], row["severity_display"], row["entity_display"]),
             ("tests", "folder", "Information", "folder"),
         )
-        self.assertEqual(self.row(self.last(), "it")["severity_display"], "Informazione")
+        self.assertEqual(self.row(self.last(), "it")["severity_display"], "Info")
         for object_code, expected in (
             ("ML", "mail"),
             ("RQ", "request to a view without a table"),
@@ -764,7 +764,15 @@ class ChoicesTests(NamesTestCase):
             self.assertEqual(labels, sorted(labels, key=str.casefold))
             self.assertNotIn("none", [item["value"] for item in items])
             self.assertNotIn("", [item["value"] for item in items])
-        self.assertEqual(self.values(self.choices("it")["severities"])["I"], "Informazione")
+        self.assertEqual(self.values(self.choices("it")["severities"])["I"], "Info")
+
+    def test_every_offered_severity_is_accepted_by_the_filter(self):
+        make_row(domain="TST", severity="X")
+        offered = self.values(self.choices()["severities"])
+        self.assertEqual(set(offered), {"I", "W", "E", "S", "F"})
+        for value in offered:
+            with self.subTest(value=value):
+                self.assertEqual(self.api.get(URL, {"severity": value}).status_code, 200)
 
     def test_a_constant_number_of_queries(self):
         def count():

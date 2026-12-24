@@ -20,7 +20,7 @@ msgid "Audit log"
 msgstr "Log di audit"
 
 msgid "Information"
-msgstr "Informazione"
+msgstr "Info"
 
 msgid "Warning"
 msgstr "Avviso"
@@ -193,6 +193,9 @@ msgstr "Questa pagina non è valida."
 
 msgid "The list must contain every element of the group exactly once."
 msgstr "L'elenco deve contenere ogni elemento del gruppo una sola volta."
+
+msgid "This list cannot be ordered by this value."
+msgstr "Questo elenco non si può ordinare per questo valore."
 
 msgid "Confirmation required."
 msgstr "Conferma richiesta."
