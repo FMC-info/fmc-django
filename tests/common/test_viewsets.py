@@ -8,7 +8,9 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ImproperlyConfigured
+from django.db.models import Case, Count, Value, When
 from django.test import TestCase, override_settings
+from django.utils import translation
 from rest_framework.test import APIClient
 
 from fmc_django.common.pagination import CustomPagination
@@ -164,6 +166,169 @@ class ManageTests(TestCase):
         self.assertEqual(self.api.post("/manage-read/", {"title": "x"}, format="json").status_code, 405)
         self.as_user(self.plain)
         self.assertEqual(self.api.get("/manage-read/").status_code, 403)
+
+
+@override_settings(**URLS, DEFAULT_MIN_PAGE_SIZE=1)
+class OrderingTests(TestCase):
+    """`?ordering=` of the list, only with the names of `ordering_map`."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.staff = get_user_model().objects.create_user("staff", is_staff=True)
+        cls.alpha = Folder.objects.create(name="Alpha")
+        cls.beta = Folder.objects.create(name="Beta")
+
+    def setUp(self):
+        self.api = APIClient()
+        self.api.force_authenticate(self.staff)
+
+    def titles(self, **params):
+        response = self.api.get("/ordered/", params)
+        self.assertEqual(response.status_code, 200, response.data)
+        return [row["title"] for row in response.data["results"]]
+
+    def assert_refused(self, response):
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertEqual(list(response.data), ["ordering"])
+        self.assertEqual(response.data["ordering"][0].code, "invalid_ordering")
+
+    def test_ascending_and_descending(self):
+        for title in ("b", "c", "a"):
+            Entry.objects.create(title=title)
+        self.assertEqual(self.titles(ordering="title"), ["a", "b", "c"])
+        self.assertEqual(self.titles(ordering="-title"), ["c", "b", "a"])
+
+    def test_equal_values_keep_a_total_order_across_the_pages(self):
+        # Titoli al contrario dell'ordine di creazione: con Meta.ordering (order, title) l'elenco sarebbe diverso.
+        for title, order in (("f", 2), ("e", 1), ("d", 2), ("c", 1), ("b", 2), ("a", 1)):
+            Entry.objects.create(title=title, order=order)
+        expected = {"order": ["e", "c", "a", "f", "d", "b"], "-order": ["f", "d", "b", "e", "c", "a"]}
+        for ordering, titles in expected.items():
+            with self.subTest(ordering=ordering):
+                pages = [self.titles(ordering=ordering, page_size=2, page=page) for page in (1, 2, 3)]
+                self.assertEqual([title for page in pages for title in page], titles)
+
+    def test_the_primary_key_closes_every_ordering(self):
+        from tests.common.urls import OrderedEntryViewSet
+
+        for name in OrderedEntryViewSet.ordering_map:
+            for ordering in (name, f"-{name}"):
+                with self.subTest(ordering=ordering):
+                    view = OrderedEntryViewSet()
+                    view.request = SimpleNamespace(query_params={"ordering": ordering})
+                    queryset = view.filter_queryset(OrderedEntryViewSet.queryset.all())
+                    self.assertEqual(queryset.query.order_by[-1], "pk")
+
+    def test_the_empty_values_are_last_in_both_directions(self):
+        Entry.objects.create(title="none")
+        Entry.objects.create(title="in-beta", folder=self.beta)
+        Entry.objects.create(title="in-alpha", folder=self.alpha)
+        self.assertEqual(self.titles(ordering="folder"), ["in-alpha", "in-beta", "none"])
+        self.assertEqual(self.titles(ordering="-folder"), ["in-beta", "in-alpha", "none"])
+        # Anche un'espressione che chiede i vuoti in testa li ha in fondo; il suo verso si ribalta con `-`.
+        self.assertEqual(self.titles(ordering="folder_expression"), ["in-beta", "in-alpha", "none"])
+        self.assertEqual(self.titles(ordering="-folder_expression"), ["in-alpha", "in-beta", "none"])
+
+    def test_an_annotation_and_an_expression(self):
+        Entry.objects.create(title="open", folder=self.alpha)
+        Entry.objects.create(title="done", folder=self.alpha)
+        Entry.objects.create(title="waiting", folder=self.beta)
+        self.assertEqual(self.titles(ordering="state"), ["open", "waiting", "done"])
+        self.assertEqual(self.titles(ordering="-state"), ["done", "waiting", "open"])
+        self.assertEqual(self.titles(ordering="neighbours"), ["waiting", "open", "done"])
+        self.assertEqual(self.titles(ordering="-neighbours"), ["open", "done", "waiting"])
+
+    def test_the_descending_order_reverses_every_entry_of_the_list(self):
+        Entry.objects.create(title="a", is_active=True)
+        Entry.objects.create(title="b", is_active=False)
+        Entry.objects.create(title="c", is_active=True)
+        self.assertEqual(self.titles(ordering="active_title"), ["b", "c", "a"])
+        self.assertEqual(self.titles(ordering="-active_title"), ["a", "c", "b"])
+
+    def test_the_ordering_works_with_the_filters(self):
+        for title in ("red-b", "green", "red-a"):
+            Entry.objects.create(title=title)
+        self.assertEqual(self.titles(ordering="-title", title="red"), ["red-b", "red-a"])
+
+    def test_a_value_that_is_not_declared_is_a_400(self):
+        entry = Entry.objects.create(title="a")
+        for value in ("zzz", "pk", "-id", "--title", "title,order", "Title", " title", "-", "folder__name", "a\x00"):
+            with self.subTest(value=value):
+                self.assert_refused(self.api.get("/ordered/", {"ordering": value}))
+        # Come un filtro sbagliato, vale anche sul dettaglio.
+        self.assert_refused(self.api.get(f"/ordered/{entry.pk}/", {"ordering": "zzz"}))
+        self.assertEqual(self.api.get(f"/ordered/{entry.pk}/", {"ordering": "folder"}).status_code, 200)
+
+    def test_the_message_is_translated(self):
+        with translation.override("it"):
+            response = self.api.get("/ordered/", {"ordering": "zzz"})
+        self.assertEqual(str(response.data["ordering"][0]), "Questo elenco non si può ordinare per questo valore.")
+
+    def test_without_the_parameter_the_order_is_the_one_of_before(self):
+        for title, order in (("b", 1), ("a", 2), ("c", 1)):
+            Entry.objects.create(title=title, order=order)
+        self.assertEqual(self.titles(), ["b", "c", "a"])
+        self.assertEqual(self.titles(ordering=""), ["b", "c", "a"])
+
+    def test_a_view_without_the_map_refuses_the_parameter(self):
+        Entry.objects.create(title="a")
+        self.assert_refused(self.api.get("/manage-read/", {"ordering": "title"}))
+        self.assertEqual(self.api.get("/manage-read/", {"ordering": ""}).status_code, 200)
+
+    def test_the_client_base_orders_only_its_company(self):
+        Entry.objects.create(title="b", folder=self.alpha)
+        Entry.objects.create(title="a", folder=self.alpha)
+        Entry.objects.create(title="other", folder=self.beta)
+        user = get_user_model().objects.create_user("client")
+        user.company_id = self.alpha.pk
+        self.api.force_authenticate(user)
+        response = self.api.get("/client/", {"ordering": "-title"})
+        self.assertEqual([row["title"] for row in response.data["results"]], ["b", "a"])
+
+    def test_a_wrong_entry_is_a_configuration_error_also_when_nobody_asks_for_it(self):
+        from tests.common.urls import OrderedEntryViewSet
+
+        wrong = {
+            "empty": [],
+            "name": ["titel"],
+            "path": "folder__nope",
+            "lookup": ["title__nope"],
+            "inside": [Case(When(nope="x", then=Value(1)))],
+            "second": ["title", "nope"],
+            "number": [5],
+            # Si risolve ma order_by lo rifiuta: un aggregato va annotato nel queryset.
+            "aggregate": [Count("folder__entries")],
+        }
+        for name, declared in wrong.items():
+            ordering_map = {"title": "title", name: declared}
+            with self.subTest(name=name), patch.object(OrderedEntryViewSet, "ordering_map", ordering_map):
+                for params in ({}, {"ordering": "title"}):
+                    with self.assertRaisesMessage(ImproperlyConfigured, f"ordering_map[{name!r}]"):
+                        self.api.get("/ordered/", params)
+
+    def test_checking_the_entries_does_not_touch_the_query_of_the_list(self):
+        from tests.common.urls import OrderedEntryViewSet
+
+        view = OrderedEntryViewSet()
+        view.request = SimpleNamespace(query_params={})
+        # Un queryset senza join: se la verifica lavorasse su di lui, resterebbe quello verso la cartella.
+        with patch.object(OrderedEntryViewSet, "ordering_map", {"folder": "folder__name"}):
+            queryset = view.filter_queryset(Entry.objects.all())
+        self.assertEqual(str(queryset.query), str(total_order(Entry.objects.all()).query))
+
+    def test_the_names_of_translated_fields_are_those_of_the_active_language(self):
+        # Il finto modeltranslation fa di `title` la colonna `order`.
+        Entry.objects.create(title="a", order=2)
+        Entry.objects.create(title="b", order=1)
+
+        def rewrite(model, name):
+            # Come la funzione vera, lascia i nomi che non sono tradotti.
+            return {"title": "order"}.get(name, name)
+
+        with patch("fmc_django.common.viewsets.rewrite_lookup_key", rewrite):
+            self.assertEqual(self.titles(ordering="title"), ["b", "a"])
+        with patch("fmc_django.common.viewsets.rewrite_lookup_key", None):
+            self.assertEqual(self.titles(ordering="title"), ["a", "b"])
 
 
 @override_settings(**URLS)

@@ -1,14 +1,17 @@
 """Base viewsets of the API, one per audience (B03, D15): management, client and public.
 
 - `ManageViewSet`, `ManageReadViewSet`: staff only, filterable, with a total order.
+- `ordering_map` of these two and of `ClientReadViewSet`: the orderings the client can ask for.
 - `ClientReadViewSet`: read only, always limited to the company of the user.
 - `PublicReadViewSet`: read only, anonymous users included, only the active records.
 - `ReorderMixin`: the `reorder` action of a model with an `order` field.
 """
 
 from django.conf import settings
-from django.core.exceptions import ImproperlyConfigured
+from django.core.exceptions import FieldError, ImproperlyConfigured
 from django.db import transaction
+from django.db.models import F
+from django.db.models.expressions import OrderBy
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 from rest_framework.decorators import action
@@ -23,9 +26,10 @@ from fmc_django.system.log import log_event
 
 # Facoltativo: i siti senza contenuti tradotti non hanno modeltranslation.
 try:
+    from modeltranslation.manager import rewrite_lookup_key
     from modeltranslation.translator import NotRegistered, translator
 except ImportError:
-    translator = None
+    rewrite_lookup_key = translator = None
 
 PK_NAMES = ("pk", "-pk", "id", "-id")
 
@@ -64,21 +68,79 @@ def total_order(queryset):
     return queryset.order_by(*order)
 
 
+def _asked_order(model, item, reverse):
+    """One entry of `ordering_map` as an OrderBy with the empty values last; `reverse` flips its direction."""
+    descending = False
+    if isinstance(item, str):
+        item, descending = item.removeprefix("-"), item.startswith("-")
+        # modeltranslation riscrive le stringhe di order_by ma non le espressioni: la lingua si risolve qui.
+        if rewrite_lookup_key is not None:
+            item = rewrite_lookup_key(model, item)
+        item = F(item)
+    elif isinstance(item, OrderBy):
+        item, descending = item.expression, item.descending
+    # nulls_last in tutti e due i versi: senza, SQLite e PostgreSQL mettono i NULL in punti opposti.
+    return OrderBy(item, descending=descending != reverse, nulls_last=True)
+
+
 class FilterByMapMixin(FilterMapMixin):
     """
     The declarative filters of `filter_map` (query param -> ORM lookup, a tuple is an OR) from
     FilterMapMixin: a value that does not convert answers 400 on the param, a wrong lookup raises
     ImproperlyConfigured. The result has a total ordering: without it two rows with the same value can
     swap between two pages (D19).
+
+    `ordering_map` declares what `?ordering=` accepts: name -> a field name (or path, or annotation of the
+    queryset), an expression, or a list of them, e.g. `{"name": ["name"], "status": [Case(...)]}`.
+    `?ordering=name` follows them, `?ordering=-name` reverses every one; `pk` ascending closes the order and
+    the empty values (NULL) are last in both directions. Any other value answers 400 on `ordering`, also
+    on a view without the map. Without the parameter the order is the one of the queryset (`total_order`).
+    Write a translated field as a string: inside an expression it is not moved to the active language.
+    A path towards a to-many relation repeats the rows and breaks the pagination: use an annotation there.
+    Every entry is resolved at EVERY request, as in `filter_map`: a wrong name or an empty list raises
+    ImproperlyConfigured, also when nobody asks for that ordering.
     """
 
+    ordering_map: dict = {}
+
     def filter_queryset(self, queryset):
-        return total_order(super().filter_queryset(queryset))
+        queryset = super().filter_queryset(queryset)
+        entries = self._ordering_entries(queryset)
+        ordering = self.request.query_params.get("ordering")
+        if not ordering:
+            return total_order(queryset)
+        name = ordering.removeprefix("-")
+        if name not in entries:
+            message = _("This list cannot be ordered by this value.")
+            raise ValidationError({"ordering": [ErrorDetail(str(message), code="invalid_ordering")]})
+        reverse = ordering.startswith("-")
+        return queryset.order_by(*(_asked_order(queryset.model, item, reverse) for item in entries[name]), "pk")
+
+    def _ordering_entries(self, queryset):
+        """`ordering_map` with every value as a list, each entry resolved against the queryset."""
+        entries = {}
+        for name, declared in self.ordering_map.items():
+            items = declared if isinstance(declared, list | tuple) else (declared,)
+            where = f"{type(self).__name__}.ordering_map[{name!r}]"
+            if not items:
+                raise ImproperlyConfigured(f"{where} has no expression")
+            # Risolvere un percorso aggiunge i join alla query: si prova su una copia, non su quella dell'elenco.
+            query = queryset.query.chain()
+            try:
+                orders = [_asked_order(queryset.model, item, False) for item in items]
+                # order_by rifiuta da sé un aggregato non annotato; nessuna delle due prove interroga il database.
+                queryset.order_by(*orders)
+                for order in orders:
+                    order.resolve_expression(query)
+            except (FieldError, TypeError, ValueError) as exc:
+                raise ImproperlyConfigured(f"{where} on {queryset.model._meta.label}: {exc}") from None
+            entries[name] = items
+        return entries
 
 
 class ManageViewSet(FilterByMapMixin, ModelViewSet):
     """
-    Management (admin) base: full CRUD for staff only, filterable. The lists are paginated with the
+    Management (admin) base: full CRUD for staff only, filterable and orderable. The lists are paginated with the
     `DEFAULT_PAGINATION_CLASS` of the project (REST_FRAMEWORK), not with a class of the package: without
     one the list is not paginated. A viewset sets `pagination_class` only for an exception.
     """

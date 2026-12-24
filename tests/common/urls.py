@@ -1,9 +1,11 @@
 """Views of the base viewsets on the test models (Entry, Folder): the URLs of the viewset and pagination tests."""
 
 from django.db import transaction
+from django.db.models import Case, Count, F, Value, When
 from rest_framework import serializers
 from rest_framework.routers import SimpleRouter
 
+from fmc_django.common.pagination import CustomPagination
 from fmc_django.common.viewsets import (
     ClientReadViewSet,
     ManageReadViewSet,
@@ -37,6 +39,24 @@ class ManageEntryViewSet(ReorderMixin, ManageViewSet):
             serializer.save()
 
 
+class OrderedEntryViewSet(ManageViewSet):
+    """Entries that the client can order: names, lists, an annotation and expressions."""
+
+    queryset = Entry.objects.annotate(neighbours=Count("folder__entries"))
+    serializer_class = EntrySerializer
+    pagination_class = CustomPagination
+    filter_map = {"title": "title__icontains"}
+    ordering_map = {
+        "title": ["title"],
+        "order": "order",
+        "folder": ["folder__name"],
+        "neighbours": ["neighbours"],
+        "state": [Case(When(title="open", then=Value(1)), When(title="done", then=Value(3)), default=Value(2))],
+        "active_title": ["is_active", "-title"],
+        "folder_expression": [F("folder__name").desc(nulls_first=True)],
+    }
+
+
 class GroupedEntryViewSet(ReorderMixin, ManageViewSet):
     """Staff only, reorder of the entries of one folder."""
 
@@ -66,6 +86,7 @@ class ClientEntryViewSet(ClientReadViewSet):
     serializer_class = EntrySerializer
     company_lookup = "folder_id"
     filter_map = {"title": "title__icontains"}
+    ordering_map = {"title": "title"}
 
 
 class NoLookupClientEntryViewSet(ClientReadViewSet):
@@ -91,6 +112,7 @@ class PublicUnfiledEntryViewSet(PublicReadViewSet):
 
 router = SimpleRouter()
 router.register("manage", ManageEntryViewSet, basename="manage-entry")
+router.register("ordered", OrderedEntryViewSet, basename="ordered-entry")
 router.register("grouped", GroupedEntryViewSet, basename="grouped-entry")
 router.register("nocode", NoCodeEntryViewSet, basename="nocode-entry")
 router.register("manage-read", ManageReadEntryViewSet, basename="manage-read-entry")

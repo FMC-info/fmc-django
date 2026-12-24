@@ -252,11 +252,22 @@ class LogApiWildcardTests(TestCase):
         self.assertEqual(self.ids(code="ACC_D05I"), self.pks(underscore))  # senza jolly è esatto
         self.assertEqual(self.ids(code="ACC_D05"), [])
 
-    def test_without_wildcards_the_code_is_exact_and_case_sensitive_as_before(self):
+    def test_without_wildcards_the_code_is_exact_and_ignores_the_case(self):
         self.assertEqual(self.ids(code="ACCUS01I"), self.pks(self.acc_us01))
-        self.assertEqual(self.ids(code="accus01i"), [])
+        self.assertEqual(self.ids(code="accus01i"), self.pks(self.acc_us01))
+        self.assertEqual(self.ids(code="AccUs01i"), self.pks(self.acc_us01))
         self.assertEqual(self.ids(code="ACCUS01"), [])
         self.assertEqual(self.ids(code="ACCUS01I "), [])
+
+    def test_an_unknown_severity_answers_400(self):
+        for param in ("severity", "type"):
+            self.assertEqual(self.ids(**{param: "W"}), self.pks(self.acc_us90))
+            for value in ("X", "w", "*", "Warning"):
+                with self.subTest(param=param, value=value):
+                    response = self.get(**{param: value})
+                    self.assertEqual(response.status_code, 400, response.content)
+                    self.assertEqual(list(response.json()), [param])
+        self.assertEqual(len(self.ids(severity="")), 5)
 
     def test_the_wildcards_work_with_the_other_filters(self):
         self.assertEqual(self.ids(code="*US*", type="W"), self.pks(self.acc_us90))
@@ -272,15 +283,31 @@ class LogApiWildcardTests(TestCase):
             ("service", "A*"),
             ("domain", "A*"),
             ("object_code", "U%"),
-            ("severity", "*"),
             ("object_id", "*"),
         ):
             with self.subTest(param=param):
                 self.assertEqual(self.ids(**{param: value}), [])
 
-    def test_the_search_is_plain_text(self):
-        self.assertEqual(self.ids(search="ACC*"), [])
+    def test_the_search_takes_the_wildcards_on_the_code(self):
+        self.assertEqual(self.ids(search="REGCL0*"), self.pks(self.reg_cl01, self.reg_cl02))
+        self.assertEqual(self.ids(search="regcl0*"), self.pks(self.reg_cl01, self.reg_cl02))
+        self.assertEqual(self.ids(search="*90W"), self.pks(self.acc_us90))
+        self.assertEqual(self.ids(search="REGCL0%I"), self.pks(self.reg_cl01, self.reg_cl02))
+        # Come nel filtro `code`: con un jolly il pattern copre tutto il codice.
+        self.assertEqual(self.ids(search="CL0*"), [])
+
+    def test_the_search_without_wildcards_is_a_part_of_the_text(self):
         self.assertEqual(self.ids(search="ACCFT"), self.pks(self.acc_ft01))
+        self.assertEqual(self.ids(search="cl02"), self.pks(self.reg_cl02))
+
+    def test_in_the_other_fields_of_the_search_the_wildcards_are_plain_text(self):
+        starred = make_log(summary="Rate 50% and *bold*")
+        named = make_log(created_by_name="star*name", entity="tests.Fol%der")
+        self.assertEqual(self.ids(search="50%"), self.pks(starred))
+        self.assertEqual(self.ids(search="*bold*"), self.pks(starred))
+        self.assertEqual(self.ids(search="star*na"), self.pks(named))
+        self.assertEqual(self.ids(search="Fol%de"), self.pks(named))
+        self.assertEqual(self.ids(search="Rate*bold"), [])
 
     def test_odd_characters_in_the_pattern_do_not_break_the_query(self):
         for value in ("O'*", 'a"*', "a\\*", "*\\", "😀*", "é*", "; DROP TABLE x;--*", "A" * 5000 + "*"):

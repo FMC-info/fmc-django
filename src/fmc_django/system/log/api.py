@@ -29,6 +29,7 @@ from rest_framework.exceptions import ErrorDetail, ValidationError
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 
+from fmc_django.common.filters import apply_filter_map
 from fmc_django.common.lookups import has_wildcards
 from fmc_django.common.views import ReadOnlyModelViewSet
 
@@ -250,7 +251,8 @@ class LogViewSet(ReadOnlyModelViewSet):
     """
     Filters: domain, object_code, severity, code, entity, object_id, action, created_by (user id, or
     `none` for the rows without a user), date_from and date_to, search (text in summary, code, table
-    and author name). The old names service, subsystem and type still work, for one version.
+    and author name). The old names service, subsystem and type still work, for one version. A severity
+    that does not exist answers 400, on `severity` and on `type`.
 
     date_from and date_to take a day (YYYY-MM-DD) or an ISO date and time (YYYY-MM-DDTHH:MM, with
     optional seconds, microseconds and offset); without an offset it is the time zone of the site. Both
@@ -261,12 +263,14 @@ class LogViewSet(ReadOnlyModelViewSet):
     The code accepts wildcards: `*` is any sequence of characters (also empty), `%` exactly one
     character, `_` an underscore. The pattern covers the whole code and does not tell upper from
     lower case: `ACC*01I` finds ACCCL01I and ACCFT01I, `ACCCL0%I` finds ACCCL01I. A code without
-    `*` or `%` is compared as it is. `*01I` is also how the reserved codes are written by
-    `manage.py log_codes`, for every domain and object at once. The search is plain text, without wildcards.
+    `*` or `%` is compared whole, ignoring the case too. `*01I` is also how the reserved codes are
+    written by `manage.py log_codes`, for every domain and object at once. `search` with a wildcard
+    matches the code with the same pattern; in the other fields `*` and `%` are plain text.
 
     `choices/` gives {domains, objects, severities, entities, users} for the filters, each a list of
     {value, label} sorted by label: the vocabulary plus the values found in the rows (also the old ones),
-    and the users with at least one row. A subclass changes one list with its `get_..._choices()`.
+    except the severities, the vocabulary alone as the filter refuses any other, and the users with at
+    least one row. A subclass changes one list with its `get_..._choices()`.
     """
 
     serializer_class = LogSerializer
@@ -281,9 +285,14 @@ class LogViewSet(ReadOnlyModelViewSet):
             if not value:
                 continue
             _no_null_characters(param, value)
-            if param == "code" and has_wildcards(value):
-                # Con i jolly il confronto è un LIKE; senza resta uguale a prima e usa l'indice.
+            if field == "severity":
+                # D41: a severity outside the choices is a 400, not an empty list.
+                queryset = apply_filter_map(queryset, params, {param: field})
+            elif field == "code" and has_wildcards(value):
                 queryset = queryset.filter(code__ilike=value)
+            elif field == "code":
+                # D47: codes are saved in capitals, so capitals ignore the case and still use the index.
+                queryset = queryset.filter(code=value.upper())
             else:
                 queryset = queryset.filter(**{field: value})
         author = params.get("created_by")
@@ -296,11 +305,14 @@ class LogViewSet(ReadOnlyModelViewSet):
             queryset = queryset.filter(**self._period_start(params["date_from"]))
         if params.get("date_to"):
             queryset = queryset.filter(**self._period_end(params["date_to"]))
-        if params.get("search"):
-            _no_null_characters("search", params["search"])
+        search = params.get("search")
+        if search:
+            _no_null_characters("search", search)
             condition = Q()
             for field in SEARCH_FIELDS:
-                condition |= Q(**{f"{field}__icontains": params["search"]})
+                # Wildcards only on the code: in a free text `%` and `*` are characters to find.
+                lookup = "ilike" if field == "code" and has_wildcards(search) else "icontains"
+                condition |= Q(**{f"{field}__{lookup}": search})
             queryset = queryset.filter(condition)
         return queryset
 
@@ -328,9 +340,8 @@ class LogViewSet(ReadOnlyModelViewSet):
         return self._options({value: object_label(value) for value in values})
 
     def get_severity_choices(self) -> list[dict]:
-        labels = dict(Severity.choices)
-        values = set(labels) | self._values_in_the_rows("severity")
-        return self._options({value: str(labels.get(value, value)) for value in values})
+        # Not the values of the rows: the filter answers 400 to a severity outside the vocabulary.
+        return self._options({value: str(label) for value, label in Severity.choices})
 
     def get_entity_choices(self) -> list[dict]:
         absent = {label for label in PACKAGE_OBJECTS if model_of(label) is None}

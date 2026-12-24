@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.1 (2026-12-24)
+- Ordinamento scelto dal client: `ordering_map` in `ManageViewSet`, `ManageReadViewSet` e `ClientReadViewSet` dice cosa accetta `?ordering=` (`name` crescente, `-name` decrescente; campi, annotazioni ed espressioni), sempre con `pk` in coda (D19) e i NULL in fondo in tutti e due i versi. Un valore non dichiarato risponde 400 su `ordering` (codice `invalid_ordering`). Senza il parametro l'ordine non cambia. Le voci si controllano a ogni richiesta: un'annotazione citata nella mappa deve stare nel `queryset` di ogni richiesta, dettaglio compreso.
+- **Da cambiare nei progetti**: su queste basi `ordering` non è più ignorato. Una vista senza `ordering_map` che lo riceve risponde 400, anche quando lo gestiva da sé nel proprio `filter_queryset` (per esempio un viewset su `UserManageViewSetBase` con `?ordering=username`): al posto di quel codice dichiara `ordering_map = {"username": "username"}`. Risponde 400 anche una vista che ordina con `OrderingFilter` di DRF (in `filter_backends` o in `DEFAULT_FILTER_BACKENDS`): il filtro va tolto e sostituito da `ordering_map`. Togliendolo si perde anche l'ordine di default dell'attributo `ordering` della vista, che il filtro applicava: va spostato nell'`order_by` del `queryset`.
+- API dei log: una `severity` (o `type`) sconosciuta risponde 400 invece di un elenco vuoto (D41), e `code` senza jolly non distingue più le maiuscole (D47). Un progetto che lo correggeva nella sua sottoclasse di `LogViewSet` può togliere quel codice.
+- API dei log: `logs/choices/` offre solo le severità del vocabolario, non più anche quelle di altro valore trovate nelle righe, che il filtro ora rifiuta.
+- API dei log: `search` accetta i jolly sul codice (`search=REGCL0*`); negli altri campi `*` e `%` restano testo.
+- Traduzione italiana: la severità «Information» si legge «Info» (prima «Informazione»). Il testo salvato e le scelte del modello non cambiano.
+- Nessuna migrazione.
+
 ## 0.8.0 (2026-12-23)
 Codice del log `APP OG NN S`, righe leggibili (nome del record, autore, motivo di un rifiuto), telefono senza spazi, autore e date nell'API. **Un progetto che la adotta cambia il suo codice**: i passi in ordine sono nel `README.md`, «Passare alla 0.8.0». Le righe del log già scritte non si convertono: si leggono e si filtrano come prima.
 
