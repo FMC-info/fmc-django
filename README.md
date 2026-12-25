@@ -7,7 +7,7 @@ Codice comune dei progetti Django di FMC-info (regole K03-K09 di fmc-standards).
 Dalla release, a versione fissata (K04), in `requirements.txt`:
 
 ```
-fmc-django[exports,images] @ https://github.com/FMC-info/fmc-django/releases/download/v0.8.1/fmc_django-0.8.1-py3-none-any.whl
+fmc-django[exports,images] @ https://github.com/FMC-info/fmc-django/releases/download/v0.8.2/fmc_django-0.8.2-py3-none-any.whl
 ```
 
 Gli extra sono facoltativi: `exports` (openpyxl e reportlab) per gli elenchi in xlsx e PDF, `images` (pillow) per `AspectRatioValidator`. Senza extra: `fmc-django @ <stesso indirizzo>`.
