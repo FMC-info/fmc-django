@@ -427,9 +427,9 @@ class CleanupTests(TestCase):
         self.assertFalse(Log.objects.filter(domain="SYS").exists())
         self.assertEqual(Log.objects.count(), 3)
 
-    def test_system_rows_kept_forever_with_zero_or_none(self):
+    def test_system_rows_kept_forever_with_zero_none_or_a_negative_value(self):
         old = self.make("SYS", "I", 20000)
-        for value in (0, None):
+        for value in (0, None, -1):
             with self.subTest(value=value), override_settings(FMC_LOG_SYSTEM_RETENTION_DAYS=value):
                 self.assertIn("system=0", self.run_command())
                 self.assertTrue(Log.objects.filter(pk=old).exists())

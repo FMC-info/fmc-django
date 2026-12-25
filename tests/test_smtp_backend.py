@@ -2,7 +2,8 @@
 
 import socketserver
 import threading
-from smtplib import SMTPRecipientsRefused
+from smtplib import SMTP, SMTP_SSL, SMTPRecipientsRefused
+from unittest import mock
 
 from django.core.mail import EmailMessage, get_connection
 from django.test import TestCase, override_settings
@@ -39,6 +40,7 @@ class Session(socketserver.StreamRequestHandler):
                 for body in self.rfile:
                     if body == b".\r\n":
                         break
+                self.server.delivered += 1
                 self.reply("250 queued")
             elif command == "QUIT":
                 self.reply("221 bye")
@@ -51,7 +53,7 @@ class FakeServerTestCase(TestCase):
     def setUp(self):
         self.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Session)
         self.server.daemon_threads = True
-        self.server.refused, self.server.accepted = set(), []
+        self.server.refused, self.server.accepted, self.server.delivered = set(), [], 0
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
@@ -86,6 +88,21 @@ class RefusedRecipientTests(FakeServerTestCase):
             self.send("gone@example.it", to=(RECIPIENT, "gone@example.it"))
         self.assertEqual(list(failure.exception.recipients), ["gone@example.it"])
         self.assertEqual(self.server.accepted, [RECIPIENT, SENDER])
+
+    def test_the_error_of_a_partial_refusal_comes_after_the_delivery_and_names_who_is_missing(self):
+        with self.assertRaises(SMTPRecipientsRefused) as failure:
+            self.send("gone@example.it", to=(RECIPIENT, "gone@example.it"))
+        # The others already have the email: `recipients` is what a caller sends again to.
+        self.assertEqual(self.server.delivered, 1)
+        self.assertEqual(failure.exception.recipients, {"gone@example.it": (550, b"unknown")})
+
+    def test_the_ssl_connection_raises_for_a_refused_recipient_too(self):
+        connection_class = SMTPBackend(use_ssl=True, use_tls=False).connection_class
+        self.assertTrue(issubclass(connection_class, SMTP_SSL))
+        refused = {RECIPIENT: (550, b"unknown")}
+        # No host: nothing connects; only what `sendmail` of smtplib returns is faked.
+        with mock.patch.object(SMTP, "sendmail", return_value=refused), self.assertRaises(SMTPRecipientsRefused):
+            connection_class(local_hostname="localhost").sendmail(SENDER, [RECIPIENT, SENDER], b"")
 
     def test_a_refused_copy_does_not_fail_a_delivered_email(self):
         # An error here would send the email again to who already has it.

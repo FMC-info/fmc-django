@@ -73,7 +73,7 @@ class FileTypeValidator:
     among `pdf`, `png`, `jpeg` and `webp`. The first bytes of the content say what the file is; the
     extension of its name, and the type declared by who sends it when there is one, must say the same:
     the web server answers by extension. It does not read the rest of the file, so it does not say that
-    the file is whole or harmless.
+    the file is whole or harmless. A file already saved in the storage is not checked again.
     """
 
     def __init__(self, allowed):
@@ -88,6 +88,9 @@ class FileTypeValidator:
         return [extension for kind in self.allowed for extension in _FILE_TYPES[kind].extensions]
 
     def __call__(self, file):
+        # D59: a saved file is not opened: a missing or older one would make its record impossible to save.
+        if getattr(file, "_committed", False):
+            return
         file.seek(0)
         head = file.read(16)
         file.seek(0)

@@ -289,6 +289,17 @@ class ThrottleTests(TestCase):
         calls = (self.client.get, self.client.put, self.client.delete, self.client.patch)
         self.assertEqual([call("/api/auth/login/").status_code for call in calls], [405, 405, 405, 429])
 
+    def test_options_is_counted_and_never_gives_a_slot_back(self):
+        self.login_rates(user="2/hour")
+
+        def options(ip):
+            data = {LOGIN: "a@example.it"}
+            return self.client.options("/api/auth/login/", data, format="json", REMOTE_ADDR=ip).status_code
+
+        self.assertEqual(self.wrong(ip="10.0.3.1"), 400)
+        self.assertEqual([options("10.0.3.2"), options("10.0.3.2")], [200, 429])
+        self.assertEqual(self.wrong(ip="10.0.3.3"), 429)
+
     def test_a_refusal_for_the_name_keeps_the_slot_of_the_address(self):
         self.login_rates(ip="2/hour", user="1/hour")
         self.assertEqual(self.wrong(ip="10.0.2.1"), 400)

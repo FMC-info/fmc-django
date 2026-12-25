@@ -131,7 +131,8 @@ def _jsonify(value):
     if isinstance(value, datetime) and timezone.is_aware(value):
         # D07: read from the database a value is in UTC, assigned by a form it may not be.
         try:
-            value = timezone.localtime(value)
+            # TIME_ZONE, not the time zone a request may have activated: every row has the same one.
+            value = timezone.localtime(value, timezone.get_default_timezone())
         except (OverflowError, ValueError):
             pass  # L28: at the ends of the calendar there is no local time, the row is written anyway.
     if hasattr(value, "isoformat"):

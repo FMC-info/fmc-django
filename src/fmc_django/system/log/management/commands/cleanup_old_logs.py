@@ -3,7 +3,7 @@
 - I: FMC_LOG_RETENTION_DAYS (default 365);
 - W, E, S, F: FMC_LOG_ERROR_RETENTION_DAYS (default 730);
 - rows of FMC_LOG_SYSTEM_DOMAIN (default SYS), of any severity: FMC_LOG_SYSTEM_RETENTION_DAYS
-  (default 1825, five years; 0 or None keeps them forever).
+  (default 1825, five years; 0, None or a negative value keeps them forever).
 
 With FMC_LOG_CLEANUP_CODE set, one summary row with the counts (action bulk); the count of the system
 rows is in it only when some were deleted. A wrong code stops the command before anything is deleted,
@@ -50,7 +50,7 @@ class Command(BaseCommand):
         error_limit = now - timedelta(days=fmc_setting("FMC_LOG_ERROR_RETENTION_DAYS"))
         system_days = fmc_setting("FMC_LOG_SYSTEM_RETENTION_DAYS")
         system_rows = Log.objects.none()
-        if system_days:  # 0 and None mean never, not "older than now".
+        if system_days and system_days > 0:  # 0, None and a negative value mean never, not "older than now".
             system_rows = Log.objects.filter(domain=system_domain, created_at__lt=now - timedelta(days=system_days))
         groups = {
             "info": rows.filter(severity=Severity.INFO, created_at__lt=info_limit),

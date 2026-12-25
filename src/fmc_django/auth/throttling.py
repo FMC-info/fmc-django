@@ -88,10 +88,11 @@ class LoginUserThrottle(_GiveBackMixin, _LoginThrottle):
 
 
 class FailedLoginsOnlyMixin:
-    """The view counts in the two login limits only the failed attempts: an answer of 400 or more.
+    """The view counts in the two login limits every request but a successful login.
 
-    Below 400 the password was right (204, or 200 with the second factor to ask) and the slot goes back;
-    a refused password, an invalid body, a method not allowed and a 429 stay counted (L12).
+    Only a POST answered below 400 had the right password (204, or 200 with the second factor to ask) and
+    gives its slot back; a refused password, an invalid body, a method not allowed, an OPTIONS and a 429
+    stay counted (L12).
     """
 
     def get_throttles(self):
@@ -102,7 +103,8 @@ class FailedLoginsOnlyMixin:
 
     def finalize_response(self, request, response, *args, **kwargs):
         response = super().finalize_response(request, response, *args, **kwargs)
-        if response.status_code < status.HTTP_400_BAD_REQUEST:
+        # D22: an anonymous OPTIONS answers 200 without any password, also with the name of another in the body.
+        if request.method == "POST" and response.status_code < status.HTTP_400_BAD_REQUEST:
             for throttle in getattr(self, "_fmc_throttles", ()):
                 if isinstance(throttle, LoginIpThrottle | LoginUserThrottle):
                     throttle.give_back()

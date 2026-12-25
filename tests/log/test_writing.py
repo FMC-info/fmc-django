@@ -9,6 +9,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ImproperlyConfigured
 from django.test import TestCase, override_settings
+from django.utils import timezone
 
 from fmc_django.system.log import (
     LogCode,
@@ -412,6 +413,12 @@ class LocalDatetimeTests(TestCase):
         old = datetime.datetime(2026, 7, 1, 8, 30, tzinfo=datetime.UTC)
         new = datetime.datetime(2026, 7, 1, 14, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=3)))
         self.assertEqual(self.changed(old, new), ("2026-07-01T10:30:00+02:00", "2026-07-01T13:00:00+02:00"))
+
+    def test_the_time_zone_of_the_site_wins_over_the_active_one(self):
+        old = datetime.datetime(2026, 7, 1, 8, 30, tzinfo=datetime.UTC)
+        new = datetime.datetime(2026, 7, 2, 8, 30, tzinfo=datetime.UTC)
+        with timezone.override("America/New_York"):
+            self.assertEqual(self.changed(old, new), ("2026-07-01T10:30:00+02:00", "2026-07-02T10:30:00+02:00"))
 
     def test_a_saved_record_and_a_new_value_have_the_same_offset(self):
         parcel = Parcel.objects.create(moment=datetime.datetime(2026, 1, 10, 23, 30, tzinfo=datetime.UTC))

@@ -4,6 +4,9 @@ Django raises only when every address is refused: an email accepted for the copy
 for the real recipient would count as sent. It is the default of the application mailbox
 (FMC_APP_EMAIL_BACKEND); for the system mailbox a project sets
 EMAIL_BACKEND = "fmc_django.system.settings.backends.SMTPBackend".
+
+With a partial refusal the exception comes after the delivery to the others, who already have the email: do
+not send it to all again, `exc.recipients` ({address: (code, reply)}) says who is missing.
 """
 
 from smtplib import SMTP, SMTP_SSL, SMTPRecipientsRefused

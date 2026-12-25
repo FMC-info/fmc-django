@@ -197,6 +197,14 @@ class FileTypeValidatorTests(SimpleTestCase):
             validator(document.attachment)
         self.assertEqual(raised.exception.code, "file_type_mismatch")
 
+    def test_a_file_already_saved_is_not_opened(self):
+        storage = Document._meta.get_field("attachment").storage
+        with patch.object(storage, "open") as opened:
+            # Missing from the storage, and of a type saved before the validator.
+            for name in ("docs/missing.pdf", "docs/old.docx"):
+                FileTypeValidator(["pdf"])(Document(attachment=name).attachment)
+        opened.assert_not_called()
+
     def test_the_messages_are_translated(self):
         validator = FileTypeValidator(["pdf", "jpeg"])
         with translation.override("it"):
