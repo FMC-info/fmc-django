@@ -2,10 +2,12 @@
 
 - I: FMC_LOG_RETENTION_DAYS (default 365);
 - W, E, S, F: FMC_LOG_ERROR_RETENTION_DAYS (default 730);
-- rows of FMC_LOG_SYSTEM_DOMAIN (default SYS): never.
+- rows of FMC_LOG_SYSTEM_DOMAIN (default SYS), of any severity: FMC_LOG_SYSTEM_RETENTION_DAYS
+  (default 1825, five years; 0 or None keeps them forever).
 
-With FMC_LOG_CLEANUP_CODE set, one summary row with the counts (action bulk). A wrong code stops the
-command before anything is deleted, also with --dry-run.
+With FMC_LOG_CLEANUP_CODE set, one summary row with the counts (action bulk); the count of the system
+rows is in it only when some were deleted. A wrong code stops the command before anything is deleted,
+also with --dry-run.
 Usage: python manage.py cleanup_old_logs [--dry-run]
 """
 
@@ -23,10 +25,14 @@ from fmc_django.system.log.writing import log_event
 
 # Frase della riga di riepilogo: i conteggi sono i params.
 MESSAGE = _("Old log rows deleted: %(info)s information, %(warnings_and_errors)s warnings and errors")
+# L24: a second sentence, not a changed one: the rows already written keep their translation.
+SYSTEM_MESSAGE = _(
+    "Old log rows deleted: %(info)s information, %(warnings_and_errors)s warnings and errors, %(system)s system rows"
+)
 
 
 class Command(BaseCommand):
-    help = "Delete log rows older than their retention. System rows are never deleted."
+    help = "Delete log rows older than their retention, system rows included."
 
     def add_arguments(self, parser):
         parser.add_argument("--dry-run", action="store_true", help="Count the rows without deleting them.")
@@ -38,12 +44,18 @@ class Command(BaseCommand):
         except ValueError as error:
             raise CommandError(str(error)) from error
         now = timezone.now()
-        rows = Log.objects.exclude(domain=fmc_setting("FMC_LOG_SYSTEM_DOMAIN"))
+        system_domain = fmc_setting("FMC_LOG_SYSTEM_DOMAIN")
+        rows = Log.objects.exclude(domain=system_domain)
         info_limit = now - timedelta(days=fmc_setting("FMC_LOG_RETENTION_DAYS"))
         error_limit = now - timedelta(days=fmc_setting("FMC_LOG_ERROR_RETENTION_DAYS"))
+        system_days = fmc_setting("FMC_LOG_SYSTEM_RETENTION_DAYS")
+        system_rows = Log.objects.none()
+        if system_days:  # 0 and None mean never, not "older than now".
+            system_rows = Log.objects.filter(domain=system_domain, created_at__lt=now - timedelta(days=system_days))
         groups = {
             "info": rows.filter(severity=Severity.INFO, created_at__lt=info_limit),
             "warnings_and_errors": rows.exclude(severity=Severity.INFO).filter(created_at__lt=error_limit),
+            "system": system_rows,
         }
         if options["dry_run"]:
             counts = {name: queryset.count() for name, queryset in groups.items()}
@@ -52,6 +64,10 @@ class Command(BaseCommand):
         counts = {name: queryset.delete()[0] for name, queryset in groups.items()}
         self.stdout.write(self.style.SUCCESS(f"cleanup_old_logs deleted: {self._text(counts)}"))
         if code:
+            if counts["system"]:
+                code = code._replace(message=SYSTEM_MESSAGE)
+            else:
+                del counts["system"]
             with log_context(command="cleanup_old_logs"):
                 log_event(
                     code,

@@ -23,7 +23,9 @@ DEFAULTS = {
     # Conservazione (L21): giorni per le righe I e per quelle W, E, S, F; il progetto li passa dal .env.
     "FMC_LOG_RETENTION_DAYS": 365,
     "FMC_LOG_ERROR_RETENTION_DAYS": 730,
-    # Dominio di sistema: le sue righe non si cancellano mai.
+    # L21: days for every row of the system domain, whatever its severity; 0 or None keeps them forever.
+    "FMC_LOG_SYSTEM_RETENTION_DAYS": 1825,
+    # Dominio di sistema: le sue righe hanno la durata qui sopra, non le altre due.
     "FMC_LOG_SYSTEM_DOMAIN": "SYS",
     # Codice (es. "SYSLG10I") della riga di riepilogo di cleanup_old_logs; None: nessuna riga.
     "FMC_LOG_CLEANUP_CODE": None,

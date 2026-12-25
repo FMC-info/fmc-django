@@ -161,6 +161,14 @@ msgstr ""
 "Righe del log scadute eliminate: %(info)s informazioni, "
 "%(warnings_and_errors)s avvisi ed errori"
 
+#, python-format
+msgid ""
+"Old log rows deleted: %(info)s information, %(warnings_and_errors)s warnings "
+"and errors, %(system)s system rows"
+msgstr ""
+"Righe del log scadute eliminate: %(info)s informazioni, "
+"%(warnings_and_errors)s avvisi ed errori, %(system)s righe di sistema"
+
 # Testi di fmc_django.common (durate e filtri): le app di common non hanno un catalogo proprio,
 # nei progetti questo è quello che si carica sempre.
 msgid "Enter a duration as HH:MM, for example 02:30."

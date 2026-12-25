@@ -1,5 +1,6 @@
 """Readable sentence of a log row, composed when it is read (messages.py, api.py)."""
 
+from datetime import timedelta
 from io import StringIO
 from types import SimpleNamespace
 
@@ -10,7 +11,7 @@ from django.db import connection
 from django.db.models.signals import post_delete, post_save, pre_save
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
-from django.utils import translation
+from django.utils import timezone, translation
 from django.utils.functional import lazy
 from rest_framework.test import APIClient
 
@@ -407,6 +408,20 @@ class CommandSentenceTests(TestCase):
         self.assertEqual(row.detail["params"], {"info": 0, "warnings_and_errors": 0})
         self.assertEqual(sentence(row, "it"), "Righe del log scadute eliminate: 0 informazioni, 0 avvisi ed errori")
         self.assertEqual(sentence(row), "Old log rows deleted: 0 information, 0 warnings and errors")
+
+    @override_settings(FMC_LOG_CLEANUP_CODE="SYSLG10I")
+    def test_cleanup_sentence_names_the_system_rows_deleted(self):
+        old = Log.objects.create(
+            domain="SYS", object_code="LG", code="SYSLG10I", severity="I", action="bulk", summary="x"
+        )
+        Log.objects.filter(pk=old.pk).update(created_at=timezone.now() - timedelta(days=2190))
+        call_command("cleanup_old_logs", stdout=StringIO())
+        row = Log.objects.get(code="SYSLG10I")
+        self.assertEqual(
+            sentence(row, "it"),
+            "Righe del log scadute eliminate: 0 informazioni, 0 avvisi ed errori, 1 righe di sistema",
+        )
+        self.assertEqual(sentence(row), "Old log rows deleted: 0 information, 0 warnings and errors, 1 system rows")
 
     @override_settings(FMC_SETTINGS_ROTATE_CODE="SYSIS11I", SETTINGS_ENCRYPTION_KEY=Fernet.generate_key().decode())
     def test_rotation_summary_row_has_a_sentence(self):
