@@ -31,6 +31,7 @@ from .serializers import (
     reset_password_serializer_class,
 )
 from .throttling import (
+    FailedLoginsOnlyMixin,
     LoginIpThrottle,
     LoginUserThrottle,
     PasswordChangeThrottle,
@@ -102,7 +103,7 @@ class LoginConfigView(APIView):
         return Response({"login_field": login_field()})
 
 
-class LoginView(SequentialThrottlesMixin, APIView):
+class LoginView(FailedLoginsOnlyMixin, SequentialThrottlesMixin, APIView):
     """
     POST login field (email or username, from the base of the user) + password: create the Django
     session (HttpOnly cookie), answering 204.
@@ -113,6 +114,7 @@ class LoginView(SequentialThrottlesMixin, APIView):
     authentication_classes = [CsrfEnforcedSessionAuthentication]
     permission_classes = [AllowAny]
     # Due limiti (D22): per IP e per nome inviato (email o nome utente), contro brute-force e botnet.
+    # Contano solo gli accessi falliti (FailedLoginsOnlyMixin): chi entra restituisce il posto.
     throttle_classes = [LoginIpThrottle, LoginUserThrottle]
 
     def post(self, request):
