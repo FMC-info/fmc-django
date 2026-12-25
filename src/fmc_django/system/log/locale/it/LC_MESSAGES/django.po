@@ -161,8 +161,23 @@ msgstr ""
 "Righe del log scadute eliminate: %(info)s informazioni, "
 "%(warnings_and_errors)s avvisi ed errori"
 
+#, python-format
+msgid ""
+"Old log rows deleted: %(info)s information, %(warnings_and_errors)s warnings "
+"and errors, %(system)s system rows"
+msgstr ""
+"Righe del log scadute eliminate: %(info)s informazioni, "
+"%(warnings_and_errors)s avvisi ed errori, %(system)s righe di sistema"
+
 # Testi di fmc_django.common (durate e filtri): le app di common non hanno un catalogo proprio,
 # nei progetti questo è quello che si carica sempre.
+#, python-format
+msgid "This type of file is not allowed. Allowed types: %(types)s."
+msgstr "Questo tipo di file non è ammesso. Tipi ammessi: %(types)s."
+
+msgid "The content of the file does not match its name or its declared type."
+msgstr "Il contenuto del file non corrisponde al nome o al tipo dichiarato."
+
 msgid "Enter a duration as HH:MM, for example 02:30."
 msgstr "Inserisci una durata nel formato HH:MM, ad esempio 02:30."
 

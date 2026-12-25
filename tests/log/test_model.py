@@ -362,8 +362,9 @@ class CleanupTests(TestCase):
             self.make("TST", "I", 300),
             self.make("TST", "W", 400),
             self.make("TST", "F", 700),
-            self.make("SYS", "I", 3000),
-            self.make("SYS", "E", 3000),
+            # System rows last longer than the others: four years old, still within their five.
+            self.make("SYS", "I", 1460),
+            self.make("SYS", "E", 1460),
         }
         self.deleted = {self.make("TST", "I", 400), *(self.make("TST", s, 800) for s in "WESF")}
 
@@ -406,6 +407,40 @@ class CleanupTests(TestCase):
     def test_no_summary_row_by_default(self):
         self.run_command()
         self.assertEqual(Log.objects.count(), len(self.kept))
+
+    def test_system_rows_older_than_five_years_are_deleted(self):
+        old = {self.make("SYS", severity, 2190) for severity in "IWF"}
+        output = self.run_command()
+        self.assertEqual(set(Log.objects.values_list("pk", flat=True)), self.kept)
+        self.assertTrue(old.isdisjoint(self.kept))
+        self.assertIn("info=1, warnings_and_errors=4, system=3", output)
+
+    def test_dry_run_counts_the_system_rows_without_deleting_them(self):
+        old = self.make("SYS", "I", 2190)
+        output = self.run_command("--dry-run")
+        self.assertIn("system=1", output)
+        self.assertTrue(Log.objects.filter(pk=old).exists())
+
+    @override_settings(FMC_LOG_SYSTEM_RETENTION_DAYS=1000)
+    def test_system_retention_from_the_settings(self):
+        self.run_command()
+        self.assertFalse(Log.objects.filter(domain="SYS").exists())
+        self.assertEqual(Log.objects.count(), 3)
+
+    def test_system_rows_kept_forever_with_zero_none_or_a_negative_value(self):
+        old = self.make("SYS", "I", 20000)
+        for value in (0, None, -1):
+            with self.subTest(value=value), override_settings(FMC_LOG_SYSTEM_RETENTION_DAYS=value):
+                self.assertIn("system=0", self.run_command())
+                self.assertTrue(Log.objects.filter(pk=old).exists())
+
+    @override_settings(FMC_LOG_CLEANUP_CODE="SYSLG10I")
+    def test_summary_row_counts_the_system_rows_only_when_some_were_deleted(self):
+        self.make("SYS", "I", 2190)
+        self.run_command()
+        row = Log.objects.get(code="SYSLG10I")
+        self.assertEqual(row.detail["data"], {"info": 1, "warnings_and_errors": 4, "system": 1})
+        self.assertEqual(row.detail["params"], row.detail["data"])
 
 
 class MigrationTests(TestCase):

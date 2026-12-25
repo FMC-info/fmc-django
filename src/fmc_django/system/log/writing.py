@@ -15,17 +15,20 @@ Personal data (gdpr_sensitive_fields of the model) and secrets become [REDACTED]
 copies: the log says which field changed, never what it contained (L10). Audit fields never enter the
 changes, however they are passed, and an update of those alone writes nothing (L07, L31); the copy of
 a deleted record stays whole (L09). Foreign keys are kept as ids and fields with choices as their
-readable label (L14).
+readable label (L14). Datetimes with a time zone are written in the one of the site, so the old and
+the new value of a change have the same one; naive datetimes stay as they are.
 """
 
 from collections import Counter
 from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import datetime
 
 from django.core.exceptions import ImproperlyConfigured
 from django.db.models import FileField
 from django.db.models.fields.files import FieldFile
 from django.db.models.signals import post_delete, post_save, pre_save
+from django.utils import timezone
 
 from fmc_django.common.settings import fmc_setting
 
@@ -125,6 +128,13 @@ def _jsonify(value):
     if isinstance(value, (bytes, bytearray, memoryview)):
         # Il contenuto binario non entra mai nel log: solo la sua lunghezza.
         return f"<{len(value)} bytes>"
+    if isinstance(value, datetime) and timezone.is_aware(value):
+        # D07: read from the database a value is in UTC, assigned by a form it may not be.
+        try:
+            # TIME_ZONE, not the time zone a request may have activated: every row has the same one.
+            value = timezone.localtime(value, timezone.get_default_timezone())
+        except (OverflowError, ValueError):
+            pass  # L28: at the ends of the calendar there is no local time, the row is written anyway.
     if hasattr(value, "isoformat"):
         return value.isoformat()
     return str(value)

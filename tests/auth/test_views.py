@@ -8,10 +8,11 @@ sono in `test_login_field.py`. I flussi completi (email, log, righe bloccate) li
 
 from unittest import mock
 
+from cryptography.fernet import Fernet
 from django.contrib.auth import get_user_model
 from django.contrib.auth.tokens import default_token_generator
 from django.core.cache import cache
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 from rest_framework.settings import api_settings
@@ -237,6 +238,79 @@ class ThrottleTests(TestCase):
             self.assertEqual([self.login("10.0.0.1"), self.login("10.0.0.1")], [400, 429])
             self.assertEqual(self.login("10.0.0.2"), 400)
             self.assertEqual(self.login("10.0.0.3"), 429)
+
+    def login_rates(self, ip="100/min", user="100/min"):
+        rates = {**api_settings.DEFAULT_THROTTLE_RATES, "login_ip": ip, "login_user": user}
+        for throttle in (LoginIpThrottle, LoginUserThrottle):
+            patch = mock.patch.object(throttle, "THROTTLE_RATES", rates)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def attempt(self, password=PASSWORD, name="a@example.it", ip="10.0.0.1"):
+        data = {LOGIN: name, "password": password}
+        return self.client.post("/api/auth/login/", data, format="json", REMOTE_ADDR=ip).status_code
+
+    def wrong(self, **kwargs):
+        return self.attempt(password="nope-nope-nope", **kwargs)
+
+    def test_successful_logins_never_use_up_the_limits(self):
+        get_user_model().objects.create_user("a@example.it", password=PASSWORD)
+        self.login_rates(ip="2/hour", user="2/hour")
+        self.assertEqual([self.attempt() for _ in range(6)], [204] * 6)
+        self.assertEqual([self.wrong() for _ in range(3)], [400, 400, 429])
+
+    def test_failed_logins_block_at_the_limit_of_each_counter(self):
+        get_user_model().objects.create_user("a@example.it", password=PASSWORD)
+        self.login_rates(user="2/hour")
+        codes = [self.wrong(ip=f"10.0.1.{index}") for index in range(3)]
+        self.assertEqual(codes, [400, 400, 429])
+        # A blocked name does not let the right password in either.
+        self.assertEqual(self.attempt(ip="10.0.1.9"), 429)
+
+    def test_a_success_after_failures_gives_back_only_its_own_slot(self):
+        get_user_model().objects.create_user("a@example.it", password=PASSWORD)
+        for limit in ({"ip": "3/hour"}, {"user": "3/hour"}):
+            with self.subTest(limit=limit):
+                cache.clear()
+                self.login_rates(**limit)
+                codes = [self.wrong(), self.wrong(), self.attempt(), self.wrong(), self.wrong()]
+                self.assertEqual(codes, [400, 400, 204, 400, 429])
+
+    def test_an_invalid_body_counts_as_a_failure(self):
+        self.login_rates(ip="3/hour")
+        codes = [
+            self.client.post("/api/auth/login/", body, format="json").status_code
+            for body in ({}, [], {LOGIN: 5, "password": PASSWORD}, {})
+        ]
+        self.assertEqual(codes, [400, 400, 400, 429])
+
+    def test_a_method_not_allowed_counts_as_a_failure(self):
+        self.login_rates(ip="3/hour")
+        calls = (self.client.get, self.client.put, self.client.delete, self.client.patch)
+        self.assertEqual([call("/api/auth/login/").status_code for call in calls], [405, 405, 405, 429])
+
+    def test_options_is_counted_and_never_gives_a_slot_back(self):
+        self.login_rates(user="2/hour")
+
+        def options(ip):
+            data = {LOGIN: "a@example.it"}
+            return self.client.options("/api/auth/login/", data, format="json", REMOTE_ADDR=ip).status_code
+
+        self.assertEqual(self.wrong(ip="10.0.3.1"), 400)
+        self.assertEqual([options("10.0.3.2"), options("10.0.3.2")], [200, 429])
+        self.assertEqual(self.wrong(ip="10.0.3.3"), 429)
+
+    def test_a_refusal_for_the_name_keeps_the_slot_of_the_address(self):
+        self.login_rates(ip="2/hour", user="1/hour")
+        self.assertEqual(self.wrong(ip="10.0.2.1"), 400)
+        self.assertEqual([self.wrong(ip="10.0.2.2"), self.wrong(ip="10.0.2.2")], [429, 429])
+        self.assertEqual(self.wrong(name="other@example.it", ip="10.0.2.2"), 429)
+
+    @override_settings(MFA_TOTP_ACT=True, MFA_REQUIRED_USERS=True, SETTINGS_ENCRYPTION_KEY=Fernet.generate_key())
+    def test_a_login_that_asks_the_second_factor_is_not_a_failure(self):
+        get_user_model().objects.create_user("a@example.it", password=PASSWORD)
+        self.login_rates(ip="2/hour", user="2/hour")
+        self.assertEqual([self.attempt() for _ in range(4)], [200] * 4)
 
     def test_reset_request_is_limited_per_ip(self):
         rates = {**api_settings.DEFAULT_THROTTLE_RATES, "password_reset_ip": "1/hour"}

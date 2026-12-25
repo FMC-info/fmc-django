@@ -9,6 +9,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ImproperlyConfigured
 from django.test import TestCase, override_settings
+from django.utils import timezone
 
 from fmc_django.system.log import (
     LogCode,
@@ -26,7 +27,7 @@ from fmc_django.system.log.receivers import save_row
 from fmc_django.system.log.redaction import REDACTED
 from fmc_django.system.log.writing import SUMMARY_MAX_LENGTH, build_summary
 from fmc_django.system.settings.models import AppSettings
-from tests.models import Document, Folder, Person
+from tests.models import Document, Folder, Parcel, Person
 
 SENT = LogCode("TST", "ML", 4, "I")
 
@@ -397,6 +398,45 @@ class DiffTests(TestCase):
         previous = Document(title="a", status="draft")
         current = Document(title="b", status="sent")
         self.assertEqual([change["field"] for change in diff_instances(previous, current, ["status"])], ["status"])
+
+
+@override_settings(TIME_ZONE="Europe/Rome")
+class LocalDatetimeTests(TestCase):
+    """Old and new value of a datetime are written in the time zone of the site (D07)."""
+
+    def changed(self, old, new):
+        [change] = diff_instances(Parcel(pk=1, moment=old), Parcel(pk=1, moment=new), ["moment"])
+        return change["old"], change["new"]
+
+    def test_old_and_new_of_different_time_zones_have_the_same_offset(self):
+        # The old value comes from the database in UTC, the new one from a form in another zone.
+        old = datetime.datetime(2026, 7, 1, 8, 30, tzinfo=datetime.UTC)
+        new = datetime.datetime(2026, 7, 1, 14, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=3)))
+        self.assertEqual(self.changed(old, new), ("2026-07-01T10:30:00+02:00", "2026-07-01T13:00:00+02:00"))
+
+    def test_the_time_zone_of_the_site_wins_over_the_active_one(self):
+        old = datetime.datetime(2026, 7, 1, 8, 30, tzinfo=datetime.UTC)
+        new = datetime.datetime(2026, 7, 2, 8, 30, tzinfo=datetime.UTC)
+        with timezone.override("America/New_York"):
+            self.assertEqual(self.changed(old, new), ("2026-07-01T10:30:00+02:00", "2026-07-02T10:30:00+02:00"))
+
+    def test_a_saved_record_and_a_new_value_have_the_same_offset(self):
+        parcel = Parcel.objects.create(moment=datetime.datetime(2026, 1, 10, 23, 30, tzinfo=datetime.UTC))
+        previous = Parcel.objects.get(pk=parcel.pk)
+        parcel.moment = datetime.datetime(2026, 1, 12, 9, 0, tzinfo=datetime.UTC)
+        [change] = diff_instances(previous, parcel, ["moment"])
+        self.assertEqual((change["old"], change["new"]), ("2026-01-11T00:30:00+01:00", "2026-01-12T10:00:00+01:00"))
+        self.assertEqual(record_snapshot(previous)["moment"], "2026-01-11T00:30:00+01:00")
+
+    def test_naive_datetimes_and_dates_stay_as_they_are(self):
+        old, new = datetime.datetime(2026, 7, 1, 8, 30), datetime.datetime(2026, 7, 2, 8, 30)
+        self.assertEqual(self.changed(old, new), ("2026-07-01T08:30:00", "2026-07-02T08:30:00"))
+        [change] = diff_instances(Parcel(day=datetime.date(2026, 7, 1)), Parcel(day=datetime.date(2026, 7, 2)), ["day"])
+        self.assertEqual((change["old"], change["new"]), ("2026-07-01", "2026-07-02"))
+
+    def test_a_datetime_without_a_local_time_is_kept(self):
+        last = datetime.datetime(9999, 12, 31, 23, 30, tzinfo=datetime.UTC)
+        self.assertEqual(self.changed(None, last), (None, "9999-12-31T23:30:00+00:00"))
 
 
 class SnapshotTests(TestCase):

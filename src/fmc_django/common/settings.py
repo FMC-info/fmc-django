@@ -23,7 +23,9 @@ DEFAULTS = {
     # Conservazione (L21): giorni per le righe I e per quelle W, E, S, F; il progetto li passa dal .env.
     "FMC_LOG_RETENTION_DAYS": 365,
     "FMC_LOG_ERROR_RETENTION_DAYS": 730,
-    # Dominio di sistema: le sue righe non si cancellano mai.
+    # L21: days for every row of the system domain, any severity; 0, None or a negative value keeps them forever.
+    "FMC_LOG_SYSTEM_RETENTION_DAYS": 1825,
+    # Dominio di sistema: le sue righe hanno la durata qui sopra, non le altre due.
     "FMC_LOG_SYSTEM_DOMAIN": "SYS",
     # Codice (es. "SYSLG10I") della riga di riepilogo di cleanup_old_logs; None: nessuna riga.
     "FMC_LOG_CLEANUP_CODE": None,
@@ -32,7 +34,8 @@ DEFAULTS = {
     # Codice (es. "SYSIS11I") della riga di riepilogo di rotate_encryption_key; None: nessuna riga.
     "FMC_SETTINGS_ROTATE_CODE": None,
     # Backend della casella delle Impostazioni; i test lo cambiano per non aprire connessioni SMTP.
-    "FMC_APP_EMAIL_BACKEND": "django.core.mail.backends.smtp.EmailBackend",
+    # D37: the package's SMTP backend, where a recipient refused by the server is an error.
+    "FMC_APP_EMAIL_BACKEND": "fmc_django.system.settings.backends.SMTPBackend",
     # Doppia chiave (AU02, AU03): interruttori dei metodi, spenti di default (E05).
     "MFA_TOTP_ACT": False,
     "MFA_PASSKEY_ACT": False,

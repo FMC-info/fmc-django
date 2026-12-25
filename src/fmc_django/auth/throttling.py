@@ -10,9 +10,12 @@ Gli scope (`login_ip`, `login_user`, `password_reset_ip`, `password_reset_email`
 # La chiave è un hash, così nella cache non resta il nome. Nomi di classe e scope sono gli stessi con
 # l'email e con il nome utente (`LoginUserThrottle`, `PasswordResetEmailThrottle`).
 # Quello per utente limita il cambio password di chi ha rubato una sessione.
+# D22: the two login limits and the password change one count failed attempts only: the slot is taken before
+# the answer, so the requests still running count, and goes back when the password turns out right.
 
 import hashlib
 
+from rest_framework import status
 from rest_framework.throttling import SimpleRateThrottle
 
 from .login_field import login_field, normalize_login
@@ -47,12 +50,65 @@ class _LoginThrottle(SimpleRateThrottle):
         return self.cache_format % {"scope": self.scope, "ident": ident}
 
 
-class LoginIpThrottle(_IpThrottle):
+class _GiveBackMixin:
+    """A throttle that can return the slot the current request took."""
+
+    taken = False
+
+    def throttle_success(self):
+        self.taken = True
+        return super().throttle_success()
+
+    def give_back(self):
+        """Remove from the history the instant this request added; the instants of the others stay."""
+        if not self.taken:
+            return
+        self.taken = False
+        # D22: like the counter of DRF this is not atomic; at worst a parallel request keeps one slot less.
+        history = self.cache.get(self.key, [])
+        if self.now not in history:
+            return
+        history.remove(self.now)
+        if history:
+            self.cache.set(self.key, history, self.duration)
+        else:
+            self.cache.delete(self.key)
+
+
+class LoginIpThrottle(_GiveBackMixin, _IpThrottle):
+    """Failed logins per client IP: `FailedLoginsOnlyMixin` on the view gives back the successful ones."""
+
     scope = "login_ip"
 
 
-class LoginUserThrottle(_LoginThrottle):
+class LoginUserThrottle(_GiveBackMixin, _LoginThrottle):
+    """Failed logins per submitted login, as `LoginIpThrottle`."""
+
     scope = "login_user"
+
+
+class FailedLoginsOnlyMixin:
+    """The view counts in the two login limits every request but a successful login.
+
+    Only a POST answered below 400 had the right password (204, or 200 with the second factor to ask) and
+    gives its slot back; a refused password, an invalid body, a method not allowed, an OPTIONS and a 429
+    stay counted (L12).
+    """
+
+    def get_throttles(self):
+        # The same instances that `check_throttles` asked: they know the instant they added.
+        if not hasattr(self, "_fmc_throttles"):
+            self._fmc_throttles = super().get_throttles()
+        return self._fmc_throttles
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        # D22: an anonymous OPTIONS answers 200 without any password, also with the name of another in the body.
+        if request.method == "POST" and response.status_code < status.HTTP_400_BAD_REQUEST:
+            for throttle in getattr(self, "_fmc_throttles", ()):
+                if isinstance(throttle, LoginIpThrottle | LoginUserThrottle):
+                    throttle.give_back()
+        return response
 
 
 class PasswordResetIpThrottle(_IpThrottle):
@@ -79,38 +135,18 @@ def count_wrong_password(request):
     setattr(request, WRONG_PASSWORD, True)
 
 
-class PasswordChangeThrottle(SimpleRateThrottle):
+class PasswordChangeThrottle(_GiveBackMixin, SimpleRateThrottle):
     """Per authenticated user: the view requires the login, so the user is always known.
 
-    With `WrongPasswordsOnlyMixin` on the view only a wrong password keeps the slot, as the login of the projects.
+    With `WrongPasswordsOnlyMixin` on the view only a wrong password keeps the slot, as in the login.
     """
 
     scope = "password_change"
-    taken = False
 
     def get_cache_key(self, request, view):
         if not request.user.is_authenticated:
             return None
         return self.cache_format % {"scope": self.scope, "ident": request.user.pk}
-
-    def throttle_success(self):
-        self.taken = True
-        return super().throttle_success()
-
-    def give_back(self):
-        """Remove from the history the instant this request added; the instants of the others stay."""
-        if not self.taken:
-            return
-        self.taken = False
-        # D22: like the counter of DRF this is not atomic; at worst a parallel request keeps one slot less.
-        history = self.cache.get(self.key, [])
-        if self.now not in history:
-            return
-        history.remove(self.now)
-        if history:
-            self.cache.set(self.key, history, self.duration)
-        else:
-            self.cache.delete(self.key)
 
 
 class WrongPasswordsOnlyMixin:
