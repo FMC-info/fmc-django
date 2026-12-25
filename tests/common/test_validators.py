@@ -9,10 +9,12 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase, override_settings
 from django.utils import timezone, translation
 from PIL import Image
+from reportlab.pdfgen.canvas import Canvas
 
 from fmc_django.common.validators import (
     GOOGLE_MAPS_EMBED_PREFIX,
     AspectRatioValidator,
+    FileTypeValidator,
     LowercasePasswordValidator,
     MaxUploadSizeValidator,
     NumericPasswordValidator,
@@ -34,6 +36,7 @@ from fmc_django.common.validators import (
     validate_sdi,
     validate_vat,
 )
+from tests.models import Document
 
 MB = 1024 * 1024
 
@@ -120,6 +123,104 @@ class AspectRatioValidatorTests(SimpleTestCase):
         self.assertEqual(AspectRatioValidator(1, 1), AspectRatioValidator(1, 1))
         self.assertNotEqual(AspectRatioValidator(1, 1), AspectRatioValidator(4, 3))
         self.assertEqual(len({AspectRatioValidator(1, 1), AspectRatioValidator(1, 1)}), 1)
+
+
+def real_pdf():
+    buffer = BytesIO()
+    pdf = Canvas(buffer)
+    pdf.drawString(72, 720, "Invoice")
+    pdf.save()
+    return buffer.getvalue()
+
+
+def real_image(image_format):
+    buffer = BytesIO()
+    Image.new("RGB", (4, 4)).save(buffer, image_format)
+    return buffer.getvalue()
+
+
+class FileTypeValidatorTests(SimpleTestCase):
+    def upload(self, name, content, content_type="application/octet-stream"):
+        return SimpleUploadedFile(name, content, content_type=content_type)
+
+    def assertRefused(self, validator, file, code):
+        with self.assertRaises(ValidationError) as raised:
+            validator(file)
+        self.assertEqual(raised.exception.code, code)
+        self.assertEqual(file.tell(), 0)
+
+    def test_a_real_file_of_each_type_is_accepted(self):
+        validator = FileTypeValidator(["pdf", "png", "jpeg", "webp"])
+        for name, content, content_type in (
+            ("a.pdf", real_pdf(), "application/pdf"),
+            ("a.png", real_image("PNG"), "image/png"),
+            ("a.jpg", real_image("JPEG"), "image/jpeg"),
+            ("A.JPEG", real_image("JPEG"), "image/pjpeg"),
+            ("a.webp", real_image("WEBP"), "image/webp"),
+        ):
+            with self.subTest(name=name):
+                validator(self.upload(name, content, content_type))
+
+    def test_a_name_that_says_pdf_with_another_content_is_refused(self):
+        validator = FileTypeValidator(["pdf"])
+        self.assertRefused(validator, self.upload("a.pdf", b"<html><script></script>", "application/pdf"), "file_type")
+
+    def test_a_type_outside_the_list_is_refused(self):
+        self.assertRefused(
+            FileTypeValidator(["pdf"]), self.upload("a.png", real_image("PNG"), "image/png"), "file_type"
+        )
+        self.assertRefused(FileTypeValidator(["pdf"]), self.upload("a.pdf", b""), "file_type")
+
+    def test_name_and_declared_type_must_match_the_content(self):
+        validator = FileTypeValidator(["pdf", "png"])
+        # Served by extension, a PDF named .html would be a page of the site.
+        for name, content_type in (("a.html", "application/pdf"), ("a", ""), ("a.png", ""), ("a.pdf", "text/html")):
+            with self.subTest(name=name, content_type=content_type):
+                self.assertRefused(validator, self.upload(name, real_pdf(), content_type), "file_type_mismatch")
+
+    def test_a_type_the_browser_does_not_know_is_accepted(self):
+        for content_type in ("", "application/octet-stream"):
+            with self.subTest(content_type=content_type):
+                FileTypeValidator(["pdf"])(self.upload("a.pdf", real_pdf(), content_type))
+
+    def test_the_pointer_goes_back_to_the_start(self):
+        file = self.upload("a.pdf", real_pdf(), "application/pdf")
+        file.seek(7)
+        FileTypeValidator(["pdf"])(file)
+        self.assertEqual(file.tell(), 0)
+
+    def test_a_new_upload_of_a_model_field_keeps_its_declared_type(self):
+        validator = FileTypeValidator(["pdf"])
+        validator(Document(attachment=self.upload("a.pdf", real_pdf(), "application/pdf")).attachment)
+        document = Document(attachment=self.upload("a.pdf", real_pdf(), "text/html"))
+        with self.assertRaises(ValidationError) as raised:
+            validator(document.attachment)
+        self.assertEqual(raised.exception.code, "file_type_mismatch")
+
+    def test_the_messages_are_translated(self):
+        validator = FileTypeValidator(["pdf", "jpeg"])
+        with translation.override("it"):
+            for content, message in (
+                (b"text", "Questo tipo di file non è ammesso. Tipi ammessi: PDF, JPEG."),
+                (real_pdf(), "Il contenuto del file non corrisponde al nome o al tipo dichiarato."),
+            ):
+                with self.subTest(message=message), self.assertRaises(ValidationError) as raised:
+                    validator(self.upload("a.jpg", content))
+                self.assertEqual(raised.exception.messages, [message])
+
+    def test_only_known_types_can_be_allowed(self):
+        for allowed in ([], ["svg"], ["pdf", "html"], "pdf"):
+            with self.subTest(allowed=allowed), self.assertRaises(ValueError):
+                FileTypeValidator(allowed)
+
+    def test_migrations_can_write_it_and_compare_it(self):
+        path, args, kwargs = FileTypeValidator(["pdf", "png"]).deconstruct()
+        self.assertEqual(
+            (path, args, kwargs), ("fmc_django.common.validators.FileTypeValidator", (["pdf", "png"],), {})
+        )
+        self.assertEqual(FileTypeValidator(["pdf"]), FileTypeValidator(("pdf",)))
+        self.assertNotEqual(FileTypeValidator(["pdf"]), FileTypeValidator(["png"]))
+        self.assertEqual(len({FileTypeValidator(["pdf"]), FileTypeValidator(["pdf"])}), 1)
 
 
 class PasswordValidatorTests(SimpleTestCase):

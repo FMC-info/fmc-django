@@ -15,7 +15,7 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 
 from fmc_django.common.metadata import PartialUpdateMetadata, RelationalMetadata, form_fields_info
 from fmc_django.common.serializers import HoursMinutesField, LinesField
-from fmc_django.common.validators import AspectRatioValidator, MaxUploadSizeValidator
+from fmc_django.common.validators import AspectRatioValidator, FileTypeValidator, MaxUploadSizeValidator
 from tests.models import Entry, Folder
 
 
@@ -105,6 +105,9 @@ class FileLimitsTests(SimpleTestCase):
         document = serializers.FileField(validators=[FileExtensionValidator(["pdf", "docx"])])
         self.assertEqual(RelationalMetadata().get_field_info(document)["accept"], ".pdf,.docx")
         self.assertNotIn("max_size", RelationalMetadata().get_field_info(document))
+
+        scan = serializers.FileField(validators=[FileExtensionValidator(["pdf"]), FileTypeValidator(["pdf", "jpeg"])])
+        self.assertEqual(RelationalMetadata().get_field_info(scan)["accept"], ".pdf,.jpg,.jpeg")
 
 
 class FieldKindsTests(SimpleTestCase):

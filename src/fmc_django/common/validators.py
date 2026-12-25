@@ -5,8 +5,10 @@ The Italian ones (`validate_italian_phone`, `validate_postal_code`, `validate_pa
 (`validate_vat`, `validate_sdi`...) keep the behaviour the projects already have.
 """
 
+import os
 import re
 from datetime import date, datetime
+from typing import NamedTuple
 
 from django.core.exceptions import ValidationError
 from django.utils import timezone
@@ -44,6 +46,81 @@ class MaxUploadSizeValidator:
 
     def __hash__(self):
         return hash(type(self))
+
+
+class _FileType(NamedTuple):
+    label: str
+    extensions: tuple[str, ...]
+    # What a browser may declare for it.
+    mime_types: tuple[str, ...]
+    # (offset, bytes) that the content must have.
+    signature: tuple[tuple[int, bytes], ...]
+
+
+# D59: only types the browser does not run; never add HTML, SVG or XML.
+_FILE_TYPES = {
+    "pdf": _FileType("PDF", ("pdf",), ("application/pdf", "application/x-pdf"), ((0, b"%PDF-"),)),
+    "png": _FileType("PNG", ("png",), ("image/png", "image/x-png"), ((0, b"\x89PNG\r\n\x1a\n"),)),
+    "jpeg": _FileType("JPEG", ("jpg", "jpeg"), ("image/jpeg", "image/pjpeg", "image/jpg"), ((0, b"\xff\xd8\xff"),)),
+    "webp": _FileType("WebP", ("webp",), ("image/webp",), ((0, b"RIFF"), (8, b"WEBP"))),
+}
+
+
+@deconstructible
+class FileTypeValidator:
+    """
+    Reject a file that is not of one of the allowed types (D59): `FileTypeValidator(["pdf", "jpeg"])`,
+    among `pdf`, `png`, `jpeg` and `webp`. The first bytes of the content say what the file is; the
+    extension of its name, and the type declared by who sends it when there is one, must say the same:
+    the web server answers by extension. It does not read the rest of the file, so it does not say that
+    the file is whole or harmless.
+    """
+
+    def __init__(self, allowed):
+        self.allowed = tuple(allowed)
+        unknown = [kind for kind in self.allowed if kind not in _FILE_TYPES]
+        if unknown or not self.allowed:
+            raise ValueError(f"FileTypeValidator takes a list of {', '.join(_FILE_TYPES)}, not {allowed!r}")
+
+    @property
+    def extensions(self):
+        """The accepted extensions, for `accept` in the metadata of the form."""
+        return [extension for kind in self.allowed for extension in _FILE_TYPES[kind].extensions]
+
+    def __call__(self, file):
+        file.seek(0)
+        head = file.read(16)
+        file.seek(0)
+        found = next(
+            (
+                file_type
+                for file_type in (_FILE_TYPES[kind] for kind in self.allowed)
+                if all(head[offset : offset + len(value)] == value for offset, value in file_type.signature)
+            ),
+            None,
+        )
+        if found is None:
+            types = ", ".join(_FILE_TYPES[kind].label for kind in self.allowed)
+            raise ValidationError(
+                _("This type of file is not allowed. Allowed types: %(types)s.") % {"types": types},
+                code="file_type",
+            )
+        extension = os.path.splitext(file.name or "")[1].lstrip(".").lower()
+        # A FieldFile with a new upload keeps the declared type on the upload itself.
+        declared = getattr(file, "content_type", None) or getattr(getattr(file, "_file", None), "content_type", None)
+        declared = (declared or "").split(";")[0].strip().lower()
+        # D59: «application/octet-stream» is what a browser sends when it does not know the type.
+        if extension not in found.extensions or declared not in ("", "application/octet-stream", *found.mime_types):
+            raise ValidationError(
+                _("The content of the file does not match its name or its declared type."),
+                code="file_type_mismatch",
+            )
+
+    def __eq__(self, other):
+        return isinstance(other, FileTypeValidator) and self.allowed == other.allowed
+
+    def __hash__(self):
+        return hash(self.allowed)
 
 
 @deconstructible

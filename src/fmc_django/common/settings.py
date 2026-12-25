@@ -34,7 +34,8 @@ DEFAULTS = {
     # Codice (es. "SYSIS11I") della riga di riepilogo di rotate_encryption_key; None: nessuna riga.
     "FMC_SETTINGS_ROTATE_CODE": None,
     # Backend della casella delle Impostazioni; i test lo cambiano per non aprire connessioni SMTP.
-    "FMC_APP_EMAIL_BACKEND": "django.core.mail.backends.smtp.EmailBackend",
+    # D37: the package's SMTP backend, where a recipient refused by the server is an error.
+    "FMC_APP_EMAIL_BACKEND": "fmc_django.system.settings.backends.SMTPBackend",
     # Doppia chiave (AU02, AU03): interruttori dei metodi, spenti di default (E05).
     "MFA_TOTP_ACT": False,
     "MFA_PASSKEY_ACT": False,

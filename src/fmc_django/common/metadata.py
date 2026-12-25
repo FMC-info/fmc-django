@@ -13,7 +13,7 @@ from rest_framework.metadata import SimpleMetadata
 from rest_framework.request import clone_request
 
 from fmc_django.common.serializers import HoursMinutesField
-from fmc_django.common.validators import AspectRatioValidator, MaxUploadSizeValidator
+from fmc_django.common.validators import AspectRatioValidator, FileTypeValidator, MaxUploadSizeValidator
 
 # Chiavi dello `style` di un serializer field che arrivano nei metadati così come sono
 STYLE_KEYS = ("input_type", "placeholder", "tooltip", "autocomplete", "width")
@@ -147,10 +147,12 @@ class RelationalMetadata(SimpleMetadata):
                 limits["aspect_ratio"] = validator.ratio
             elif isinstance(validator, FileExtensionValidator) and validator.allowed_extensions:
                 extensions.extend(validator.allowed_extensions)
+            elif isinstance(validator, FileTypeValidator):
+                extensions.extend(validator.extensions)
         if isinstance(field, serializers.ImageField):
             limits["accept"] = "image/*"
         elif extensions:
-            limits["accept"] = ",".join(f".{ext}" for ext in extensions)
+            limits["accept"] = ",".join(f".{ext}" for ext in dict.fromkeys(extensions))
         return limits
 
     @staticmethod
