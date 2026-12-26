@@ -16,7 +16,7 @@ from fmc_django.common.views import APIView
 
 from . import mfa, signals
 from .login_field import email_login
-from .throttling import MfaVerifyThrottle
+from .throttling import FailedSecondStepsOnlyMixin, MfaVerifyThrottle
 from .views import CsrfEnforcedSessionAuthentication
 
 BACKUP = "backup"
@@ -77,7 +77,7 @@ class MfaPasskeyLoginOptionsView(_TicketView):
         return Response(mfa.passkey_login_options(user, ticket))
 
 
-class MfaVerifyView(_TicketView):
+class MfaVerifyView(FailedSecondStepsOnlyMixin, _TicketView):
     """POST ticket + method (totp, backup, passkey) + code or credential: open the session."""
 
     def post(self, request):

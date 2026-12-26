@@ -342,6 +342,44 @@ class MfaLoginTests(TestCase):
             ]
         self.assertEqual(codes, [400, 400, 429])
 
+    def verify_backup(self, code):
+        ticket = mfa.issue_ticket(self.user, mfa.VERIFY)
+        data = {"ticket": ticket, "method": "backup", "code": code}
+        return self.post("/api/auth/mfa/verify/", data).status_code
+
+    def test_successful_verifications_do_not_use_the_limit(self):
+        self.with_totp()
+        codes = mfa.new_backup_codes(self.user)
+        with mock.patch.object(MfaVerifyThrottle, "THROTTLE_RATES", {"mfa_verify": "2/min"}):
+            self.assertEqual([self.verify_backup(code) for code in codes[:4]], [204] * 4)
+            self.assertEqual([self.verify_backup("X") for _ in range(3)], [400, 400, 429])
+            # Over the limit the right code is refused too.
+            self.assertEqual(self.verify_backup(codes[4]), 429)
+
+    def test_a_success_gives_back_its_own_slot_only(self):
+        self.with_totp()
+        codes = mfa.new_backup_codes(self.user)
+        with mock.patch.object(MfaVerifyThrottle, "THROTTLE_RATES", {"mfa_verify": "2/min"}):
+            answers = [self.verify_backup(code) for code in ("X", codes[0], "X", codes[1])]
+        self.assertEqual(answers, [400, 204, 400, 429])
+
+    def test_passkey_options_stay_counted(self):
+        key = self.with_passkey()
+        url = "/api/auth/mfa/passkey/login-options/"
+        with mock.patch.object(MfaVerifyThrottle, "THROTTLE_RATES", {"mfa_verify": "3/min"}):
+            ticket = mfa.issue_ticket(self.user, mfa.VERIFY)
+            options = self.post(url, {"ticket": ticket}).json()
+            data = {"ticket": ticket, "method": "passkey", "credential": key.login(options)}
+            self.assertEqual(self.post("/api/auth/mfa/verify/", data).status_code, 204)
+            # One slot left by the options, none by the verification: two more requests fit.
+            ticket = mfa.issue_ticket(self.user, mfa.VERIFY)
+            self.assertEqual([self.post(url, {"ticket": ticket}).status_code for _ in range(3)], [200, 200, 429])
+
+    def test_an_anonymous_options_request_stays_counted(self):
+        with mock.patch.object(MfaVerifyThrottle, "THROTTLE_RATES", {"mfa_verify": "2/min"}):
+            answers = [self.client.options("/api/auth/mfa/verify/").status_code for _ in range(3)]
+        self.assertEqual(answers, [200, 200, 429])
+
     def test_cloned_passkey_with_old_counter_is_refused(self):
         key = self.with_passkey()
         WebAuthnCredential.objects.update(sign_count=10)
