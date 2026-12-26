@@ -6,6 +6,7 @@ i destinatari delle notifiche, la simulazione degli invii. Ciò che serve per av
 """
 
 from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, transaction
 from django.utils.translation import gettext_lazy as _
 
@@ -15,6 +16,8 @@ SINGLETON_PK = 1
 # Solo le porte di invio (SMTP, SMTPS, submission, alternativa): una porta qualsiasi
 # farebbe aprire connessioni verso servizi che non sono posta.
 SMTP_PORTS = (25, 465, 587, 2525)
+# L21: at least one day (0 would delete every row), at most a hundred years.
+LOG_RETENTION_VALIDATORS = [MinValueValidator(1), MaxValueValidator(36500)]
 
 
 def validate_smtp_port(value):
@@ -69,6 +72,30 @@ class AppSettings(models.Model):
         default=False,
         help_text=_("The emails are really sent, but to the sender instead of the recipients."),
         db_comment="True to send the emails to the sender instead of the recipients.",
+    )
+    log_retention_days = models.PositiveIntegerField(
+        _("Retention of information log rows (days)"),
+        null=True,
+        blank=True,
+        validators=LOG_RETENTION_VALIDATORS,
+        help_text=_("Empty: the duration set for the site."),
+        db_comment="Days the information log rows are kept, empty to use the site setting.",
+    )
+    log_error_retention_days = models.PositiveIntegerField(
+        _("Retention of warnings and errors in the log (days)"),
+        null=True,
+        blank=True,
+        validators=LOG_RETENTION_VALIDATORS,
+        help_text=_("Empty: the duration set for the site."),
+        db_comment="Days the warning and error log rows are kept, empty to use the site setting.",
+    )
+    log_system_retention_days = models.PositiveIntegerField(
+        _("Retention of system log rows (days)"),
+        null=True,
+        blank=True,
+        validators=LOG_RETENTION_VALIDATORS,
+        help_text=_("Empty: the duration set for the site."),
+        db_comment="Days the system log rows are kept, empty to use the site setting.",
     )
     updated_at = models.DateTimeField(_("updated at"), auto_now=True, db_comment="Last change of the settings.")
 

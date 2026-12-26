@@ -157,6 +157,90 @@ class AppSettingsApiTests(TestCase):
         self.assertEqual(self.client.delete(URL).status_code, 405)
 
 
+RETENTION = ("log_retention_days", "log_error_retention_days", "log_system_retention_days")
+
+
+@override_settings(
+    FMC_LOG_DOMAINS=DOMAINS,
+    FMC_LOG_RETENTION_DAYS=100,
+    FMC_LOG_ERROR_RETENTION_DAYS=200,
+    FMC_LOG_SYSTEM_RETENTION_DAYS=300,
+)
+class LogRetentionSettingsTests(TestCase):
+    defaults = dict(zip(RETENTION, (100, 200, 300), strict=True))
+
+    def setUp(self):
+        self.staff = get_user_model().objects.create_user("staff", password="x-long-password-1", is_staff=True)
+        self.client = APIClient()
+        self.client.force_authenticate(self.staff)
+
+    def stored(self):
+        row = get_settings()
+        return [getattr(row, name) for name in RETENTION]
+
+    def test_empty_fields_and_the_durations_of_the_site(self):
+        body = self.client.get(URL).json()
+        self.assertEqual([body[name] for name in RETENTION], [None, None, None])
+        self.assertEqual(body["log_retention_defaults"], self.defaults)
+
+    def test_staff_writes_and_empties_the_durations(self):
+        values = dict(zip(RETENTION, (30, 60, 90), strict=True))
+        response = self.client.patch(URL, values, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual({name: response.json()[name] for name in RETENTION}, values)
+        # The defaults stay those of the site, whatever is stored.
+        self.assertEqual(response.json()["log_retention_defaults"], self.defaults)
+        self.assertEqual(self.stored(), [30, 60, 90])
+        row = Log.objects.filter(entity=AppSettings._meta.label).latest("pk")
+        self.assertEqual(row.code, "SYSIS02I")
+        self.assertLessEqual(set(RETENTION), {change["field"] for change in row.detail["changes"]})
+        self.assertEqual(self.client.patch(URL, dict.fromkeys(RETENTION), format="json").status_code, 200)
+        self.assertEqual(self.stored(), [None, None, None])
+
+    def test_only_between_one_day_and_a_hundred_years(self):
+        for name in RETENTION:
+            for value in (0, -1, 36501, "a year", 1.5):
+                with self.subTest(name=name, value=value):
+                    response = self.client.patch(URL, {name: value}, format="json")
+                    self.assertEqual(response.status_code, 400)
+                    self.assertIn(name, response.json())
+            for value in (1, 36500):
+                self.assertEqual(self.client.patch(URL, {name: value}, format="json").status_code, 200)
+
+    def test_the_model_refuses_the_same_values(self):
+        row = get_settings()
+        for value in (0, 36501):
+            for name in RETENTION:
+                setattr(row, name, value)
+            with self.assertRaises(ValidationError) as caught:
+                row.full_clean()
+            self.assertEqual(set(caught.exception.message_dict), set(RETENTION))
+        for value in (None, 1, 36500):
+            for name in RETENTION:
+                setattr(row, name, value)
+            row.full_clean()
+
+    def test_the_defaults_are_read_only(self):
+        response = self.client.patch(URL, {"log_retention_defaults": dict.fromkeys(RETENTION, 1)}, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["log_retention_defaults"], self.defaults)
+        self.assertEqual(self.stored(), [None, None, None])
+
+    @override_settings(FMC_LOG_SYSTEM_RETENTION_DAYS=0)
+    def test_system_rows_kept_forever_by_the_site_are_a_null_default(self):
+        self.assertIsNone(self.client.get(URL).json()["log_retention_defaults"]["log_system_retention_days"])
+
+    def test_only_staff_reads_and_writes_the_durations(self):
+        user = get_user_model().objects.create_user("client", password="x-long-password-1")
+        for who in (None, user):
+            with self.subTest(user=who):
+                client = APIClient()
+                client.force_authenticate(who)
+                self.assertEqual(client.get(URL).status_code, 403)
+                self.assertEqual(client.patch(URL, {"log_retention_days": 1}, format="json").status_code, 403)
+        self.assertEqual(self.stored(), [None, None, None])
+
+
 class EncryptionKeyCheckTests(TestCase):
     def test_a_malformed_key_stops_the_start(self):
         with override_settings(SETTINGS_ENCRYPTION_KEY="not-a-key"):

@@ -2,6 +2,7 @@
 
 I segreti si scrivono e non si rileggono mai: in uscita solo `<campo>_set`. Un segreto inviato
 vuoto lascia quello salvato. Senza `SETTINGS_ENCRYPTION_KEY` un segreto nuovo risponde 400.
+Le durate del log vuote (`null`) valgono quelle dei settings, date in `log_retention_defaults`.
 """
 
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -12,6 +13,7 @@ from rest_framework import serializers
 from fmc_django.common.fields import encryption_available
 from fmc_django.common.permissions import IsStaff
 from fmc_django.common.views import RetrieveUpdateAPIView
+from fmc_django.system.log.retention import log_retention_defaults
 
 from .models import AppSettings, get_settings
 
@@ -23,6 +25,7 @@ class AppSettingsSerializer(serializers.ModelSerializer):
         write_only=True, required=False, allow_blank=True, trim_whitespace=False, max_length=500
     )
     mail_password_set = serializers.SerializerMethodField()
+    log_retention_defaults = serializers.SerializerMethodField()
 
     class Meta:
         model = AppSettings
@@ -37,12 +40,19 @@ class AppSettingsSerializer(serializers.ModelSerializer):
             "mail_from_email",
             "notify_recipients",
             "simulate_send",
+            "log_retention_days",
+            "log_error_retention_days",
+            "log_system_retention_days",
+            "log_retention_defaults",
             "updated_at",
         )
         read_only_fields = ("updated_at",)
 
     def get_mail_password_set(self, obj):
         return bool(obj.mail_password)
+
+    def get_log_retention_defaults(self, obj):
+        return log_retention_defaults()
 
     def validate_mail_password(self, value):
         if value and not encryption_available():

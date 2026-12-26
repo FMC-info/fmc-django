@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: fmc-django\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-10 21:20+0100\n"
+"POT-Creation-Date: 2026-12-26 23:19+0100\n"
 "Language: it\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -24,6 +24,14 @@ msgstr "Usa STARTTLS oppure SSL, non entrambi."
 
 msgid "Settings"
 msgstr "Impostazioni"
+
+#, python-format
+msgid ""
+"Encryption key rotated: %(rotated)s secrets re-encrypted, %(unreadable)s "
+"unreadable"
+msgstr ""
+"Chiave di cifratura ruotata: %(rotated)s segreti cifrati di nuovo, "
+"%(unreadable)s illeggibili"
 
 #, python-format
 msgid "Allowed SMTP ports: %(ports)s."
@@ -70,13 +78,17 @@ msgid ""
 msgstr ""
 "Le email partono davvero, ma arrivano al mittente invece che ai destinatari."
 
+msgid "Retention of information log rows (days)"
+msgstr "Conservazione delle righe informative del log (giorni)"
+
+msgid "Empty: the duration set for the site."
+msgstr "Vuoto: la durata impostata per il sito."
+
+msgid "Retention of warnings and errors in the log (days)"
+msgstr "Conservazione di avvisi ed errori nel log (giorni)"
+
+msgid "Retention of system log rows (days)"
+msgstr "Conservazione delle righe di sistema del log (giorni)"
+
 msgid "updated at"
 msgstr "modificato il"
-
-#, python-format
-msgid ""
-"Encryption key rotated: %(rotated)s secrets re-encrypted, %(unreadable)s "
-"unreadable"
-msgstr ""
-"Chiave di cifratura ruotata: %(rotated)s segreti cifrati di nuovo, "
-"%(unreadable)s illeggibili"
