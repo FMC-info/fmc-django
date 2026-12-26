@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.4 (2026-12-26)
+- **Durate del log dalle Impostazioni** (L21): tre campi facoltativi, `log_retention_days`, `log_error_retention_days` e `log_system_retention_days` (da 1 a 36500 giorni). `cleanup_old_logs` usa il valore delle Impostazioni e, quando il campo è vuoto (o la riga o la tabella non ci sono), il setting di prima. Un errore di lettura del database ferma il comando senza cancellare niente. Nuova funzione `fmc_django.system.log.retention.log_retention_days()` con le tre durate in vigore (`None` per le righe di sistema conservate per sempre).
+- API delle Impostazioni: i tre campi in lettura e scrittura per lo staff (`null` per svuotarli) e `log_retention_defaults`, in sola lettura, con le durate dei settings da mostrare come segnaposto.
+- Migrazione `fmc_settings.0006_log_retention_days`: solo tre colonne nuove, facoltative.
+
+### Per aggiornare
+- `python manage.py migrate`. Finché i tre campi restano vuoti non cambia niente.
+- Da quando lo staff compila un campo, quella durata non viene più dal `.env`: una durata più corta fa cancellare righe già scritte alla prima esecuzione di `cleanup_old_logs`.
+- Un progetto che confronta per intero le chiavi della risposta di `settings/` in un test ne trova quattro in più.
+
 ## 0.8.3 (2026-12-26)
 - Password: i validatori di composizione (`UppercasePasswordValidator`, `LowercasePasswordValidator`, `NumericPasswordValidator`) hanno il singolare e il plurale, nel messaggio di errore e nel testo di aiuto, in inglese e in italiano: con minimo 1 usciva «almeno 1 caratteri maiuscoli». Con minimo diverso da 1 il testo delle cifre ora dice «numbers» / «numeri». Codici di errore invariati.
 - **Secondo passo della doppia chiave** (D22): `MfaVerifyThrottle` contava anche le verifiche riuscite. Ora `mfa/verify/` restituisce il posto quando risponde 204; codice sbagliato, ticket scaduto, `OPTIONS` e 429 restano contati. Le opzioni della passkey (`mfa/passkey/login-options/`) e la configurazione di un metodo (con il ticket o da utente collegato) usano lo stesso contatore per IP e contano ogni richiesta, come prima: un accesso con la passkey consuma quindi il posto delle opzioni. Nuovo `fmc_django.auth.throttling.FailedSecondStepsOnlyMixin`, già in `MfaVerifyView`; scope, nomi delle classi e variabili dei rate non cambiano.
