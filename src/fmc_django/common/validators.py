@@ -14,6 +14,7 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 from django.utils.deconstruct import deconstructible
 from django.utils.translation import gettext_lazy as _
+from django.utils.translation import ngettext_lazy
 
 from fmc_django.common.provinces import PROVINCE_CODES
 from fmc_django.common.settings import fmc_setting
@@ -201,13 +202,14 @@ class UppercasePasswordValidator:
     def validate(self, password, user=None):
         uppercase_count = sum(1 for char in password if char.isupper())
         if uppercase_count < self.min_count:
-            raise ValidationError(
-                _("The password must contain at least %(count)s uppercase characters.") % {"count": self.min_count},
-                code="password_no_enough_uppercase",
-            )
+            raise ValidationError(self.get_help_text(), code="password_no_enough_uppercase")
 
     def get_help_text(self):
-        return _("The password must contain at least %(count)s uppercase characters.") % {"count": self.min_count}
+        return ngettext_lazy(
+            "The password must contain at least %(count)s uppercase character.",
+            "The password must contain at least %(count)s uppercase characters.",
+            "count",
+        ) % {"count": self.min_count}
 
 
 class LowercasePasswordValidator:
@@ -217,13 +219,14 @@ class LowercasePasswordValidator:
     def validate(self, password, user=None):
         lowercase_count = sum(1 for char in password if char.islower())
         if lowercase_count < self.min_count:
-            raise ValidationError(
-                _("The password must contain at least %(count)s lowercase characters.") % {"count": self.min_count},
-                code="password_no_enough_lowercase",
-            )
+            raise ValidationError(self.get_help_text(), code="password_no_enough_lowercase")
 
     def get_help_text(self):
-        return _("The password must contain at least %(count)s lowercase characters.") % {"count": self.min_count}
+        return ngettext_lazy(
+            "The password must contain at least %(count)s lowercase character.",
+            "The password must contain at least %(count)s lowercase characters.",
+            "count",
+        ) % {"count": self.min_count}
 
 
 class NumericPasswordValidator:
@@ -233,13 +236,14 @@ class NumericPasswordValidator:
     def validate(self, password, user=None):
         numeric_count = sum(1 for char in password if char.isdigit())
         if numeric_count < self.min_count:
-            raise ValidationError(
-                _("The password must contain at least %(count)s number.") % {"count": self.min_count},
-                code="password_no_enough_numeric",
-            )
+            raise ValidationError(self.get_help_text(), code="password_no_enough_numeric")
 
     def get_help_text(self):
-        return _("The password must contain at least %(count)s number.") % {"count": self.min_count}
+        return ngettext_lazy(
+            "The password must contain at least %(count)s number.",
+            "The password must contain at least %(count)s numbers.",
+            "count",
+        ) % {"count": self.min_count}
 
 
 # Validatori dei campi del modello

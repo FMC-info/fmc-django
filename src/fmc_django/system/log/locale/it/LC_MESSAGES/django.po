@@ -261,16 +261,22 @@ msgid "Your password must contain at least one of the following special characte
 msgstr "La password deve contenere almeno uno dei seguenti caratteri speciali. (!@#$%^&*(),.?\":{}|<>)"
 
 #, python-format
-msgid "The password must contain at least %(count)s uppercase characters."
-msgstr "La password deve contenere almeno %(count)s caratteri maiuscoli."
+msgid "The password must contain at least %(count)s uppercase character."
+msgid_plural "The password must contain at least %(count)s uppercase characters."
+msgstr[0] "La password deve contenere almeno %(count)s carattere maiuscolo."
+msgstr[1] "La password deve contenere almeno %(count)s caratteri maiuscoli."
 
 #, python-format
-msgid "The password must contain at least %(count)s lowercase characters."
-msgstr "La password deve contenere almeno %(count)s caratteri minuscoli."
+msgid "The password must contain at least %(count)s lowercase character."
+msgid_plural "The password must contain at least %(count)s lowercase characters."
+msgstr[0] "La password deve contenere almeno %(count)s carattere minuscolo."
+msgstr[1] "La password deve contenere almeno %(count)s caratteri minuscoli."
 
 #, python-format
 msgid "The password must contain at least %(count)s number."
-msgstr "La password deve contenere almeno %(count)s numero."
+msgid_plural "The password must contain at least %(count)s numbers."
+msgstr[0] "La password deve contenere almeno %(count)s numero."
+msgstr[1] "La password deve contenere almeno %(count)s numeri."
 
 msgid "The SDI code must be 7 characters long."
 msgstr "Il codice SDI deve essere di 7 caratteri."
