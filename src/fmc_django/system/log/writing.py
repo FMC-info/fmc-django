@@ -25,7 +25,7 @@ from contextvars import ContextVar
 from datetime import datetime
 
 from django.core.exceptions import ImproperlyConfigured
-from django.db.models import FileField
+from django.db.models import CharField, FileField, TextField
 from django.db.models.fields.files import FieldFile
 from django.db.models.signals import post_delete, post_save, pre_save
 from django.utils import timezone
@@ -168,18 +168,25 @@ def _without_automatic(changes) -> list:
     return [c for c in changes if not (isinstance(c, dict) and is_automatic_field(c.get("field")))]
 
 
+def _same_value(field, old, new) -> bool:
+    # L07: in a text field NULL and "" are both «empty»; for the other types 0, False and [] are values.
+    if isinstance(field, (CharField, TextField)) and old in (None, "") and new in (None, ""):
+        return True
+    return old == new
+
+
 def diff_instances(previous, instance, fields=None) -> list[dict]:
     """
     [{field, label, old, new}] for the fields whose value changed between two instances of a model.
     By default all concrete fields except the primary key and the audit fields, which are left out also
-    when `fields` names them. The comparison uses the real values, then personal data and secrets are
-    replaced by REDACTED.
+    when `fields` names them. The comparison uses the real values (in a text field NULL and the empty
+    text are the same), then personal data and secrets are replaced by REDACTED.
     """
     model = instance.__class__
     changes = []
     for field in _tracked_fields(model, fields):
         old, new = _raw(previous, field), _raw(instance, field)
-        if old == new:
+        if _same_value(field, old, new):
             continue
         change = {"field": field.name, "label": str(field.verbose_name)}
         if is_hidden_field(model, field):

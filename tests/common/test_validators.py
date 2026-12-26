@@ -257,7 +257,7 @@ class PasswordValidatorTests(SimpleTestCase):
         cases = (
             (UppercasePasswordValidator, "lowercase1", "uppercase", "maiuscoli", "password_no_enough_uppercase"),
             (LowercasePasswordValidator, "UPPERCASE1", "lowercase", "minuscoli", "password_no_enough_lowercase"),
-            (NumericPasswordValidator, "NoDigitsHere", "number", "numero", "password_no_enough_numeric"),
+            (NumericPasswordValidator, "NoDigitsHere", "numbers", "numeri", "password_no_enough_numeric"),
         )
         for cls, bad, word, parola, expected_code in cases:
             with self.subTest(validator=cls.__name__):
@@ -270,6 +270,28 @@ class PasswordValidatorTests(SimpleTestCase):
                 self.assertIn("almeno 2", self.message(validator, bad, "it")[0])
                 with translation.override("it"):
                     self.assertIn(parola, str(validator.get_help_text()))
+
+    def test_singular_and_plural_in_both_languages(self):
+        english = "The password must contain at least "
+        italian = "La password deve contenere almeno "
+        cases = (
+            (UppercasePasswordValidator, "", "uppercase character", "carattere maiuscolo", "caratteri maiuscoli"),
+            (LowercasePasswordValidator, "", "lowercase character", "carattere minuscolo", "caratteri minuscoli"),
+            (NumericPasswordValidator, "", "number", "numero", "numeri"),
+        )
+        for cls, bad, noun, singolare, plurale in cases:
+            expected = (
+                (1, "en", f"{english}1 {noun}."),
+                (2, "en", f"{english}2 {noun}s."),
+                (1, "it", f"{italian}1 {singolare}."),
+                (2, "it", f"{italian}2 {plurale}."),
+            )
+            for count, language, text in expected:
+                with self.subTest(validator=cls.__name__, count=count, language=language):
+                    validator = cls(min_count=count)
+                    self.assertEqual(self.message(validator, bad, language)[0], text)
+                    with translation.override(language):
+                        self.assertEqual(str(validator.get_help_text()), text)
 
     def test_good_passwords_pass_with_the_default_count(self):
         for cls in (UppercasePasswordValidator, LowercasePasswordValidator, NumericPasswordValidator):

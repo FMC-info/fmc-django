@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.3 (2026-12-26)
+- Password: i validatori di composizione (`UppercasePasswordValidator`, `LowercasePasswordValidator`, `NumericPasswordValidator`) hanno il singolare e il plurale, nel messaggio di errore e nel testo di aiuto, in inglese e in italiano: con minimo 1 usciva «almeno 1 caratteri maiuscoli». Con minimo diverso da 1 il testo delle cifre ora dice «numbers» / «numeri». Codici di errore invariati.
+- **Secondo passo della doppia chiave** (D22): `MfaVerifyThrottle` contava anche le verifiche riuscite. Ora `mfa/verify/` restituisce il posto quando risponde 204; codice sbagliato, ticket scaduto, `OPTIONS` e 429 restano contati. Le opzioni della passkey (`mfa/passkey/login-options/`) e la configurazione di un metodo (con il ticket o da utente collegato) usano lo stesso contatore per IP e contano ogni richiesta, come prima: un accesso con la passkey consuma quindi il posto delle opzioni. Nuovo `fmc_django.auth.throttling.FailedSecondStepsOnlyMixin`, già in `MfaVerifyView`; scope, nomi delle classi e variabili dei rate non cambiano.
+- Log: in un campo di testo (`CharField`, `TextField` e le loro sottoclassi) `NULL` e testo vuoto sono lo stesso valore: un salvataggio senza modifiche non scrive più una riga «— → —». Per gli altri tipi `NULL`, `0`, `False` ed elenchi vuoti restano valori diversi.
+- Nessuna migrazione.
+
+### Per aggiornare
+- Nel log il vuoto e il nullo dei campi di testo non contano più come modifica (`diff_instances`, quindi `track_model` e chi chiama `log_updated` con il suo risultato); le righe già scritte restano. Un test del progetto che si aspetta quella differenza va aggiornato.
+- Un `CharField` con `null=True` che dà a `NULL` e a `''` due significati diversi non registra più nel log il passaggio fra i due.
+- Un progetto che traduce o confronta nei suoi test i tre messaggi della password: ora hanno `msgid_plural`; per maiuscole e minuscole il msgid singolare è nuovo, per le cifre è invariato.
+
 ## 0.8.2 (2026-12-25)
 - Log: una data e ora con fuso si scrive nel fuso del sito (`TIME_ZONE`, non quello attivato da una richiesta), nelle modifiche, nelle copie delle cancellazioni e in `data`: valore vecchio (letto in UTC dal database) e nuovo (spesso in un altro fuso) hanno ora lo stesso scostamento. Le date e ore senza fuso non cambiano e le righe già scritte non si convertono.
 - **Log di sistema con una durata loro** (L21): `cleanup_old_logs` cancella le righe di `FMC_LOG_SYSTEM_DOMAIN`, di qualunque severità, più vecchie di `FMC_LOG_SYSTEM_RETENTION_DAYS` giorni (default 1825, cinque anni); fino alla 0.8.1 non le cancellava mai. `--dry-run` le conta (`system=N`). Con righe di sistema cancellate il riepilogo ha il conteggio `system` e una frase che lo nomina; altrimenti è come prima.

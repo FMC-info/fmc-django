@@ -10,8 +10,8 @@ Gli scope (`login_ip`, `login_user`, `password_reset_ip`, `password_reset_email`
 # La chiave è un hash, così nella cache non resta il nome. Nomi di classe e scope sono gli stessi con
 # l'email e con il nome utente (`LoginUserThrottle`, `PasswordResetEmailThrottle`).
 # Quello per utente limita il cambio password di chi ha rubato una sessione.
-# D22: the two login limits and the password change one count failed attempts only: the slot is taken before
-# the answer, so the requests still running count, and goes back when the password turns out right.
+# D22: login, password change and second step verify count failed attempts only: the slot is taken before
+# the answer, so the requests still running count, and goes back when the password or the code is right.
 
 import hashlib
 
@@ -64,7 +64,7 @@ class _GiveBackMixin:
         if not self.taken:
             return
         self.taken = False
-        # D22: like the counter of DRF this is not atomic; at worst a parallel request keeps one slot less.
+        # D22: like the counter of DRF this is not atomic; a parallel failed attempt may drop from the count.
         history = self.cache.get(self.key, [])
         if self.now not in history:
             return
@@ -121,10 +121,33 @@ class PasswordResetEmailThrottle(_LoginThrottle):
     scope = "password_reset_email"
 
 
-class MfaVerifyThrottle(_IpThrottle):
+class MfaVerifyThrottle(_GiveBackMixin, _IpThrottle):
     """Second step of the login and setup through the ticket, per IP."""
 
     scope = "mfa_verify"
+
+
+class FailedSecondStepsOnlyMixin:
+    """The view counts in `MfaVerifyThrottle` every request but a successful second step (a POST answered 204).
+
+    The other views of the same scope (passkey options, setup through the ticket) do not use it and count
+    every request.
+    """
+
+    def get_throttles(self):
+        # The same instances that `check_throttles` asked: they know the instant they added.
+        if not hasattr(self, "_fmc_throttles"):
+            self._fmc_throttles = super().get_throttles()
+        return self._fmc_throttles
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        # D22: only 204 means the second factor was right; an anonymous OPTIONS answers 200 and stays counted.
+        if request.method == "POST" and response.status_code == status.HTTP_204_NO_CONTENT:
+            for throttle in getattr(self, "_fmc_throttles", ()):
+                if isinstance(throttle, MfaVerifyThrottle):
+                    throttle.give_back()
+        return response
 
 
 WRONG_PASSWORD = "_fmc_wrong_password"

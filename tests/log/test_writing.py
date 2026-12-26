@@ -302,6 +302,46 @@ class AutomaticFieldTests(WritingTestCase):
         self.assertEqual(self.rows, [])
 
 
+class EmptyTextTests(WritingTestCase):
+    """In a text field NULL and the empty text are the same value (L07); for the other types they are not."""
+
+    def test_no_difference_and_no_row_between_null_and_empty_text(self):
+        document = Document.objects.create(title="Offer")
+        # CharField with choices, TextField, a subclass of CharField (EmailField).
+        cases = ((Document, "status"), (Document, "notes"), (Person, "email"))
+        for model, field in cases:
+            for old, new in ((None, ""), ("", None)):
+                with self.subTest(field=field, old=old, new=new):
+                    changes = diff_instances(model(**{field: old}), model(**{field: new}))
+                    self.assertEqual(changes, [])
+                    log_updated("TST", document, changes)
+                    self.assertEqual(self.rows, [])
+
+    def test_a_text_that_appears_or_disappears_is_a_change(self):
+        document = Document.objects.create(title="Offer")
+        for old, new in ((None, "x"), ("x", None), ("", "x")):
+            with self.subTest(old=old, new=new):
+                self.rows.clear()
+                changes = diff_instances(Document(notes=old), Document(notes=new))
+                self.assertEqual(changes, [{"field": "notes", "label": "notes", "old": old, "new": new}])
+                log_updated("TST", document, changes)
+                self.assertEqual(self.row["code"], "TSTDC02I")
+
+    def test_the_other_types_keep_their_empty_values_apart(self):
+        cases = (
+            (Parcel, "number", None, 0),
+            (Parcel, "flag", None, False),
+            (Document, "extra", None, []),
+            (Document, "extra", None, ""),
+            (Document, "extra", [], ""),
+        )
+        for model, field, empty, other in cases:
+            for old, new in ((empty, other), (other, empty)):
+                with self.subTest(field=field, old=old, new=new):
+                    changes = diff_instances(model(**{field: old}), model(**{field: new}))
+                    self.assertEqual([change["field"] for change in changes], [field])
+
+
 class DeletionSummaryTests(WritingTestCase):
     def test_name_and_id(self):
         document = Document.objects.create(title="Offer 2026")
