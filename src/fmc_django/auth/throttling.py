@@ -64,7 +64,7 @@ class _GiveBackMixin:
         if not self.taken:
             return
         self.taken = False
-        # D22: like the counter of DRF this is not atomic; at worst a parallel request keeps one slot less.
+        # D22: like the counter of DRF this is not atomic; a parallel failed attempt may drop from the count.
         history = self.cache.get(self.key, [])
         if self.now not in history:
             return
