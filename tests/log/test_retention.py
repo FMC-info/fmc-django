@@ -104,10 +104,31 @@ class RetentionTests(TestCase):
     def test_without_the_settings_app(self):
         self.assert_site_durations()
 
-    def test_a_stored_zero_is_an_empty_field(self):
-        # Only a write that skips the validators can leave a 0: it must not delete every row.
-        store(log_retention_days=0, log_error_retention_days=0, log_system_retention_days=0)
+    def test_a_stored_value_under_the_minimum_is_an_empty_field(self):
+        # Only a write that skips the validators can leave one: it must not shorten the audit.
+        for values in ((0, 0, 0), (29, 89, 89)):
+            with self.subTest(values=values):
+                store(**dict(zip(STORED, values, strict=True)))
+                self.assertEqual(log_retention_days(), SITE)
         self.assert_site_durations()
+
+    def test_the_minimums_are_used(self):
+        minimums = dict(zip(STORED, (30, 90, 90), strict=True))
+        store(**minimums)
+        self.assertEqual(log_retention_days(), minimums)
+
+    @override_settings(FMC_LOG_CLEANUP_CODE="SYSLG10I")
+    def test_the_summary_row_says_the_durations_used(self):
+        store(**STORED)
+        self.cleanup()
+        self.assertEqual(Log.objects.get(code="SYSLG10I").detail["data"]["days"], STORED)
+
+    @override_settings(FMC_LOG_CLEANUP_CODE="SYSLG10I", FMC_LOG_SYSTEM_RETENTION_DAYS=0)
+    def test_the_summary_row_says_that_system_rows_are_kept_forever(self):
+        self.cleanup()
+        self.assertEqual(
+            Log.objects.get(code="SYSLG10I").detail["data"]["days"], {**SITE, "log_system_retention_days": None}
+        )
 
     def test_a_database_error_deletes_nothing(self):
         store(**STORED)

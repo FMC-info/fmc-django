@@ -24,13 +24,14 @@ def log_retention_defaults():
 def log_retention_days():
     """The durations in force, by field name: the value of the Settings, or the default when it is empty."""
     stored = _stored_days()
-    return {field: stored.get(field) or default for field, default in log_retention_defaults().items()}
+    return {field: stored.get(field, default) for field, default in log_retention_defaults().items()}
 
 
 def _stored_days():
+    """The durations filled in the Settings, without the empty ones and those under their minimum."""
     if not apps.is_installed("fmc_django.system.settings"):
         return {}
-    from fmc_django.system.settings.models import SINGLETON_PK, AppSettings
+    from fmc_django.system.settings.models import LOG_RETENTION_MINIMUMS, SINGLETON_PK, AppSettings
 
     table = AppSettings._meta.db_table
     with connection.cursor() as cursor:
@@ -40,4 +41,6 @@ def _stored_days():
         columns = {column.name for column in connection.introspection.get_table_description(cursor, table)}
     if not columns.issuperset(RETENTION_SETTINGS):
         return {}
-    return AppSettings.objects.filter(pk=SINGLETON_PK).values(*RETENTION_SETTINGS).first() or {}
+    row = AppSettings.objects.filter(pk=SINGLETON_PK).values(*RETENTION_SETTINGS).first() or {}
+    # L21: a value under the minimum skipped the validators and counts as empty.
+    return {field: days for field, days in row.items() if days is not None and days >= LOG_RETENTION_MINIMUMS[field]}

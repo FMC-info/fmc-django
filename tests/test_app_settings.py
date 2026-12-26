@@ -158,6 +158,7 @@ class AppSettingsApiTests(TestCase):
 
 
 RETENTION = ("log_retention_days", "log_error_retention_days", "log_system_retention_days")
+MINIMUMS = dict(zip(RETENTION, (30, 90, 90), strict=True))
 
 
 @override_settings(
@@ -170,9 +171,13 @@ class LogRetentionSettingsTests(TestCase):
     defaults = dict(zip(RETENTION, (100, 200, 300), strict=True))
 
     def setUp(self):
-        self.staff = get_user_model().objects.create_user("staff", password="x-long-password-1", is_staff=True)
+        users = get_user_model().objects
+        self.boss = users.create_user("boss", password="x-long-password-1", is_staff=True, is_superuser=True)
+        self.staff = users.create_user("staff", password="x-long-password-1", is_staff=True)
         self.client = APIClient()
-        self.client.force_authenticate(self.staff)
+        self.client.force_authenticate(self.boss)
+        self.staff_client = APIClient()
+        self.staff_client.force_authenticate(self.staff)
 
     def stored(self):
         row = get_settings()
@@ -182,48 +187,80 @@ class LogRetentionSettingsTests(TestCase):
         body = self.client.get(URL).json()
         self.assertEqual([body[name] for name in RETENTION], [None, None, None])
         self.assertEqual(body["log_retention_defaults"], self.defaults)
+        self.assertEqual(body["log_retention_minimums"], MINIMUMS)
 
-    def test_staff_writes_and_empties_the_durations(self):
-        values = dict(zip(RETENTION, (30, 60, 90), strict=True))
+    def test_who_can_edit_the_durations(self):
+        self.assertIs(self.client.get(URL).json()["can_edit_log_retention"], True)
+        self.assertIs(self.staff_client.get(URL).json()["can_edit_log_retention"], False)
+
+    def test_staff_cannot_change_any_duration(self):
+        for stored, sent in ((None, 1000), (500, 1000), (500, None)):
+            AppSettings.objects.filter(pk=1).update(**dict.fromkeys(RETENTION, stored))
+            for name in RETENTION:
+                with self.subTest(name=name, stored=stored, sent=sent):
+                    body = {name: sent, "mail_host": "smtp.example.it"}
+                    response = self.staff_client.patch(URL, body, format="json")
+                    self.assertEqual(response.status_code, 403)
+                    self.assertEqual(self.stored(), [stored] * 3)
+                    self.assertEqual(get_settings().mail_host, "")
+
+    def test_staff_saves_the_rest_sending_the_durations_back(self):
+        for stored in (None, 500):
+            with self.subTest(stored=stored):
+                AppSettings.objects.filter(pk=1).update(**dict.fromkeys(RETENTION, stored))
+                body = {**dict.fromkeys(RETENTION, stored), "mail_host": f"smtp{stored}.example.it"}
+                self.assertEqual(self.staff_client.patch(URL, body, format="json").status_code, 200)
+                self.assertEqual(get_settings().mail_host, f"smtp{stored}.example.it")
+                self.assertEqual(self.stored(), [stored] * 3)
+
+    def test_superuser_writes_and_empties_the_durations(self):
+        values = dict(zip(RETENTION, (45, 100, 120), strict=True))
         response = self.client.patch(URL, values, format="json")
         self.assertEqual(response.status_code, 200)
         self.assertEqual({name: response.json()[name] for name in RETENTION}, values)
         # The defaults stay those of the site, whatever is stored.
         self.assertEqual(response.json()["log_retention_defaults"], self.defaults)
-        self.assertEqual(self.stored(), [30, 60, 90])
+        self.assertEqual(self.stored(), [45, 100, 120])
         row = Log.objects.filter(entity=AppSettings._meta.label).latest("pk")
         self.assertEqual(row.code, "SYSIS02I")
         self.assertLessEqual(set(RETENTION), {change["field"] for change in row.detail["changes"]})
         self.assertEqual(self.client.patch(URL, dict.fromkeys(RETENTION), format="json").status_code, 200)
         self.assertEqual(self.stored(), [None, None, None])
 
-    def test_only_between_one_day_and_a_hundred_years(self):
-        for name in RETENTION:
-            for value in (0, -1, 36501, "a year", 1.5):
+    def test_only_between_the_minimum_and_a_hundred_years(self):
+        for name, minimum in MINIMUMS.items():
+            for value in (minimum - 1, 0, -1, 36501, "a year", 90.5):
                 with self.subTest(name=name, value=value):
                     response = self.client.patch(URL, {name: value}, format="json")
                     self.assertEqual(response.status_code, 400)
                     self.assertIn(name, response.json())
-            for value in (1, 36500):
+            for value in (minimum, 36500):
                 self.assertEqual(self.client.patch(URL, {name: value}, format="json").status_code, 200)
 
     def test_the_model_refuses_the_same_values(self):
         row = get_settings()
-        for value in (0, 36501):
-            for name in RETENTION:
+        for values in ((29, 89, 89), (36501, 36501, 36501)):
+            for name, value in zip(RETENTION, values, strict=True):
                 setattr(row, name, value)
             with self.assertRaises(ValidationError) as caught:
                 row.full_clean()
             self.assertEqual(set(caught.exception.message_dict), set(RETENTION))
-        for value in (None, 1, 36500):
-            for name in RETENTION:
+        for values in ((None, None, None), (30, 90, 90), (36500, 36500, 36500)):
+            for name, value in zip(RETENTION, values, strict=True):
                 setattr(row, name, value)
             row.full_clean()
 
-    def test_the_defaults_are_read_only(self):
-        response = self.client.patch(URL, {"log_retention_defaults": dict.fromkeys(RETENTION, 1)}, format="json")
+    def test_what_the_interface_only_reads(self):
+        body = {
+            "log_retention_defaults": dict.fromkeys(RETENTION, 1),
+            "log_retention_minimums": dict.fromkeys(RETENTION, 1),
+            "can_edit_log_retention": True,
+        }
+        response = self.staff_client.patch(URL, body, format="json")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["log_retention_defaults"], self.defaults)
+        self.assertEqual(response.json()["log_retention_minimums"], MINIMUMS)
+        self.assertIs(response.json()["can_edit_log_retention"], False)
         self.assertEqual(self.stored(), [None, None, None])
 
     @override_settings(FMC_LOG_SYSTEM_RETENTION_DAYS=0)

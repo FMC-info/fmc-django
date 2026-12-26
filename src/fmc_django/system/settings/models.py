@@ -16,8 +16,13 @@ SINGLETON_PK = 1
 # Solo le porte di invio (SMTP, SMTPS, submission, alternativa): una porta qualsiasi
 # farebbe aprire connessioni verso servizi che non sono posta.
 SMTP_PORTS = (25, 465, 587, 2525)
-# L21: at least one day (0 would delete every row), at most a hundred years.
-LOG_RETENTION_VALIDATORS = [MinValueValidator(1), MaxValueValidator(36500)]
+# L21, AU06: minimum days of each duration, so that the audit cannot be emptied from the Settings.
+LOG_RETENTION_MINIMUMS = {"log_retention_days": 30, "log_error_retention_days": 90, "log_system_retention_days": 90}
+LOG_RETENTION_MAXIMUM = 36500  # A hundred years.
+
+
+def _retention_validators(field):
+    return [MinValueValidator(LOG_RETENTION_MINIMUMS[field]), MaxValueValidator(LOG_RETENTION_MAXIMUM)]
 
 
 def validate_smtp_port(value):
@@ -77,7 +82,7 @@ class AppSettings(models.Model):
         _("Retention of information log rows (days)"),
         null=True,
         blank=True,
-        validators=LOG_RETENTION_VALIDATORS,
+        validators=_retention_validators("log_retention_days"),
         help_text=_("Empty: the duration set for the site."),
         db_comment="Days the information log rows are kept, empty to use the site setting.",
     )
@@ -85,7 +90,7 @@ class AppSettings(models.Model):
         _("Retention of warnings and errors in the log (days)"),
         null=True,
         blank=True,
-        validators=LOG_RETENTION_VALIDATORS,
+        validators=_retention_validators("log_error_retention_days"),
         help_text=_("Empty: the duration set for the site."),
         db_comment="Days the warning and error log rows are kept, empty to use the site setting.",
     )
@@ -93,7 +98,7 @@ class AppSettings(models.Model):
         _("Retention of system log rows (days)"),
         null=True,
         blank=True,
-        validators=LOG_RETENTION_VALIDATORS,
+        validators=_retention_validators("log_system_retention_days"),
         help_text=_("Empty: the duration set for the site."),
         db_comment="Days the system log rows are kept, empty to use the site setting.",
     )

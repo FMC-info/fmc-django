@@ -8,8 +8,8 @@ the field is empty (see `system.log.retention`):
 - rows of FMC_LOG_SYSTEM_DOMAIN (default SYS), of any severity: log_system_retention_days, else
   FMC_LOG_SYSTEM_RETENTION_DAYS (default 1825, five years; 0, None or a negative value keeps them forever).
 
-With FMC_LOG_CLEANUP_CODE set, one summary row with the counts (action bulk); the count of the system
-rows is in it only when some were deleted. A wrong code stops the command before anything is deleted,
+With FMC_LOG_CLEANUP_CODE set, one summary row (action bulk) with the counts and, in `days`, the
+durations used; the count of the system rows is in it only when some were deleted. A wrong code stops the command before anything is deleted,
 also with --dry-run.
 Usage: python manage.py cleanup_old_logs [--dry-run]
 """
@@ -79,7 +79,7 @@ class Command(BaseCommand):
                     "bulk",
                     entity=Log._meta.label,
                     info=self._text(counts),
-                    data=counts,
+                    data={**counts, "days": days},
                     params=counts,
                 )
 

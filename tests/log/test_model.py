@@ -345,6 +345,8 @@ class MiddlewareTests(TestCase):
 
 @override_settings(FMC_LOG_DOMAINS=DOMAINS, FMC_LOG_RETENTION_DAYS=365, FMC_LOG_ERROR_RETENTION_DAYS=730)
 class CleanupTests(TestCase):
+    DAYS = {"log_retention_days": 365, "log_error_retention_days": 730, "log_system_retention_days": 1825}
+
     def make(self, service, severity, days):
         log = Log.objects.create(
             domain=service,
@@ -387,7 +389,8 @@ class CleanupTests(TestCase):
     def test_summary_row_in_the_system_domain(self):
         self.run_command()
         row = Log.objects.get(code="SYSLG10I")
-        self.assertEqual((row.action, row.detail["data"]), ("bulk", {"info": 1, "warnings_and_errors": 4}))
+        counts = {"info": 1, "warnings_and_errors": 4}
+        self.assertEqual((row.action, row.detail["data"]), ("bulk", {**counts, "days": self.DAYS}))
 
     def test_a_wrong_code_in_the_settings_deletes_nothing(self):
         # SYSDB04I is the code a project of the format before may still have.
@@ -439,8 +442,9 @@ class CleanupTests(TestCase):
         self.make("SYS", "I", 2190)
         self.run_command()
         row = Log.objects.get(code="SYSLG10I")
-        self.assertEqual(row.detail["data"], {"info": 1, "warnings_and_errors": 4, "system": 1})
-        self.assertEqual(row.detail["params"], row.detail["data"])
+        counts = {"info": 1, "warnings_and_errors": 4, "system": 1}
+        self.assertEqual(row.detail["data"], {**counts, "days": self.DAYS})
+        self.assertEqual(row.detail["params"], counts)
 
 
 class MigrationTests(TestCase):
