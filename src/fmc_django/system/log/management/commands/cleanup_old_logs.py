@@ -1,12 +1,15 @@
 """Deletes the log rows past their retention (L21).
 
-- I: FMC_LOG_RETENTION_DAYS (default 365);
-- W, E, S, F: FMC_LOG_ERROR_RETENTION_DAYS (default 730);
-- rows of FMC_LOG_SYSTEM_DOMAIN (default SYS), of any severity: FMC_LOG_SYSTEM_RETENTION_DAYS
-  (default 1825, five years; 0, None or a negative value keeps them forever).
+Each duration is the one of the Settings (fmc_django.system.settings), or the Django setting when
+the field is empty (see `system.log.retention`):
 
-With FMC_LOG_CLEANUP_CODE set, one summary row with the counts (action bulk); the count of the system
-rows is in it only when some were deleted. A wrong code stops the command before anything is deleted,
+- I: log_retention_days, else FMC_LOG_RETENTION_DAYS (default 365);
+- W, E, S, F: log_error_retention_days, else FMC_LOG_ERROR_RETENTION_DAYS (default 730);
+- rows of FMC_LOG_SYSTEM_DOMAIN (default SYS), of any severity: log_system_retention_days, else
+  FMC_LOG_SYSTEM_RETENTION_DAYS (default 1825, five years; 0, None or a negative value keeps them forever).
+
+With FMC_LOG_CLEANUP_CODE set, one summary row (action bulk) with the counts and, in `days`, the
+durations used; the count of the system rows is in it only when some were deleted. A wrong code stops the command before anything is deleted,
 also with --dry-run.
 Usage: python manage.py cleanup_old_logs [--dry-run]
 """
@@ -21,6 +24,7 @@ from fmc_django.common.settings import fmc_setting
 from fmc_django.system.log.codes import setting_code
 from fmc_django.system.log.context import log_context
 from fmc_django.system.log.models import Log, Severity
+from fmc_django.system.log.retention import log_retention_days
 from fmc_django.system.log.writing import log_event
 
 # Frase della riga di riepilogo: i conteggi sono i params.
@@ -46,11 +50,12 @@ class Command(BaseCommand):
         now = timezone.now()
         system_domain = fmc_setting("FMC_LOG_SYSTEM_DOMAIN")
         rows = Log.objects.exclude(domain=system_domain)
-        info_limit = now - timedelta(days=fmc_setting("FMC_LOG_RETENTION_DAYS"))
-        error_limit = now - timedelta(days=fmc_setting("FMC_LOG_ERROR_RETENTION_DAYS"))
-        system_days = fmc_setting("FMC_LOG_SYSTEM_RETENTION_DAYS")
+        days = log_retention_days()
+        info_limit = now - timedelta(days=days["log_retention_days"])
+        error_limit = now - timedelta(days=days["log_error_retention_days"])
+        system_days = days["log_system_retention_days"]
         system_rows = Log.objects.none()
-        if system_days and system_days > 0:  # 0, None and a negative value mean never, not "older than now".
+        if system_days:  # None means kept forever.
             system_rows = Log.objects.filter(domain=system_domain, created_at__lt=now - timedelta(days=system_days))
         groups = {
             "info": rows.filter(severity=Severity.INFO, created_at__lt=info_limit),
@@ -74,7 +79,7 @@ class Command(BaseCommand):
                     "bulk",
                     entity=Log._meta.label,
                     info=self._text(counts),
-                    data=counts,
+                    data={**counts, "days": days},
                     params=counts,
                 )
 

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.4 (2026-12-26)
+- **Durate del log dalle Impostazioni** (L21): tre campi facoltativi, `log_retention_days` (minimo 30 giorni), `log_error_retention_days` e `log_system_retention_days` (minimo 90), fino a 36500. `cleanup_old_logs` usa il valore delle Impostazioni e, quando il campo è vuoto (o la riga o la tabella non ci sono), il setting di prima. Un errore di lettura del database ferma il comando senza cancellare niente. Nuova funzione `fmc_django.system.log.retention.log_retention_days()` con le tre durate in vigore (`None` per le righe di sistema conservate per sempre).
+- **Le durate le cambia solo un superuser** (AU06): lo staff le legge e salva gli altri campi; un valore diverso risponde 403. Un valore sotto il minimo trovato nel database conta come vuoto.
+- API delle Impostazioni: i tre campi (`null` per svuotarli) e, in sola lettura, `log_retention_defaults` (le durate dei settings, da mostrare come segnaposto), `log_retention_minimums` e `can_edit_log_retention`.
+- La riga di riepilogo di `cleanup_old_logs` registra anche le durate usate (`data.days`).
+- Migrazione `fmc_settings.0006_log_retention_days`: solo tre colonne nuove, facoltative.
+
+### Per aggiornare
+- `python manage.py migrate`. Finché i tre campi restano vuoti non cambia niente.
+- Da quando un superuser compila un campo, quella durata non viene più dal `.env`: una durata più corta fa cancellare righe già scritte alla prima esecuzione di `cleanup_old_logs`. Vale anche con `FMC_LOG_SYSTEM_RETENTION_DAYS = 0`: la durata scritta vince su «per sempre».
+- Un progetto che confronta per intero in un test le chiavi della risposta di `settings/` ne trova sei in più; chi confronta `data` della riga di riepilogo di `cleanup_old_logs` trova anche `days`.
+
 ## 0.8.3 (2026-12-26)
 - Password: i validatori di composizione (`UppercasePasswordValidator`, `LowercasePasswordValidator`, `NumericPasswordValidator`) hanno il singolare e il plurale, nel messaggio di errore e nel testo di aiuto, in inglese e in italiano: con minimo 1 usciva «almeno 1 caratteri maiuscoli». Con minimo diverso da 1 il testo delle cifre ora dice «numbers» / «numeri». Codici di errore invariati.
 - **Secondo passo della doppia chiave** (D22): `MfaVerifyThrottle` contava anche le verifiche riuscite. Ora `mfa/verify/` restituisce il posto quando risponde 204; codice sbagliato, ticket scaduto, `OPTIONS` e 429 restano contati. Le opzioni della passkey (`mfa/passkey/login-options/`) e la configurazione di un metodo (con il ticket o da utente collegato) usano lo stesso contatore per IP e contano ogni richiesta, come prima: un accesso con la passkey consuma quindi il posto delle opzioni. Nuovo `fmc_django.auth.throttling.FailedSecondStepsOnlyMixin`, già in `MfaVerifyView`; scope, nomi delle classi e variabili dei rate non cambiano.
