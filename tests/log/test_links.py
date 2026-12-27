@@ -16,6 +16,8 @@ from rest_framework.pagination import PageNumberPagination
 from fmc_django.system.log import LogCode, bulk_operation, log_event, names
 from fmc_django.system.log.models import Log
 from fmc_django.system.log.redaction import REDACTED
+from tests.auth.modes import EMAIL_LOGIN
+from tests.auth.test_temporary_password import make_user
 from tests.log.test_messages import make_row, track
 from tests.log.test_names import NamesTestCase
 from tests.models import Document, Entry, Folder, Parcel, SmallRef, UuidRef
@@ -130,6 +132,17 @@ class ForeignKeyNameTests(NamesTestCase):
             parcel.save()
             self.assertEqual(self.linked(self.last())["small_ref"][3], "Mario Rossi")
         self.assertNotIn("Mario", self.saved())
+
+    def test_a_foreign_key_to_the_user_shows_its_login_field(self):
+        # The display is str() of the user: with the email login it is the email (the API is for staff only).
+        user = make_user("mario", email="mario@example.it")
+        entity = "fmc_auth.PasswordChangeRequired"
+        changed = make_row(entity=entity, detail={"changes": [{"field": "user", "old": None, "new": user.pk}]})
+        created = make_row(entity=entity, action="create", detail={"data": {"user": user.pk}})
+
+        shown = "mario@example.it" if EMAIL_LOGIN else "mario"
+        self.assertEqual(self.row(changed)["detail"]["changes"][0]["new_display"], shown)
+        self.assertEqual(self.row(created)["detail"]["data_display"], {"user": shown})
 
     def test_values_that_are_not_keys_have_no_name(self):
         changes = [{"field": "folder", "label": "Folder", "old": "Archive", "new": value} for value in ([1], True)]

@@ -108,7 +108,12 @@ def claim(pk, due_by):
 
 def _mail_is_down(failure):
     # OSError covers SMTP, sockets and timeouts. Anything else is a bug to fix.
-    return isinstance(failure, OSError) and not isinstance(failure, FILE_ERRORS)
+    if not isinstance(failure, OSError):
+        return False
+    # D14: a PermissionError with no file name is a firewall, antivirus or SELinux blocking the connection.
+    if isinstance(failure, PermissionError) and failure.filename is None:
+        return True
+    return not isinstance(failure, FILE_ERRORS)
 
 
 def process(pk, due_by):

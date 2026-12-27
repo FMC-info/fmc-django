@@ -39,7 +39,7 @@ from rest_framework.exceptions import (
     ValidationError,
 )
 from rest_framework.permissions import AllowAny
-from rest_framework.test import APIRequestFactory, force_authenticate
+from rest_framework.test import APIClient, APIRequestFactory, force_authenticate
 from rest_framework.views import APIView
 
 from fmc_django.common.exceptions import ConfirmationRequired
@@ -644,6 +644,15 @@ class ConstraintTests(ReasonsTestCase):
         self.assertEqual(row.code, "SYSRQ91W")
         self.assert_never(row)
         return row
+
+    def test_the_log_api_labels_the_constraint_in_italian(self):
+        row = self.violate(size=0)
+        api = APIClient()
+        api.force_authenticate(self.user)
+        with translation.override("it"):
+            detail = api.get(f"/api/manage/system/logs/{row.pk}/").json()["detail"]
+        self.assertEqual(detail["data"], {"constraint": "reasons_box_size_positive"})
+        self.assertEqual(detail["data_labels"], {"constraint": "Vincolo del database"})
 
     def assert_constraint(self, row, name):
         if connection.vendor == "postgresql":

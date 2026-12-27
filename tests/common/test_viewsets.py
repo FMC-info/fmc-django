@@ -476,6 +476,14 @@ class ReorderTests(TestCase):
         self.assertEqual(row.detail["data"]["after"], [self.c.pk, self.a.pk, self.b.pk])
         self.assertEqual(row.detail["params"], {"count": 3})
 
+    def test_the_log_api_labels_the_two_orders_in_italian(self):
+        self.reorder([self.c.pk, self.a.pk, self.b.pk])
+        row = Log.objects.get(action="reorder")
+        # The URLs of the test views have no log API.
+        with override_settings(ROOT_URLCONF="tests.urls"), translation.override("it"):
+            detail = self.api.get(f"/api/manage/system/logs/{row.pk}/").json()["detail"]
+        self.assertEqual(detail["data_labels"], {"before": "Ordine precedente", "after": "Nuovo ordine"})
+
     def test_the_same_visible_order_is_renumbered_without_a_log_row(self):
         Entry.objects.update(order=0)  # pari merito: l'ordine visibile è per titolo
         before = Log.objects.count()

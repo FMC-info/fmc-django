@@ -314,7 +314,7 @@ class RetryTests(QueueTestCase):
                 self.console.reset_mock()
 
                 def broken(params, error=error):
-                    raise error("/srv/private/mario.pdf")
+                    raise error(13, "denied", "/srv/private/mario.pdf")
 
                 registry._handlers["test.file"] = broken
                 with mock.patch.object(queue, "spawn", lambda task: None):
@@ -327,6 +327,19 @@ class RetryTests(QueueTestCase):
                 self.assertIn("test_mail.py", printed)
                 self.assertNotIn("mario.pdf", printed)
                 OutgoingEmail.objects.all().delete()
+
+    def test_a_permission_error_without_a_file_is_the_mail_down(self):
+        # A firewall, antivirus or SELinux that blocks the connection to the mail server.
+        def blocked(params):
+            raise PermissionError(13, "denied")
+
+        registry._handlers["test.blocked"] = blocked
+        with mock.patch.object(queue, "spawn", lambda task: None):
+            self.ask(kind="test.blocked")
+        self.assertIn("sent=0, postponed=1, failed=0", self.run_command())
+        self.assertEqual((self.row().last_error, self.row().failed_at), ("PermissionError", None))
+        # No line of the code, as for the other network errors.
+        self.assertNotIn("test_mail.py", " ".join(str(call) for call in self.console.call_args_list))
 
     def test_the_email_timeout_is_checked_against_the_claim(self):
         claim = int(queue.CLAIM_TIME.total_seconds())
