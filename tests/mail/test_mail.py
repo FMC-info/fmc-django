@@ -4,11 +4,13 @@ import threading
 from contextlib import nullcontext
 from datetime import timedelta
 from io import StringIO
+from types import SimpleNamespace
 from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.tokens import default_token_generator
 from django.core import mail
+from django.core.checks.registry import registry as registry_of_checks
 from django.core.exceptions import ImproperlyConfigured
 from django.core.mail import send_mail
 from django.core.mail.backends.base import BaseEmailBackend
@@ -16,12 +18,12 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import transaction
 from django.db.models import QuerySet
-from django.test import TestCase, override_settings
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone, translation
 
 from fmc_django.system.mail import SkipEmail, email_delivery_failed, enqueue, register_email, registry
 from fmc_django.system.mail import delivery as queue
-from fmc_django.system.mail.checks import check_retry_hours, check_unknown_kinds
+from fmc_django.system.mail.checks import check_email_timeout, check_retry_hours, check_unknown_kinds
 from fmc_django.system.mail.models import OutgoingEmail
 from tests.auth.test_temporary_password import make_user
 from tests.auth.test_views import Recorder
@@ -138,11 +140,24 @@ class EnqueueTests(QueueTestCase):
             "infinite": {"amount": float("inf")},
             "key": {1: "x"},
             "not a dict": ["x"],
+            "pwd": {"new_pwd": "x"},
+            "passwd": {"userPasswd": "x"},
+            "otp": {"otp": "x"},
+            "otp word": {"user_otp_2": "x"},
+            "totp": {"totpCode": "x"},
+            "pin": {"pin": "x"},
+            "pin word": {"newPin": "x"},
         }
         for case, params in refused.items():
             with self.subTest(case=case), self.assertRaises(ValueError):
                 enqueue(RESET, params)
         self.assertFalse(OutgoingEmail.objects.exists())
+
+    def test_keys_that_only_contain_the_letters_of_a_secret_are_accepted(self):
+        self.patch(mock.patch.object(queue, "spawn", lambda task: None))
+        params = dict.fromkeys(("shipping_id", "footprint", "opinion", "country_code", "statusCode", "hotpot"), 1)
+        self.ask(params=params)
+        self.assertEqual(self.row().params, params)
 
     def test_plain_json_is_accepted(self):
         self.patch(mock.patch.object(queue, "spawn", lambda task: None))
@@ -183,6 +198,42 @@ class SpawnTests(TestCase):
         queue.spawn(task)
         self.assertTrue(done.wait(10))
         self.assertIsNot(threads[0], threading.current_thread())
+
+
+class RealThreadTests(TransactionTestCase):
+    """The path of production, `spawn` untouched: row, commit, thread with its own connection, send, no row."""
+
+    def test_the_email_leaves_from_the_thread_and_the_row_goes(self):
+        started = []
+
+        class Recorded(threading.Thread):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                started.append(self)
+
+        user = make_user("mario", email="mario@example.it")
+        seen = []
+
+        def handler(params):
+            seen.append((threading.current_thread(), OutgoingEmail.objects.count()))
+            send_reset(params)
+
+        with (
+            mock.patch.dict(registry._handlers, {RESET: handler}, clear=True),
+            mock.patch.object(queue, "threading", SimpleNamespace(Thread=Recorded)),
+        ):
+            with transaction.atomic():
+                enqueue(RESET, {"user_id": user.pk})
+                # Nothing runs before the commit.
+                self.assertEqual(started, [])
+            self.assertEqual(len(started), 1)
+            started[0].join(10)
+
+        self.assertFalse(started[0].is_alive())
+        # The thread saw the committed row and sent its email, out of the caller's thread.
+        self.assertEqual(seen, [(started[0], 1)])
+        self.assertEqual([message.to for message in mail.outbox], [["mario@example.it"]])
+        self.assertFalse(OutgoingEmail.objects.exists())
 
 
 class RetryTests(QueueTestCase):
@@ -244,12 +295,49 @@ class RetryTests(QueueTestCase):
         self.assertIn("sent=0, postponed=0, failed=0, expired=1", line)
         self.assertEqual((mail.outbox, OutgoingEmail.objects.count(), len(self.failed.calls)), ([], 0, 1))
 
-    def test_an_expired_email_never_tried_goes_without_a_signal(self):
+    def test_an_expired_email_never_tried_reaches_the_project_too(self):
+        # The first attempt never ran and the command came too late: without the signal the email would
+        # disappear with no trace, and the site could not write it in its log.
         with mock.patch.object(queue, "spawn", lambda task: None):
             self.ask(expires=timedelta(hours=2))
         line = self.run_command(self.row().created_at + timedelta(hours=3))
         self.assertIn("expired=1", line)
-        self.assertEqual((mail.outbox, OutgoingEmail.objects.count(), self.failed.calls), ([], 0, []))
+        self.assertEqual((mail.outbox, OutgoingEmail.objects.count()), ([], 0))
+        self.assertEqual(
+            [(call["kind"], call["params"], call["error"]) for call in self.failed.calls],
+            [(RESET, {"user_id": self.user.pk}, "Expired")],
+        )
+
+    def test_a_missing_or_unreadable_file_is_a_bug_of_the_site_not_the_mail_down(self):
+        for error in (FileNotFoundError, PermissionError, IsADirectoryError, NotADirectoryError):
+            with self.subTest(error=error.__name__):
+                self.console.reset_mock()
+
+                def broken(params, error=error):
+                    raise error("/srv/private/mario.pdf")
+
+                registry._handlers["test.file"] = broken
+                with mock.patch.object(queue, "spawn", lambda task: None):
+                    self.ask(kind="test.file")
+                with self.assertRaisesMessage(CommandError, f"({error.__name__})"):
+                    self.run_command()
+                self.assertEqual((self.row().last_error, self.row().failed_at), (error.__name__, None))
+                printed = " ".join(str(call) for call in self.console.call_args_list)
+                # The line of the handler is shown, as for the other bugs; never the path (L10).
+                self.assertIn("test_mail.py", printed)
+                self.assertNotIn("mario.pdf", printed)
+                OutgoingEmail.objects.all().delete()
+
+    def test_the_email_timeout_is_checked_against_the_claim(self):
+        claim = int(queue.CLAIM_TIME.total_seconds())
+        for timeout in (1, 30, claim - 1):
+            with self.subTest(timeout=timeout), override_settings(EMAIL_TIMEOUT=timeout):
+                self.assertEqual(check_email_timeout(None), [])
+        for timeout in (None, 0, "30", claim, claim + 1):
+            with self.subTest(timeout=timeout), override_settings(EMAIL_TIMEOUT=timeout):
+                found = check_email_timeout(None)
+                self.assertEqual([(message.id, message.is_serious()) for message in found], [("fmc_mail.W002", False)])
+        self.assertIn(check_email_timeout, registry_of_checks.get_checks())
 
     def test_an_email_nobody_tried_is_sent_by_the_command(self):
         # The process died between the commit and the first attempt.

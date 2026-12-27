@@ -343,6 +343,38 @@ class SetupTicketAfterAFirstMethodTests(MfaTestCase):
         self.assertIn("no-store", response["Cache-Control"])
 
 
+@override_settings(MFA_REQUIRED_USERS=True)
+class SetupTicketWithTheOnlyMethodOffTests(MfaTestCase):
+    """A method switched off or not allowed counts as absent: the user sets up another one (AU02, wanted)."""
+
+    def test_the_only_app_is_off_and_the_ticket_adds_a_passkey(self):
+        for off in ({"MFA_TOTP_ACT": False}, {"MFA_METHODS_USERS": "passkey"}):
+            with self.subTest(off=off):
+                cache.clear()
+                WebAuthnCredential.objects.all().delete()
+                TotpDevice.objects.all().delete()
+                TotpDevice.objects.create(user=self.user, key="ab" * 20, confirmed=True)
+                with override_settings(**off):
+                    body = self.sign_in().json()
+                    self.assertTrue(body["setup_required"])
+                    self.assertEqual(self.register_passkey(ticket=body["ticket"])[2].status_code, 201)
+                    self.assertIn("_auth_user_id", self.client.session)
+                    self.assertEqual(mfa.registered_methods(self.user), ["passkey"])
+                # The data of the method that was off stay, and count again when it is back.
+                self.assertEqual(mfa.registered_methods(self.user), ["totp", "passkey"])
+                self.client.logout()
+                self.client.get("/api/auth/csrf/")
+
+    def test_the_only_passkey_is_off_and_the_ticket_adds_an_app(self):
+        WebAuthnCredential.objects.create(user=self.user, credential_id="k1", public_key="k")
+        with override_settings(MFA_PASSKEY_ACT=False):
+            body = self.sign_in().json()
+            self.assertTrue(body["setup_required"])
+            self.assertEqual(self.setup_totp(body["ticket"])[1].status_code, 200)
+            self.assertIn("_auth_user_id", self.client.session)
+        self.assertEqual(mfa.registered_methods(self.user), ["totp", "passkey"])
+
+
 class PasswordToUnlockAnotherUserTests(MfaTestCase):
     """`mfa-reset` asks the password of the staff who acts, like delete and temporary password (AU13)."""
 

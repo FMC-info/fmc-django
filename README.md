@@ -259,7 +259,9 @@ class UnlockSecondFactorView(WrongPasswordsOnlyMixin, APIView):
 
 Le risposte con il segreto TOTP, i codici di riserva o una password provvisoria hanno `Cache-Control: no-store`.
 
-La doppia chiave è spenta finché il `.env` non accende `MFA_TOTP_ACT` (serve anche `SETTINGS_ENCRYPTION_KEY`) o `MFA_PASSKEY_ACT` (servono `MFA_PASSKEY_RP_ID` e `MFA_PASSKEY_ORIGINS`); obbligo e metodi per gruppo con `MFA_REQUIRED_*` e `MFA_METHODS_*`. I codici sbagliati hanno un limite per ticket (5) e uno per utente su tutti i ticket: `MFA_USER_MAX_FAILURES` errori (default 10) in `MFA_USER_FAILURE_SECONDS` secondi (default 3600), poi 429 fino alla fine della finestra; valori minori di 1 fermano l'avvio con `fmc_auth.E004`. Spegnere un metodo (`MFA_TOTP_ACT` o `MFA_PASSKEY_ACT`) fa entrare con la sola password chi aveva solo quel metodo: è voluto, e il controllo `fmc_auth.W002` (tag `database`, quindi con `check --database default` o all'avvio dei test e di `migrate`) lo segnala con il numero di utenti coinvolti. Lo sblocco dello staff è l'azione `mfa-reset` della gestione utenti; un progetto con la sua gestione lo monta con `mfa.remove_all(user)` e il segnale `mfa_reset`.
+La doppia chiave è spenta finché il `.env` non accende `MFA_TOTP_ACT` (serve anche `SETTINGS_ENCRYPTION_KEY`) o `MFA_PASSKEY_ACT` (servono `MFA_PASSKEY_RP_ID` e `MFA_PASSKEY_ORIGINS`); obbligo e metodi per gruppo con `MFA_REQUIRED_*` e `MFA_METHODS_*`. I codici sbagliati hanno un limite per ticket (5) e uno per utente su tutti i ticket: `MFA_USER_MAX_FAILURES` errori (default 10) in `MFA_USER_FAILURE_SECONDS` secondi (default 3600), poi 429 fino alla fine della finestra; valori minori di 1 fermano l'avvio con `fmc_auth.E004`. Lo sblocco dello staff è l'azione `mfa-reset` della gestione utenti; un progetto con la sua gestione lo monta con `mfa.remove_all(user)` e il segnale `mfa_reset`.
+
+**Metodi spenti o non ammessi** (AU02, voluto). Un metodo spento dal `.env` (`MFA_TOTP_ACT`, `MFA_PASSKEY_ACT`) o non ammesso per il gruppo dell'utente (`MFA_METHODS_*`) **conta come assente**: i suoi dati restano in tabella e tornano validi se si riaccende. Chi resta senza metodi ammessi, se il suo gruppo ha la doppia chiave obbligatoria e resta un metodo ammesso, al prossimo accesso ne configura uno con il ticket (quindi con la sola password, come alla prima configurazione); altrimenti entra con la sola password. Il controllo `fmc_auth.W002` (tag `database`, quindi con `check --database default` o all'avvio dei test e di `migrate`) segnala quanti utenti hanno solo metodi spenti.
 
 ## Impostazioni
 
@@ -279,7 +281,7 @@ La casella delle Impostazioni (`fmc_django.system.settings.mail.app_mail()`) usa
 
 ## Email in uscita
 
-Dalla 0.9.0. Le email di sistema (reset della password, avvisi di password, email e doppia chiave) passano da una tabella: non si perdono se il processo si riavvia o la posta è giù (D14).
+Dalla 0.9.0. Le email di sistema (reset della password, avvisi di password, email e doppia chiave) passano da una tabella: una volta scritta la riga, l'email non si perde se il processo si riavvia o la posta è giù (D14). Quando la riga nasce, in «Limiti accettati».
 
 **Installazione**: in `INSTALLED_APPS` `"fmc_django.system.mail"`, poi `python manage.py migrate` (tabella `fmc_mail_outgoingemail`). Chi non installa l'app continua come prima: il pacchetto non spedisce email e i segnali di `auth/signals.py` non cambiano.
 
@@ -294,7 +296,7 @@ enqueue(kind, params, expires=None)    # expires: timedelta da adesso o datetime
 
 - `enqueue` scrive la riga **nella transazione corrente** e dopo il commit fa subito un primo tentativo in un thread, fuori dalla richiesta. Se la transazione si annulla non resta niente. Un `kind` non registrato è un `ValueError`.
 - Il gestore solleva un'eccezione quando l'invio fallisce (mai `fail_silently=True`), e `SkipEmail` quando non c'è più niente da inviare: la riga si cancella senza errore.
-- `params` è un dict di JSON semplice (testi, numeri, booleani, `None`, liste, dict), al massimo 2000 caratteri e 255 per valore. Sono rifiutate (`ValueError`) le chiavi il cui nome contiene `token`, `password`, `secret`, `link`, `url`, `body`, `subject` o `html`.
+- `params` è un dict di JSON semplice (testi, numeri, booleani, `None`, liste, dict), al massimo 2000 caratteri e 255 per valore. Sono rifiutate (`ValueError`) le chiavi il cui nome contiene `token`, `password`, `passwd`, `pwd`, `secret`, `link`, `url`, `body`, `subject` o `html`, e quelle con una parola intera `pin`, `pincode`, `otp`, `otpcode` o `totp` (`pin`, `newPin`, `user_otp`; non `shipping_id` né `footprint`). `code` è ammessa (`country_code`): un codice monouso non va comunque messo in `params`.
 - Il gestore gira fuori dalla richiesta: lingua e protocollo stanno in `params` (`translation.override`).
 - **Un gestore può girare più di una volta**: ciò che deve succedere una volta sola (una riga di log) va dopo l'invio riuscito.
 
@@ -359,12 +361,18 @@ class Command(BaseCommand):
 Senza il lavoro pianificato i secondi tentativi non partono.
 
 - **Tentativi**: dopo 1, 5, 15, 60 minuti, poi ogni 6 ore, fino alla scadenza della riga: `expires_at`, e comunque `EMAIL_RETRY_HOURS` ore dall'`enqueue` (setting, default `24`; il progetto lo legge dal `.env` con `cast=int`; meno di 1 è l'errore `fmc_mail.E001`). L'ultimo tentativo è anticipato a 5 minuti dalla scadenza.
-- **Rinuncia**: quando non c'è più tempo la riga prende `failed_at`, perde `params` e parte il segnale `email_delivery_failed(sender, kind, params, error)`, con `error` il solo nome del tipo di errore (L10). Parte con `send()` nella stessa transazione: da lì il progetto scrive la riga di Log (mai dati personali). Parte anche per una riga trovata scaduta dopo un invio fallito. Le righe abbandonate si cancellano dopo 30 giorni; una riga scaduta si cancella senza inviare.
+- **Rinuncia**: quando non c'è più tempo la riga prende `failed_at`, perde `params` e parte il segnale `email_delivery_failed(sender, kind, params, error)`, con `error` il solo nome del tipo di errore (L10). Parte con `send()` nella stessa transazione: da lì il progetto scrive la riga di Log (mai dati personali). Parte anche per una riga trovata scaduta, che si cancella senza inviare: `error` è quello dell'ultimo invio fallito, o `"Expired"` se nessuno l'aveva mai tentata. Le righe abbandonate si cancellano dopo 30 giorni.
 - **Riga finale**: `send_outgoing_emails: sent=1, postponed=0, failed=0, expired=0, skipped=0, deleted=0`. Con `--dry-run`: `[dry-run] send_outgoing_emails: due=1, expired=0, deleted=0`, senza toccare niente.
-- **Esito**: `0` anche con la posta giù (ogni `OSError`: SMTP, rete, tempo scaduto), così il lavoro pianificato non risulta rotto; errore per un difetto del sito (un'altra eccezione del gestore o di un ricevente del segnale, un `kind` non più registrato). Il controllo `fmc_mail.W001` (con `check --database default`, `migrate` e i test) avvisa delle righe con un `kind` che nessuno registra.
+- **Esito**: `0` anche con la posta giù (`OSError`: SMTP, rete, tempo scaduto), così il lavoro pianificato non risulta rotto; errore, con i nomi dei tipi nel messaggio, per un difetto del sito: un file che manca o non si legge (`FileNotFoundError`, `PermissionError`, `IsADirectoryError`, `NotADirectoryError`: un allegato, il logo), un'altra eccezione del gestore o di un ricevente del segnale, un `kind` non più registrato. La riga si riprova come le altre.
+- **Controlli**: `fmc_mail.W001` (con `check --database default`, `migrate` e i test) avvisa delle righe con un `kind` che nessuno registra; `fmc_mail.W002` avvisa se `EMAIL_TIMEOUT` è vuoto (il default di Django) o non è fra 1 e 599 secondi: un invio appeso bloccherebbe il comando e, finita la prenotazione, un altro processo rimanderebbe la stessa email. Nei settings, per esempio `EMAIL_TIMEOUT = 30`.
 - **Due processi** non inviano la stessa email: prima dell'invio la riga si prenota per 10 minuti (su PostgreSQL con `select_for_update(skip_locked=True)`; su SQLite con un aggiornamento condizionato).
 
-**Limiti accettati.** Se il processo muore fra l'invio riuscito e la cancellazione della riga, quell'email parte due volte. Lo stesso se un invio dura più di 10 minuti: impostare `EMAIL_TIMEOUT`. Se il processo muore durante un invio, la riga torna disponibile dopo 10 minuti.
+**Limiti accettati.**
+
+- **Quando nasce la riga.** Nella transazione del chiamante, se ce n'è una: gli avvisi della doppia chiave (segnali `mfa_*`, inviati dentro la transazione) stanno con la modifica. `password_changed` ed `email_changed` partono **dopo** il commit: la riga nasce in una transazione sua, e un riavvio fra il commit della modifica e il ricevitore perde quell'avviso. Il reset chiesto dal visitatore non modifica niente nel database: la riga si scrive durante la richiesta, fuori da ogni transazione, prima della risposta.
+- **Doppio invio**: se il processo muore fra l'invio riuscito e la cancellazione della riga, o se la cancellazione fallisce (database non raggiungibile), quell'email parte due volte; lo stesso se un invio dura più di 10 minuti (`EMAIL_TIMEOUT`). Se il processo muore durante un invio, la riga torna disponibile dopo 10 minuti.
+- **Primo tentativo**: gira in un thread daemon. Un comando breve che accoda può uscire prima che parta: l'email la manda il lavoro pianificato.
+- **Ricevitore che solleva**: se un ricevitore di `email_delivery_failed` fallisce, la riga resta com'era e dopo la prenotazione si riprova (l'invio compreso, se non è scaduta): il ricevitore scrive il suo log e non fa altro che possa fallire.
 
 **Cosa non mettere in coda**: le email di lavoro il cui esito serve subito a schermo (invio di un documento, un avviso a un cliente dal gestionale): si spediscono nella richiesta, con `app_mail()`.
 

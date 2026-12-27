@@ -31,6 +31,10 @@ CLAIM_TIME = timedelta(minutes=10)
 # The attempt before the deadline comes this early, so a command that runs every 5 minutes still makes it.
 LAST_ATTEMPT_MARGIN = timedelta(minutes=5)
 FAILED_KEPT = timedelta(days=30)
+# D14: OSError too, but a missing or unreadable file (attachment, logo) is a bug of the site, not the mail down.
+FILE_ERRORS = (FileNotFoundError, PermissionError, IsADirectoryError, NotADirectoryError)
+# The `error` of the signal for a row that expired before anybody tried it.
+NEVER_TRIED = "Expired"
 
 SENT, POSTPONED, FAILED, EXPIRED, SKIPPED, DELETED = "sent", "postponed", "failed", "expired", "skipped", "deleted"
 OUTCOMES = (SENT, POSTPONED, FAILED, EXPIRED, SKIPPED, DELETED)
@@ -102,17 +106,22 @@ def claim(pk, due_by):
     return row if taken else None
 
 
+def _mail_is_down(failure):
+    # OSError covers SMTP, sockets and timeouts. Anything else is a bug to fix.
+    return isinstance(failure, OSError) and not isinstance(failure, FILE_ERRORS)
+
+
 def process(pk, due_by):
-    """Claim a row and try it once, outside any transaction: `(outcome, programming_error)`.
+    """Claim a row and try it once, outside any transaction: `(outcome, name of the bug or None)`.
 
     The outcome is None when the row is not ours to try.
     """
     row = claim(pk, due_by)
     if row is None:
-        return None, False
+        return None, None
     if row.expires_at is not None and row.expires_at <= timezone.now():
         _drop_expired(row)
-        return EXPIRED, False
+        return EXPIRED, None
     try:
         handler = handler_for(row.kind)
         if handler is None:
@@ -120,32 +129,32 @@ def process(pk, due_by):
         handler(copy.deepcopy(row.params))
     except SkipEmail:
         _model().objects.filter(pk=row.pk).delete()
-        return SKIPPED, False
+        return SKIPPED, None
     except Exception as failure:
-        # OSError covers SMTP, sockets and timeouts: the mail is down. Anything else is a bug to fix.
-        return _postpone(row, failure), not isinstance(failure, OSError)
+        return _postpone(row, failure), None if _mail_is_down(failure) else type(failure).__name__
     _model().objects.filter(pk=row.pk).delete()
-    return SENT, False
+    return SENT, None
 
 
 def send_due():
-    """Try every due row once and drop the old failed ones: `(counts by outcome, programming errors)`."""
+    """Try every due row once and drop the old failed ones: `(counts by outcome, names of the bugs)`."""
     started = timezone.now()
     rows = _model().objects.filter(failed_at__isnull=True, next_attempt_at__lte=started)
-    counts, errors = Counter(), 0
+    counts, bugs = Counter(), []
     for pk in list(rows.order_by("next_attempt_at", "pk").values_list("pk", flat=True)):
         try:
-            outcome, broken = process(pk, started)
+            outcome, bug = process(pk, started)
         except Exception as failure:
             # A receiver of the signal or the database: the other emails go on.
             _report(f"#{pk}", failure)
-            errors += 1
+            bugs.append(type(failure).__name__)
             continue
         if outcome:
             counts[outcome] += 1
-        errors += broken
+        if bug:
+            bugs.append(bug)
     counts[DELETED] = _model().objects.filter(failed_at__lt=started - FAILED_KEPT).delete()[0]
-    return counts, errors
+    return counts, bugs
 
 
 def count_due():
@@ -197,25 +206,25 @@ def _give_up(row, now):
             .update(attempts=row.attempts, last_error=row.last_error, failed_at=now, params={})
         )
         if marked:
-            _tell_the_project(row)
+            _tell_the_project(row, row.last_error)
 
 
 def _drop_expired(row):
-    """An expired email is not sent; if it had failed, the project is told that it never left."""
+    """An expired email is not sent; the project is told that it never left, also if nobody tried it."""
     with transaction.atomic():
         deleted = _model().objects.filter(pk=row.pk).delete()[0]
-        if deleted and row.attempts:
-            _tell_the_project(row)
+        if deleted:
+            _tell_the_project(row, row.last_error if row.attempts else NEVER_TRIED)
 
 
-def _tell_the_project(row):
-    email_delivery_failed.send(_model(), kind=row.kind, params=row.params, error=row.last_error)
+def _tell_the_project(row, error):
+    email_delivery_failed.send(_model(), kind=row.kind, params=row.params, error=error)
 
 
 def _report(what, failure):
     # L10: the type and, for a bug, the line: the message may hold an address or the internal network.
     where = ""
-    if not isinstance(failure, OSError) and failure.__traceback__ is not None:
+    if not _mail_is_down(failure) and failure.__traceback__ is not None:
         frame = traceback.extract_tb(failure.__traceback__)[-1]
         where = f" at {frame.filename}:{frame.lineno}"
     logger.error("Outgoing email %s not sent: %s%s", what, type(failure).__name__, where)

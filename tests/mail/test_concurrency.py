@@ -41,5 +41,5 @@ class TwoRunsAtOnceTests(TransactionTestCase):
         self.assertEqual([worker.error for worker in workers], [None, None])
         self.assertEqual(sorted(sent), [0, 1, 2, 3])
         self.assertEqual(sum(worker.result[0][queue.SENT] for worker in workers), 4)
-        self.assertEqual([worker.result[1] for worker in workers], [0, 0])
+        self.assertEqual([worker.result[1] for worker in workers], [[], []])
         self.assertFalse(OutgoingEmail.objects.exists())

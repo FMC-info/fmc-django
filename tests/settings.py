@@ -46,6 +46,8 @@ INSTALLED_APPS = [
     "tests.reasons_app",
 ]
 ROOT_URLCONF = "tests.urls"
+# fmc_mail.W002: the queue of the emails wants a timeout.
+EMAIL_TIMEOUT = 30
 # Object codes of the models of tests/models.py (L33); the package tables have their own.
 FMC_LOG_OBJECTS = {
     "tests.Folder": "FD",

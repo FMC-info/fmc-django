@@ -2,12 +2,15 @@
 
 `fmc_mail.E001`: EMAIL_RETRY_HOURS is not a whole number of at least 1.
 `fmc_mail.W001`: rows wait with a kind that no handler is registered for (tag `database`).
+`fmc_mail.W002`: EMAIL_TIMEOUT is empty, or not shorter than the time a row belongs to who sends it.
 """
 
+from django.conf import settings
 from django.core.checks import Error, Tags, Warning, register
 
 from fmc_django.common.settings import fmc_setting
 
+from .delivery import CLAIM_TIME
 from .registry import registered_kinds
 
 
@@ -21,6 +24,22 @@ def check_retry_hours(app_configs, **kwargs):
             "EMAIL_RETRY_HOURS must be a whole number of at least 1.",
             hint="Read it with cast=int; the default is 24.",
             id="fmc_mail.E001",
+        )
+    ]
+
+
+@register()
+def check_email_timeout(app_configs, **kwargs):
+    """W002: a sending that hangs blocks the command, and past the claim another process sends it again."""
+    timeout = getattr(settings, "EMAIL_TIMEOUT", None)
+    claim = int(CLAIM_TIME.total_seconds())
+    if isinstance(timeout, int | float) and 0 < timeout < claim:
+        return []
+    return [
+        Warning(
+            f"EMAIL_TIMEOUT must be a number of seconds between 1 and {claim - 1}.",
+            hint="Django has no timeout by default: set for example EMAIL_TIMEOUT = 30.",
+            id="fmc_mail.W002",
         )
     ]
 
