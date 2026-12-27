@@ -9,6 +9,8 @@
 - **`Cache-Control: no-store`** sulle risposte con il segreto TOTP e con i codici di riserva.
 - Nuovi test di guardia: un link di recupero chiesto prima di un cambio di email non vale più; ogni vista anonima che accetta scritture ha un limite suo.
 - **Requisiti della password dal backend** (D23): `GET config/` aggiunge `password_rules`, `[{rule, value?, text}]` ricavato dai validatori attivi (`minlength`, `similarity`, `common`, `numeric`, `uppercase`, `lowercase`, `digit`, `special`; `text` per un validatore non riconosciuto). Sempre anonima, senza query né righe di log; `login_field` invariato.
+- Controllo di sistema `fmc_auth.E008`: un validatore di `AUTH_PASSWORD_VALIDATORS` che non si crea o non ha `get_help_text` ferma `check` e `migrate`, invece di un 500 su `config/`.
+- La password provvisoria si genera anche con un validatore del progetto il cui `min_length` è `None` o non è un numero intero.
 - Nuovo `fmc_django.common.passwords.password_validators(min_length=12, composition=False)` per `AUTH_PASSWORD_VALIDATORS`: i quattro validatori di Django e, con `composition=True`, i quattro di composizione del pacchetto.
 - Nuovo `fmc_django.common.validators.MinimumLengthValidator`: il messaggio «password troppo corta» esce tradotto (quello di Django 6 resta in inglese).
 - **Password provvisoria**: la lunghezza segue il minimo dei validatori attivi (19 caratteri fino a un minimo di 19, poi a gruppi di 5 in più). Prima, con un minimo oltre 19, non si generava.

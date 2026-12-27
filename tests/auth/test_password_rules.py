@@ -4,11 +4,12 @@ from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
-from django.test import TestCase, override_settings
+from django.test import TestCase, modify_settings, override_settings
 from django.utils import translation
 from rest_framework.test import APIClient
 
 from fmc_django.auth import passwords
+from fmc_django.auth.checks import check_password_validators
 from fmc_django.common.passwords import password_validators
 from fmc_django.common.validators import UppercasePasswordValidator
 from fmc_django.system.log.models import Log
@@ -112,9 +113,12 @@ class PasswordRulesTests(TestCase):
     def test_no_validators_no_rules(self):
         self.assertEqual(rules(), [])
 
+    @modify_settings(MIDDLEWARE={"append": "django.middleware.locale.LocaleMiddleware"})
     def test_the_texts_are_in_the_language_of_the_request(self):
-        with translation.override("it"):
-            self.assertEqual(rules()[1]["text"], "La tua password deve contenere almeno 12 caratteri.")
+        # The override restores the language that the middleware leaves active on the thread.
+        with translation.override("en"):
+            answer = APIClient().get(CONFIG, HTTP_ACCEPT_LANGUAGE="it").json()
+        self.assertEqual(answer["password_rules"][1]["text"], "La tua password deve contenere almeno 12 caratteri.")
 
     def test_no_query_no_log_row_and_the_same_answer_for_everyone(self):
         with self.assertNumQueries(0):
@@ -127,6 +131,44 @@ class PasswordRulesTests(TestCase):
         client = APIClient()
         client.force_login(get_user_model().objects.create_user(name, password="x-long-password-1"))
         self.assertEqual(client.get(CONFIG).json(), anonymous.json())
+
+
+class SilentValidator:
+    """No `get_help_text`: `config/` could not describe it."""
+
+    def validate(self, password, user=None):
+        pass
+
+
+class OddLengthValidator(ProjectValidator):
+    """A validator of the project whose `min_length` is not a number."""
+
+    def __init__(self, min_length=None):
+        self.min_length = min_length
+
+
+class PasswordValidatorsCheckTests(TestCase):
+    def errors(self, *entries):
+        with override_settings(AUTH_PASSWORD_VALIDATORS=list(entries)):
+            return check_password_validators(None)
+
+    def test_a_good_configuration_has_no_error(self):
+        self.assertEqual(check_password_validators(None), [])
+        self.assertEqual(self.errors(*password_validators(composition=True)), [])
+        self.assertEqual(self.errors({"NAME": f"{__name__}.ProjectValidator"}), [])
+
+    def test_a_validator_that_cannot_be_used_is_an_error_with_its_name(self):
+        broken = {
+            "name": {"NAME": f"{DJANGO}.NoSuchValidator"},
+            "option": {"NAME": f"{PACKAGE}.MinimumLengthValidator", "OPTIONS": {"minimum": 12}},
+            "help": {"NAME": f"{__name__}.SilentValidator"},
+        }
+        for case, entry in broken.items():
+            with self.subTest(case=case):
+                found = self.errors(*password_validators(), entry)
+                self.assertEqual([error.id for error in found], ["fmc_auth.E008"])
+                self.assertIn(entry["NAME"], found[0].msg)
+        self.assertEqual(len(self.errors(*broken.values())), 3)
 
 
 class TemporaryPasswordLengthTests(TestCase):
@@ -146,6 +188,13 @@ class TemporaryPasswordLengthTests(TestCase):
     def test_the_minimum_length_validator_of_django_counts_too(self):
         settings = [{"NAME": f"{DJANGO}.MinimumLengthValidator", "OPTIONS": {"min_length": 24}}]
         self.assertEqual(len(self.generated(settings)), 24)
+
+    def test_a_minimum_that_is_not_a_number_is_ignored(self):
+        for value in (None, "30", 0):
+            odd = {"NAME": f"{__name__}.OddLengthValidator", "OPTIONS": {"min_length": value}}
+            with self.subTest(value=value):
+                self.assertEqual(len(self.generated([odd])), 19)
+                self.assertEqual(len(self.generated([odd, *password_validators(24)])), 24)
 
     def test_the_longest_minimum_wins(self):
         settings = [

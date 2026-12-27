@@ -7,11 +7,13 @@ serve: il codice da app la chiave di cifratura (D38), la passkey dominio e indir
 `fmc_auth.W005`: un'autenticazione DRF diversa dalla sessione e il middleware del cambio obbligato manca.
 `fmc_auth.E005`: una vista DRF dell'URLconf non ha il blocco del cambio obbligato (basi di `common.views`).
 `fmc_auth.E006`, `fmc_auth.E007`: in produzione `DEBUG` acceso o email d'errore in HTML (variabili locali visibili).
+`fmc_auth.E008`: un validatore di `AUTH_PASSWORD_VALIDATORS` non si crea o non si descrive (`config/` darebbe 500).
 """
 
 import functools
 
 from django.conf import settings
+from django.contrib.auth import password_validation
 from django.core.checks import Error, Tags, Warning, register
 from django.core.exceptions import ImproperlyConfigured
 from django.urls import get_resolver
@@ -22,6 +24,28 @@ from fmc_django.common.fields import encryption_available
 from fmc_django.common.settings import fmc_setting
 
 from .mfa import METHODS, PASSKEY, TOTP, split_setting
+from .password_rules import password_rules
+
+
+@register()
+def check_password_validators(app_configs, **kwargs):
+    """E008: a validator that cannot be built or described breaks `config/`, read by the login page."""
+    errors = []
+    for entry in settings.AUTH_PASSWORD_VALIDATORS:
+        try:
+            # One at a time, to name the broken one.
+            password_rules(password_validation.get_password_validators([entry]))
+        except Exception as failure:
+            name = entry.get("NAME") if isinstance(entry, dict) else entry
+            errors.append(
+                Error(
+                    f"The password validator {name!r} of AUTH_PASSWORD_VALIDATORS cannot be used "
+                    f"({type(failure).__name__}: {failure}).",
+                    hint="Check NAME and OPTIONS; a validator needs validate() and get_help_text().",
+                    id="fmc_auth.E008",
+                )
+            )
+    return errors
 
 
 def _key_set():

@@ -180,6 +180,7 @@ Cosa deve fare un progetto, in quest'ordine:
    | `fmc_auth.W003` (avviso) | il middleware manca o sta prima di `AuthenticationMiddleware`: le pagine non DRF, e le viste DRF che rispondono prima del controllo delle basi, restano aperte a chi ha la password provvisoria |
    | `fmc_auth.W004` (avviso) | il backend del pacchetto manca o non è il primo: una password provvisoria scaduta apre ancora la sessione |
    | `fmc_auth.W005` (avviso) | come W003, con un'autenticazione DRF di default diversa dalla sessione |
+   | `fmc_auth.E008` (errore, dalla 0.9.0) | un validatore di `AUTH_PASSWORD_VALIDATORS` non si crea (`NAME` o `OPTIONS` sbagliati) o non ha `get_help_text`: `GET config/`, letta dalla pagina di accesso, risponderebbe 500 |
 
 6. **Solo per passare all'accesso con il nome utente**: prima della migrazione si cercano nel database i nomi che differiscono solo per le maiuscole (`SELECT lower(username), count(*) FROM <tabella degli utenti> GROUP BY 1 HAVING count(*) > 1`) e si correggono uno per uno: il vincolo li rifiuterebbe.
 

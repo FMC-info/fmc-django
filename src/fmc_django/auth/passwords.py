@@ -34,7 +34,7 @@ LOWER = "abcdefghijkmnpqrstuvwxyz"
 UPPER = "ABCDEFGHJKLMNPQRSTUVWXYZ"
 DIGITS = "23456789"
 ALPHABET = LOWER + UPPER + DIGITS
-# Quattro gruppi di quattro: 16 caratteri casuali, circa 90 bit. Di più se il minimo dei validatori lo chiede.
+# AU14: four groups of four, 16 random characters (about 90 bits); more groups when a validator asks.
 GROUPS, GROUP_LENGTH = 4, 4
 # D23: one of the characters of SpecialCharactersPasswordValidator ("-" is not), easy to dictate.
 SEPARATOR = "."
@@ -49,7 +49,8 @@ HAS_EMAIL = _("This user has an email and can recover the password alone: confir
 def _groups():
     """How many groups reach the longest `min_length` of the active validators, never fewer than GROUPS."""
     # Duck typing: a validator of the project with its own `min_length` counts too.
-    minimum = max((getattr(v, "min_length", 0) for v in get_default_password_validators()), default=0)
+    lengths = [getattr(v, "min_length", None) or 0 for v in get_default_password_validators()]
+    minimum = max((length for length in lengths if isinstance(length, int)), default=0)
     # Each group adds its characters and one separator, except the first.
     return max(GROUPS, -(-(minimum + 1) // (GROUP_LENGTH + 1)))
 

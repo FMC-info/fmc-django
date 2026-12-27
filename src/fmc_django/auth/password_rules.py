@@ -19,10 +19,12 @@ _RULES = {
 }
 
 
-def password_rules():
-    """`[{rule, value?, text}]` of the active validators, in their order; `rule` is "text" for an unknown one."""
+def password_rules(active=None):
+    """`[{rule, value?, text}]` of the active validators (or `active`), in order; `rule` is "text" when unknown."""
+    if active is None:
+        active = password_validation.get_default_password_validators()
     rules = []
-    for validator in password_validation.get_default_password_validators():
+    for validator in active:
         name, attribute = _RULES.get(type(validator), ("text", None))
         rule = {"rule": name, "text": str(validator.get_help_text())}
         if attribute:
