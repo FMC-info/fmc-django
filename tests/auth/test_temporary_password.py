@@ -34,9 +34,11 @@ from fmc_django.auth.middleware import (
     READ_ONLY_URL_NAMES,
 )
 from fmc_django.auth.models import PasswordChangeRequired
+from fmc_django.auth.password_rules import password_rules
 from fmc_django.auth.views import SetPasswordView
 from fmc_django.common import validators
 from fmc_django.common.exceptions import ConfirmationRequired
+from fmc_django.common.passwords import password_validators
 from tests.urls import urlpatterns as test_urlpatterns
 
 from .modes import EMAIL_LOGIN, LOGIN, username_login_only
@@ -81,9 +83,20 @@ def stored_texts():
     return texts
 
 
+class NoPasswordValidator:
+    """Refuses every password, whatever its length."""
+
+    def validate(self, password, user=None):
+        raise ValidationError("No password is good enough.")
+
+    def get_help_text(self):
+        return "No password is good enough."
+
+
+# D23: composition on, the strictest case for the generator: 0.7.0 and 0.7.1 failed on these validators.
+@override_settings(AUTH_PASSWORD_VALIDATORS=password_validators(composition=True))
 class GenerationTests(TestCase):
     def test_the_tests_use_every_password_validator_of_the_package(self):
-        # D23: the defect of 0.7.0 and 0.7.1 passed because no test had these validators.
         package = {
             f"{validators.__name__}.{name}"
             for name, value in vars(validators).items()
@@ -122,17 +135,13 @@ class GenerationTests(TestCase):
         self.assertEqual(len({given for given, _ in seen}), 3)
         self.assertEqual(seen[-1], (password, user))
 
-    @override_settings(
-        AUTH_PASSWORD_VALIDATORS=[
-            {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator", "OPTIONS": {"min_length": 60}}
-        ]
-    )
+    @override_settings(AUTH_PASSWORD_VALIDATORS=[{"NAME": f"{__name__}.NoPasswordValidator"}])
     def test_validators_that_refuse_every_password_are_a_clear_configuration_error(self):
         with self.assertRaises(ImproperlyConfigured) as caught:
             passwords.generate_temporary_password()
         # How many attempts and which rule refuses, so the settings can be fixed.
         self.assertIn(f"{passwords.ATTEMPTS} attempts", str(caught.exception))
-        self.assertIn("at least 60 characters", str(caught.exception))
+        self.assertIn("No password is good enough.", str(caught.exception))
 
 
 class HierarchyTests(TestCase):
@@ -456,7 +465,7 @@ class ProfileAndConfigDuringTheChangeTests(TestCase):
         self.blocked()
         response = self.client.get(self.CONFIG)
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"login_field": LOGIN})
+        self.assertEqual(response.json(), {"login_field": LOGIN, "password_rules": password_rules()})
 
     def test_without_the_block_the_flag_is_off_and_the_profile_is_editable(self):
         self.client.force_login(self.target)
@@ -477,10 +486,10 @@ class ProfileAndConfigDuringTheChangeTests(TestCase):
         )
         self.assertIs(self.client.get(self.ME).json()["password_change_required"], False)
 
-    def test_the_config_is_public_and_says_only_the_login_field(self):
+    def test_the_config_is_public_and_says_only_the_login_field_and_the_password_rules(self):
         response = APIClient().get(self.CONFIG)
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"login_field": LOGIN})
+        self.assertEqual(response.json(), {"login_field": LOGIN, "password_rules": password_rules()})
 
     def test_the_config_accepts_only_reading(self):
         client = APIClient()

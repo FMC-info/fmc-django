@@ -10,10 +10,14 @@ import re
 from datetime import date, datetime
 from typing import NamedTuple
 
+from django.contrib.auth import password_validation
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 from django.utils.deconstruct import deconstructible
 from django.utils.translation import gettext_lazy as _
+
+# D23: aliased on purpose, makemessages must not copy a msgid of Django into the package catalog.
+from django.utils.translation import ngettext as django_ngettext
 from django.utils.translation import ngettext_lazy
 
 from fmc_django.common.provinces import PROVINCE_CODES
@@ -181,6 +185,25 @@ class AspectRatioValidator:
 
     def __hash__(self):
         return hash((self.width, self.height, self.tolerance))
+
+
+class MinimumLengthValidator(password_validation.MinimumLengthValidator):
+    """The one of Django, with an error message that its catalogues translate."""
+
+    # validate() too: a Django without get_error_message() would keep its own untranslated text.
+    def validate(self, password, user=None):
+        try:
+            super().validate(password, user)
+        except ValidationError as error:
+            raise ValidationError(self.get_error_message(), code=error.code, params=error.params) from None
+
+    def get_error_message(self):
+        # D23: Django looks up a msgid with "%d" that its catalogues do not have; this one they have.
+        return django_ngettext(
+            "This password is too short. It must contain at least %(min_length)d character.",
+            "This password is too short. It must contain at least %(min_length)d characters.",
+            self.min_length,
+        ) % {"min_length": self.min_length}
 
 
 class SpecialCharactersPasswordValidator:

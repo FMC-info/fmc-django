@@ -16,7 +16,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.contrib.auth.password_validation import validate_password
+from django.contrib.auth.password_validation import get_default_password_validators, validate_password
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.db import transaction
 from django.utils import timezone
@@ -34,7 +34,7 @@ LOWER = "abcdefghijkmnpqrstuvwxyz"
 UPPER = "ABCDEFGHJKLMNPQRSTUVWXYZ"
 DIGITS = "23456789"
 ALPHABET = LOWER + UPPER + DIGITS
-# Quattro gruppi di quattro: 16 caratteri casuali, circa 90 bit.
+# Quattro gruppi di quattro: 16 caratteri casuali, circa 90 bit. Di più se il minimo dei validatori lo chiede.
 GROUPS, GROUP_LENGTH = 4, 4
 # D23: one of the characters of SpecialCharactersPasswordValidator ("-" is not), easy to dictate.
 SEPARATOR = "."
@@ -46,12 +46,21 @@ ON_SUPERUSER = _("Only a superuser can give a temporary password to a superuser.
 HAS_EMAIL = _("This user has an email and can recover the password alone: confirm to give a temporary password anyway.")
 
 
+def _groups():
+    """How many groups reach the longest `min_length` of the active validators, never fewer than GROUPS."""
+    # Duck typing: a validator of the project with its own `min_length` counts too.
+    minimum = max((getattr(v, "min_length", 0) for v in get_default_password_validators()), default=0)
+    # Each group adds its characters and one separator, except the first.
+    return max(GROUPS, -(-(minimum + 1) // (GROUP_LENGTH + 1)))
+
+
 def generate_temporary_password(user=None):
     """A random password accepted by AUTH_PASSWORD_VALIDATORS, with lower and upper case letters and digits."""
     rng = secrets.SystemRandom()
+    groups = _groups()
     for _attempt in range(ATTEMPTS):
         chars = [secrets.choice(LOWER), secrets.choice(UPPER), secrets.choice(DIGITS)]
-        chars += [secrets.choice(ALPHABET) for _ in range(GROUPS * GROUP_LENGTH - len(chars))]
+        chars += [secrets.choice(ALPHABET) for _ in range(groups * GROUP_LENGTH - len(chars))]
         rng.shuffle(chars)
         password = SEPARATOR.join("".join(chars[i : i + GROUP_LENGTH]) for i in range(0, len(chars), GROUP_LENGTH))
         try:
@@ -61,8 +70,9 @@ def generate_temporary_password(user=None):
             continue
         return password
     raise ImproperlyConfigured(
-        f"AUTH_PASSWORD_VALIDATORS refused every temporary password in {ATTEMPTS} attempts (16 letters and "
-        f'digits in 4 groups separated by "{SEPARATOR}"). Last refusal: {reasons}'
+        f"AUTH_PASSWORD_VALIDATORS refused every temporary password in {ATTEMPTS} attempts "
+        f"({groups * GROUP_LENGTH} letters and digits in {groups} groups separated by "
+        f'"{SEPARATOR}"). Last refusal: {reasons}'
     )
 
 

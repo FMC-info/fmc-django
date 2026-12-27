@@ -108,7 +108,7 @@ class HourlySerializer(serializers.ModelSerializer):
 
 ## Accesso e doppia chiave
 
-In `INSTALLED_APPS` `"fmc_django.auth"`; il modello Utente del progetto eredita da una delle due basi astratte di `fmc_django.auth.models`, con `class Meta(<Base>.Meta)`: `AbstractEmailUser` (si entra con l'email) o `AbstractUsernameUser` (si entra con il nome utente; nome utente ed email facoltativa unici senza distinguere le maiuscole, con i vincoli `Lower("username")` e `Lower("email")`; l'email serve solo al recupero della password). Con il nome utente accesso, recupero della password e `reset_mfa` non distinguono le maiuscole («MARIO» trova «Mario»), e la gestione degli utenti risponde 400 sul campo `username` a un nome che differisce da un altro solo per le maiuscole. Il campo di accesso delle viste lo decide la base (`USERNAME_FIELD`): con il nome utente login e richiesta del reset chiedono `username` e i segnali `login_failed` e `password_reset_requested` portano `login` (il nome inviato) più `email` (`None` se l'utente non c'è o non ha l'email; per il reset è l'email a cui mandare il link, da `login_field.reset_recipient(valore)`, che restituisce `None` per chi non ha l'email o è disattivato) (la risposta della vista resta la stessa). Gli URL si includono sotto `/api/auth/`: `path("api/auth/", include("fmc_django.auth.urls"))`. `GET config/` (`LoginConfigView`, pubblica, sola lettura) risponde `{"login_field": "email"}` o `{"login_field": "username"}`: il frontend sceglie «Email» o «Nome utente» nella pagina di accesso. Nei `DEFAULT_THROTTLE_RATES` servono gli scope `login_ip`, `login_user`, `password_reset_ip`, `password_reset_email`, `password_reset_confirm`, `password_change` e `mfa_verify`. `login_ip`, `login_user` (dalla 0.8.2) e `password_change` contano solo i tentativi falliti: la richiesta prende il posto prima della risposta e lo restituisce se la password era giusta (nell'accesso solo una `POST` con risposta sotto 400); nell'accesso restano contati anche il corpo non valido, il metodo non ammesso, `OPTIONS` e il 429. `mfa_verify`, per IP, dalla 0.8.3 restituisce il posto solo alla verifica riuscita del secondo passo (`mfa/verify/`, 204); contano ogni richiesta le opzioni della passkey (`mfa/passkey/login-options/`) e la configurazione di un metodo (con il ticket o da utente collegato), che usano lo stesso contatore. Una vista propria con i limiti dell'accesso mette `FailedLoginsOnlyMixin` (di `fmc_django.auth.throttling`) per primo, altrimenti conta ogni richiesta. Log ed email li collega il progetto ai segnali di `fmc_django.auth.signals`.
+In `INSTALLED_APPS` `"fmc_django.auth"`; il modello Utente del progetto eredita da una delle due basi astratte di `fmc_django.auth.models`, con `class Meta(<Base>.Meta)`: `AbstractEmailUser` (si entra con l'email) o `AbstractUsernameUser` (si entra con il nome utente; nome utente ed email facoltativa unici senza distinguere le maiuscole, con i vincoli `Lower("username")` e `Lower("email")`; l'email serve solo al recupero della password). Con il nome utente accesso, recupero della password e `reset_mfa` non distinguono le maiuscole («MARIO» trova «Mario»), e la gestione degli utenti risponde 400 sul campo `username` a un nome che differisce da un altro solo per le maiuscole. Il campo di accesso delle viste lo decide la base (`USERNAME_FIELD`): con il nome utente login e richiesta del reset chiedono `username` e i segnali `login_failed` e `password_reset_requested` portano `login` (il nome inviato) più `email` (`None` se l'utente non c'è o non ha l'email; per il reset è l'email a cui mandare il link, da `login_field.reset_recipient(valore)`, che restituisce `None` per chi non ha l'email o è disattivato) (la risposta della vista resta la stessa). Gli URL si includono sotto `/api/auth/`: `path("api/auth/", include("fmc_django.auth.urls"))`. `GET config/` (`LoginConfigView`, pubblica, sola lettura) risponde con il campo di accesso e i requisiti della password: vedi «Password» qui sotto. Nei `DEFAULT_THROTTLE_RATES` servono gli scope `login_ip`, `login_user`, `password_reset_ip`, `password_reset_email`, `password_reset_confirm`, `password_change` e `mfa_verify`. `login_ip`, `login_user` (dalla 0.8.2) e `password_change` contano solo i tentativi falliti: la richiesta prende il posto prima della risposta e lo restituisce se la password era giusta (nell'accesso solo una `POST` con risposta sotto 400); nell'accesso restano contati anche il corpo non valido, il metodo non ammesso, `OPTIONS` e il 429. `mfa_verify`, per IP, dalla 0.8.3 restituisce il posto solo alla verifica riuscita del secondo passo (`mfa/verify/`, 204); contano ogni richiesta le opzioni della passkey (`mfa/passkey/login-options/`) e la configurazione di un metodo (con il ticket o da utente collegato), che usano lo stesso contatore. Una vista propria con i limiti dell'accesso mette `FailedLoginsOnlyMixin` (di `fmc_django.auth.throttling`) per primo, altrimenti conta ogni richiesta. Log ed email li collega il progetto ai segnali di `fmc_django.auth.signals`.
 
 Cambio obbligato della password provvisoria: chi entra con una password provvisoria data dallo staff riceve `403` con `code: "password_change_required"` su ogni rotta tranne cambio della password, uscita, cookie CSRF e configurazione `auth-config` (sempre, con ogni metodo) e la lettura del profilo `auth-me` (solo GET, HEAD e OPTIONS: la modifica resta bloccata), finché non la cambia. Il frontend legge così il profilo e la configurazione per aprire la pagina del cambio invece di tornare all'accesso: il serializer del profilo del progetto dichiara `password_change_required = PasswordChangeRequiredField()` (di `fmc_django.auth.serializers`, sola lettura, `true` finché il cambio è obbligato) e la rotta del profilo si chiama `auth-me`. Altre rotte del progetto, con ogni metodo, in `FMC_AUTH_PASSWORD_CHANGE_ALLOWED`, per nome (senza namespace: nomi unici nel progetto); un test elenca le rotte ammesse e fallisce se l'elenco cambia senza aggiornarlo. Il blocco sta in due posti, con lo stesso elenco di rotte:
 
@@ -118,6 +118,49 @@ Cambio obbligato della password provvisoria: chi entra con una password provviso
 Un errore durante il controllo ferma la richiesta con lo stesso 403 e va in console senza dati personali; un errore di autenticazione resta quello di DRF. Costa una query per ogni richiesta di un utente collegato a una rotta non ammessa: la risposta resta sulla richiesta, legata all'utente, e la vista non la richiede (una seconda query solo se la vista autentica un utente diverso da quello della sessione). La password provvisoria scade dopo `PASSWORD_RESET_TIMEOUT`.
 
 La scadenza la fa rispettare il backend di autenticazione, **primo** dell'elenco: `AUTHENTICATION_BACKENDS = ["fmc_django.auth.backends.ModelBackend"]` (è il `ModelBackend` di Django, che in più rifiuta chi ha la provvisoria scaduta e non lascia provare i backend dopo; vale anche per `aauthenticate()` e `request.auser()`). Va nel backend e non solo nella vista di accesso del pacchetto perché la pagina di accesso di Django (anche quella dell'admin), l'autenticazione Basic di DRF e una sessione aperta prima della scadenza passano da `authenticate()` e da `get_user()`: così una provvisoria scaduta non diventa definitiva da nessuna strada, e una sessione già aperta torna anonima alla richiesta dopo la scadenza. Costa una query in più per ogni richiesta con la sessione. Il cambio della password rifiuta la provvisoria scaduta come password attuale. Senza il backend, o con un altro davanti, il controllo `fmc_auth.W004` avvisa che le pagine di accesso diverse da quella del pacchetto la lasciano ancora entrare.
+
+### Password
+
+Nei settings (D23), al posto dell'elenco scritto a mano:
+
+```python
+from fmc_django.common.passwords import password_validators
+
+AUTH_PASSWORD_VALIDATORS = password_validators(
+    min_length=config("PASSWORD_MIN_LENGTH", default=12, cast=int),
+    composition=config("PASSWORD_COMPOSITION_ACT", default=False, cast=bool),
+)
+```
+
+Sono i quattro validatori di Django (somiglianza con i dati dell'utente, lunghezza minima, password comuni, solo numeri), con la lunghezza di `fmc_django.common.validators.MinimumLengthValidator`: è quello di Django con il messaggio di errore che i suoi cataloghi traducono (con quello di Django «password troppo corta» esce in inglese). `composition=True` aggiunge i quattro di composizione del pacchetto (caratteri speciali, maiuscole, minuscole, numeri). La password provvisoria dello staff è di 19 caratteri, di più quando il minimo li supera (24 con minimo 20-24).
+
+**`GET /api/auth/config/`** (anonima, sola lettura, senza query né righe di log):
+
+```json
+{
+  "login_field": "username",
+  "password_rules": [
+    {"rule": "similarity", "text": "La tua password non può essere troppo simile alle altre tue informazioni personali."},
+    {"rule": "minlength", "value": 12, "text": "La tua password deve contenere almeno 12 caratteri."},
+    {"rule": "common", "text": "La tua password non può essere una password comunemente usata."},
+    {"rule": "numeric", "text": "La tua password non può essere interamente numerica."}
+  ]
+}
+```
+
+`login_field` (`email` o `username`) dice al frontend se scrivere «Email» o «Nome utente». `password_rules` segue i validatori attivi, nel loro ordine, con `text` (il testo di aiuto del validatore) nella lingua della richiesta:
+
+| `rule` | Validatore | `value` |
+|---|---|---|
+| `similarity` | somiglianza con i dati dell'utente (Django) | |
+| `minlength` | lunghezza minima (Django o pacchetto) | il minimo, sempre |
+| `common` | password comuni (Django) | |
+| `numeric` | non solo numeri (Django) | |
+| `uppercase`, `lowercase`, `digit` | maiuscole, minuscole, numeri (pacchetto) | `min_count`, solo se diverso da 1 |
+| `special` | caratteri speciali (pacchetto) | |
+| `text` | ogni altro validatore, sottoclassi di quelli sopra comprese: si mostra solo `text` | |
+
+I requisiti nel frontend sono un'indicazione: decide il backend, con `400` su `new_password`.
 
 ### Passare alla 0.7.0
 

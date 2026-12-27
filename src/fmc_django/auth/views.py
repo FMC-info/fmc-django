@@ -24,6 +24,7 @@ from fmc_django.system.log.context import log_context
 
 from . import mfa, passwords, signals
 from .login_field import email_login, login_field, signal_arguments
+from .password_rules import password_rules
 from .serializers import (
     ResetPasswordConfirmSerializer,
     SetPasswordSerializer,
@@ -89,18 +90,18 @@ class CsrfCookieView(APIView):
 
 
 class LoginConfigView(APIView):
-    """GET: the login field of the project, `{"login_field": "email" | "username" | ...}`.
+    """GET: `{"login_field": "email" | "username", "password_rules": [{"rule", "value"?, "text"}, ...]}`.
 
-    Public and read-only. The frontend reads it to show «Email» or «Username» on the login page and,
-    for a user who must change a temporary password, to open the page of the change instead of going
-    back to the login (the middleware lets this route through).
+    Public and read-only. The frontend reads it to show «Email» or «Username» on the login page, the
+    requirements of a new password (D23) and, for a user who must change a temporary password, to open
+    the page of the change instead of going back to the login (the middleware lets this route through).
     """
 
     authentication_classes = []
     permission_classes = [PublicReadOnly]
 
     def get(self, request):
-        return Response({"login_field": login_field()})
+        return Response({"login_field": login_field(), "password_rules": password_rules()})
 
 
 class LoginView(FailedLoginsOnlyMixin, SequentialThrottlesMixin, APIView):

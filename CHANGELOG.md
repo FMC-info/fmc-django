@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.0 (non rilasciata)
+- **Requisiti della password dal backend** (D23): `GET config/` aggiunge `password_rules`, `[{rule, value?, text}]` ricavato dai validatori attivi (`minlength`, `similarity`, `common`, `numeric`, `uppercase`, `lowercase`, `digit`, `special`; `text` per un validatore non riconosciuto). Sempre anonima, senza query né righe di log; `login_field` invariato.
+- Nuovo `fmc_django.common.passwords.password_validators(min_length=12, composition=False)` per `AUTH_PASSWORD_VALIDATORS`: i quattro validatori di Django e, con `composition=True`, i quattro di composizione del pacchetto.
+- Nuovo `fmc_django.common.validators.MinimumLengthValidator`: il messaggio «password troppo corta» esce tradotto (quello di Django 6 resta in inglese).
+- **Password provvisoria**: la lunghezza segue il minimo dei validatori attivi (19 caratteri fino a un minimo di 19, poi a gruppi di 5 in più). Prima, con un minimo oltre 19, non si generava.
+- Nessuna migrazione.
+
+### Per aggiornare
+- Niente di obbligatorio: i validatori scritti a mano continuano a valere. Per la regola nuova, `AUTH_PASSWORD_VALIDATORS = password_validators(...)` (README, «Password»).
+- Un test del progetto che confronta per intero la risposta di `config/` ne trova una chiave in più.
+
 ## 0.8.4 (2026-12-26)
 - **Durate del log dalle Impostazioni** (L21): tre campi facoltativi, `log_retention_days` (minimo 30 giorni), `log_error_retention_days` e `log_system_retention_days` (minimo 90), fino a 36500. `cleanup_old_logs` usa il valore delle Impostazioni e, quando il campo è vuoto (o la riga o la tabella non ci sono), il setting di prima. Un errore di lettura del database ferma il comando senza cancellare niente. Nuova funzione `fmc_django.system.log.retention.log_retention_days()` con le tre durate in vigore (`None` per le righe di sistema conservate per sempre).
 - **Le durate le cambia solo un superuser** (AU06): lo staff le legge e salva gli altri campi; un valore diverso risponde 403. Un valore sotto il minimo trovato nel database conta come vuoto.
