@@ -623,6 +623,7 @@ class ApiTests(TestCase):
                 "info": "Verbale",
                 "changes": None,
                 "data": None,
+                "data_display": {},
                 "data_labels": {},
                 "reasons": None,
             },

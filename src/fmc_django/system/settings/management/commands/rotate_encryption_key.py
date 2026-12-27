@@ -22,6 +22,7 @@ from fmc_django.system.log.writing import log_event
 
 # Frase della riga di riepilogo: i conteggi sono i params.
 MESSAGE = _("Encryption key rotated: %(rotated)s secrets re-encrypted, %(unreadable)s unreadable")
+DATA_LABELS = {"rotated": _("Secrets re-encrypted"), "unreadable": _("Unreadable secrets")}
 
 
 class Command(BaseCommand):
@@ -57,7 +58,7 @@ class Command(BaseCommand):
         if code:
             info = ", ".join(f"{name}={value}" for name, value in counts.items())
             with log_context(command="rotate_encryption_key"):
-                log_event(code, "bulk", info=info, data=counts, params=counts)
+                log_event(code, "bulk", info=info, data=counts, params=counts, data_labels=DATA_LABELS)
 
 
 def _q(name):

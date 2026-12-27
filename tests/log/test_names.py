@@ -56,7 +56,7 @@ ROW_KEYS = {
     "type",
     "type_display",
 }
-DETAIL_KEYS = {"action", "info", "changes", "data", "data_labels", "reasons"}
+DETAIL_KEYS = {"action", "info", "changes", "data", "data_display", "data_labels", "reasons"}
 NAMES_LOGGER = "fmc_django.system.log.names"
 
 

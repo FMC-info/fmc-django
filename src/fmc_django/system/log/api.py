@@ -7,8 +7,9 @@ The project mounts `fmc_django.system.log.urls` under its management prefix (e.g
 A row has, besides the saved columns, what is composed when it is read, in the language of the request:
 the readable names of its codes, `record_name` (names.py, one query per model of the page), `message`
 (messages.py), the author (`author_kind`, `author_display`) and `detail` with exactly action, info,
-changes, data, data_labels and reasons, without the automatic fields. The saved row is never changed.
-`choices/` gives the options of the filters.
+changes, data, data_display, data_labels and reasons, without the automatic fields. A change of a foreign
+key has `old_display` and `new_display`, the names of the linked records; `data_display` has the same for
+the copy of a record. The saved row is never changed. `choices/` gives the options of the filters.
 The old names `service`, `subsystem`, `type` and `type_display` are still in the output and in the filters
 for one version, next to `domain`, `object_code`, `severity` and `severity_display` (L19).
 """
@@ -21,8 +22,8 @@ from django.core.validators import ProhibitNullCharactersValidator
 from django.db.models import Manager, Q
 from django.utils import timezone
 from django.utils.dateparse import parse_date
+from django.utils.translation import gettext, pgettext, pgettext_lazy
 from django.utils.translation import gettext_lazy as _
-from django.utils.translation import pgettext, pgettext_lazy
 from rest_framework import serializers
 from rest_framework.decorators import action
 from rest_framework.exceptions import ErrorDetail, ValidationError
@@ -37,14 +38,16 @@ from .authors import AUTHOR_ANONYMOUS, AUTHOR_COMMAND, AUTHOR_SYSTEM, AUTHOR_USE
 from .codes import PACKAGE_OBJECTS, domains, object_codes, object_label, objects
 from .messages import describe_row, field_label, model_of
 from .models import Log, Severity
-from .names import record_names
-from .redaction import is_automatic_field
+from .names import DATA_COPY_ACTIONS, display_name, page_names, reference
+from .redaction import REDACTED, is_automatic_field
 
 _AUTHOR_TEXTS = {
     AUTHOR_ANONYMOUS: pgettext_lazy("log author", "Anonymous"),
     AUTHOR_SYSTEM: pgettext_lazy("log author", "System"),
 }
 _REASON_KEYS = ("field", "label", "code", "message", "count")
+# L16: the counts of bulk_operation(), labelled also in the rows written before `data_labels`.
+_BULK_LABELS = {"created": _("Created records"), "updated": _("Updated records"), "deleted": _("Deleted records")}
 
 
 class IsStaffOrSuperuser(BasePermission):
@@ -81,8 +84,11 @@ def _author(log) -> tuple[str, str]:
     return kind, str(_AUTHOR_TEXTS[kind])
 
 
-def _changes(model, changes) -> list[dict] | None:
-    """[{field, label, old, new}] without the automatic fields; None when nothing is left."""
+def _changes(model, changes, found) -> list[dict] | None:
+    """
+    [{field, label, old, new}] without the automatic fields; None when nothing is left. A foreign key has
+    old_display and new_display too, unless a side is redacted or the field holds personal data (L10).
+    """
     rows = []
     for change in changes if isinstance(changes, list) else ():
         if not isinstance(change, dict) or is_automatic_field(change.get("field")):
@@ -90,25 +96,62 @@ def _changes(model, changes) -> list[dict] | None:
         name, saved = change.get("field"), change.get("label")
         name = name if isinstance(name, str) else ""
         label = field_label(model, name) or (saved if isinstance(saved, str) and saved else name)
-        rows.append({"field": name, "label": label, "old": change.get("old"), "new": change.get("new")})
+        old, new = change.get("old"), change.get("new")
+        row = {"field": name, "label": label, "old": old, "new": new}
+        field = reference(model, name)
+        if field is not None and REDACTED not in (old, new):
+            row["old_display"] = display_name(field, old, found)
+            row["new_display"] = display_name(field, new, found)
+        rows.append(row)
     return rows or None
 
 
-def _detail(log) -> dict:
+def _data_display(action, model, data, found) -> dict:
+    """{key of the copy of a record: name of the record its foreign key points to}."""
+    if action not in DATA_COPY_ACTIONS:
+        return {}
+    texts = {}
+    for key, value in (data or {}).items():
+        field = reference(model, key)
+        text = None if field is None else display_name(field, value, found)
+        if text is not None:
+            texts[key] = text
+    return texts
+
+
+def _data_labels(action, model, data, saved) -> dict:
+    """
+    {key of data: label in the active language}, plus the dotted keys (`days.total`) given with the row.
+    In order: the label saved with the row (English, translated here), the counts of a bulk row, the
+    verbose_name of the field, the key itself.
+    """
+    data = data or {}
+    own = {}
+    for key, label in (saved if isinstance(saved, dict) else {}).items():
+        # An empty msgid would give the header of the catalogue.
+        if isinstance(label, str) and label:
+            own[key] = gettext(label)
+    standard = _BULK_LABELS if action == "bulk" else {}
+    labels = {}
+    for key in data:
+        text = own.get(key) or (str(standard[key]) if key in standard else None)
+        labels[key] = text or field_label(model, key) or key
+    for key, text in own.items():
+        if "." in key and key.split(".", 1)[0] in data:
+            labels[key] = text
+    return labels
+
+
+def _detail(log, found) -> dict:
     """The detail of a row as the API gives it, whatever was saved; the saved one is not touched."""
     saved = log.detail if isinstance(log.detail, dict) else {}
     model = model_of(log.entity) if log.entity else None
     name, info, data = saved.get("action"), saved.get("info"), saved.get("data")
-    labels, reasons = saved.get("data_labels"), saved.get("reasons")
-    labels = labels if isinstance(labels, dict) else {}
+    reasons = saved.get("reasons")
     if isinstance(data, dict):
         data = {key: value for key, value in data.items() if not is_automatic_field(key)} or None
     else:
         data = None
-    data_labels = {}
-    for key in data or ():
-        label = labels.get(key)
-        data_labels[key] = field_label(model, key) or (label if isinstance(label, str) and label else key)
     reasons = [
         {key: reason[key] for key in _REASON_KEYS if key in reason}
         for reason in (reasons if isinstance(reasons, list) else ())
@@ -117,9 +160,10 @@ def _detail(log) -> dict:
     return {
         "action": name if isinstance(name, str) else log.action,
         "info": info if isinstance(info, str) else "",
-        "changes": _changes(model, saved.get("changes")),
+        "changes": _changes(model, saved.get("changes"), found),
         "data": data,
-        "data_labels": data_labels,
+        "data_display": _data_display(log.action, model, data, found),
+        "data_labels": _data_labels(log.action, model, data, saved.get("data_labels")),
         "reasons": [reason for reason in reasons if reason] or None,
     }
 
@@ -129,7 +173,7 @@ class LogListSerializer(serializers.ListSerializer):
 
     def to_representation(self, data):
         rows = list(data.all() if isinstance(data, Manager) else data)
-        self.child._record_names = record_names(rows)
+        self.child._record_names, self.child._linked_names = page_names(rows)
         return super().to_representation(rows)
 
 
@@ -184,12 +228,18 @@ class LogSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
-    def _name_of(self, obj) -> str | None:
+    def _read_names(self, obj) -> tuple[dict, dict]:
         names = self.__dict__.setdefault("_record_names", {})
-        # L31: one row alone (the detail) reads its own name, once.
+        linked = self.__dict__.setdefault("_linked_names", {})
+        # L31: one row alone (the detail) reads its own names, once.
         if obj.pk not in names:
-            names.update(record_names([obj]))
-        return names[obj.pk]
+            own, others = page_names([obj])
+            names.update(own)
+            linked.update(others)
+        return names, linked
+
+    def _name_of(self, obj) -> str | None:
+        return self._read_names(obj)[0][obj.pk]
 
     def get_domain_display(self, obj) -> str:
         return _domain_label(obj.domain)
@@ -213,7 +263,7 @@ class LogSerializer(serializers.ModelSerializer):
         return _author(obj)[1]
 
     def get_detail(self, obj) -> dict:
-        return _detail(obj)
+        return _detail(obj, self._read_names(obj)[1])
 
 
 # Parametro della query -> campo; valori uguali, vuoto = nessun filtro.

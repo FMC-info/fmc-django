@@ -15,6 +15,7 @@ from .context import log_context as log_context
 from .messages import REJECTION_MESSAGES as REJECTION_MESSAGES
 from .messages import LogMessages as LogMessages
 from .messages import register_messages as register_messages
+from .redaction import REDACTED as REDACTED
 from .signals import audit_event as audit_event
 from .writing import bulk_operation as bulk_operation
 from .writing import diff_instances as diff_instances

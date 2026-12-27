@@ -32,6 +32,8 @@ except ImportError:
     rewrite_lookup_key = translator = None
 
 PK_NAMES = ("pk", "-pk", "id", "-id")
+# L29: the keys of `data` in the row of a reorder; the field of the group has the label of the model.
+_REORDER_LABELS = {"before": _("Previous order"), "after": _("New order")}
 
 
 def _language_neutral(model, order):
@@ -233,6 +235,7 @@ class ReorderMixin:
                     info=f"{len(ids)} items",
                     data=data,
                     params={"count": len(ids)},
+                    data_labels=_REORDER_LABELS,
                 )
         return Response([{"id": pk, "order": position} for position, pk in enumerate(ids, start=1)])
 

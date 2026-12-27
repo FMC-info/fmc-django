@@ -259,6 +259,8 @@ def _log_outcome(exc, context, response):
                 info=info,
                 params={"method": method, "status": status_code},
                 data=data,
+                # L29: the only key common.reasons writes in `data`, for a broken constraint.
+                data_labels={"constraint": _("Database constraint")},
                 reasons=reasons,
             )
     except Exception as failure:

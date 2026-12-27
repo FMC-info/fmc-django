@@ -342,3 +342,34 @@ msgstr "Nessun dato per i filtri scelti."
 
 msgid "Sheet"
 msgstr "Foglio"
+
+# Etichette delle chiavi del dettaglio di una riga (data_labels e conteggi delle operazioni di massa).
+msgid "Created records"
+msgstr "Record creati"
+
+msgid "Updated records"
+msgstr "Record modificati"
+
+msgid "Deleted records"
+msgstr "Record eliminati"
+
+msgid "Information rows"
+msgstr "Righe di informazione"
+
+msgid "Warnings and errors"
+msgstr "Avvisi ed errori"
+
+msgid "System rows"
+msgstr "Righe di sistema"
+
+msgid "Retention in days"
+msgstr "Giorni di conservazione"
+
+msgid "Previous order"
+msgstr "Ordine precedente"
+
+msgid "New order"
+msgstr "Nuovo ordine"
+
+msgid "Database constraint"
+msgstr "Vincolo del database"

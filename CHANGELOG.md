@@ -18,9 +18,13 @@
 - Nuovo `fmc_django.common.passwords.password_validators(min_length=12, composition=False)` per `AUTH_PASSWORD_VALIDATORS`: i quattro validatori di Django e, con `composition=True`, i quattro di composizione del pacchetto.
 - Nuovo `fmc_django.common.validators.MinimumLengthValidator`: il messaggio «password troppo corta» esce tradotto (quello di Django 6 resta in inglese).
 - **Password provvisoria**: la lunghezza segue il minimo dei validatori attivi (19 caratteri fino a un minimo di 19, poi a gruppi di 5 in più). Prima, con un minimo oltre 19, non si generava.
+- **Nomi delle chiavi esterne nel log** (L31): nell'API dei log una modifica di una chiave esterna ha `old_display` e `new_display`, e `detail` ha `data_display` per la copia di un record creato o cancellato. Il nome si legge alla visualizzazione, con una query per modello nella pagina, e non si salva (L10); un record sparito è `#id`; i campi personali o segreti non hanno nome. `old`, `new` e `data` non cambiano.
+- **Etichette dei dettagli** (L29): `log_event(..., data_labels=)` e `bulk_operation(..., data_labels=)` nominano le chiavi di `data`, anche annidate (`documents.type`); si salva il testo inglese, si traduce alla lettura. I conteggi delle operazioni di massa (`created`, `updated`, `deleted`) e le righe scritte dal pacchetto hanno la loro etichetta, tradotta in italiano.
+- `REDACTED` si importa da `fmc_django.system.log`: il testo salvato al posto di un valore oscurato non cambia.
 - Una sola migrazione, `fmc_mail.0001_initial`, e solo per chi installa l'app delle email in uscita: una tabella nuova senza chiavi esterne.
 
 ### Per aggiornare
+- Log: `detail` della risposta ha sempre la chiave nuova `data_display`; un test del progetto che confronta per intero quel dizionario la aggiunge. Una sottoclasse di `LogSerializer` che scrive le etichette dopo `super().get_detail()` continua a funzionare; si può sostituire passando `data_labels` dove la riga si scrive (le righe già scritte restano senza).
 - Con le email in uscita: `"fmc_django.system.mail"` in `INSTALLED_APPS`, `python manage.py migrate`, un comando del sito che lancia `send_outgoing_emails` in `deploy/schedule.yml`.
 - Con la doppia chiave: `fmc-django` e `@fmc/ui` insieme. Un frontend o un test del progetto che chiama le richieste qui sopra aggiunge `current_password`; una gestione utenti propria chiede la password nel suo sblocco, con `check_current_password` **e** il limite dei tentativi (`WrongPasswordsOnlyMixin` e `PasswordChangeThrottle`, D22): la funzione da sola non lo mette (README, «Doppia chiave»).
 - Per il resto niente di obbligatorio: i validatori scritti a mano continuano a valere. Per la regola nuova, `AUTH_PASSWORD_VALIDATORS = password_validators(...)` (README, «Password»).

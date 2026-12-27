@@ -79,7 +79,15 @@ class LogApiTests(TestCase):
         )
         self.assertEqual(
             row["detail"],
-            {"action": "create", "info": "", "changes": None, "data": None, "data_labels": {}, "reasons": None},
+            {
+                "action": "create",
+                "info": "",
+                "changes": None,
+                "data": None,
+                "data_display": {},
+                "data_labels": {},
+                "reasons": None,
+            },
         )
         log.refresh_from_db()
         self.assertEqual(log.detail, {"action": "create"})

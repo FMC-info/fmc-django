@@ -30,7 +30,40 @@ In `INSTALLED_APPS` `"fmc_django.system.log"`; in `MIDDLEWARE`, dopo `Authentica
 
 **Filtri dell'API**: `domain`, `object_code`, `severity`, `code`, `entity`, `object_id`, `action`, `created_by` (id, o `none`), `date_from`, `date_to`, `search`. Una `severity` (o `type`) sconosciuta risponde 400. `code` non distingue le maiuscole, con o senza jolly (vedi «Ricerca con jolly»). `search` cerca il testo in `summary`, `code`, `entity` e nome dell'autore; con un jolly il codice si confronta per intero con il pattern (`search=REGCL0*` trova i codici che iniziano per `REGCL0`), mentre negli altri campi `*` e `%` restano caratteri da cercare.
 
-**Risposta dell'API**: `id, code, domain, domain_display, object_code, object_display, severity, severity_display, entity, entity_display, object_id, record_name, action, summary, message, author_kind, author_display, created_by, created_by_name, created_at, detail` (più, per una versione, `service, subsystem, type, type_display`). `detail` ha sempre `action, info, changes, data, data_labels, reasons`, senza i campi automatici, con le etichette dei campi nella lingua della richiesta; la riga salvata non cambia. Una sottoclasse di `LogSerializer` che eredita la sua `Meta` ha i nomi per pagina senza altro codice. `GET logs/choices/` (stesso permesso dell'elenco) dà `{domains, objects, severities, entities, users}`, ognuno una lista di `{value, label}` ordinata per etichetta: vocabolario più valori presenti nelle righe (anche quelle vecchie), salvo le severità, solo quelle del vocabolario perché il filtro rifiuta le altre, e utenti con almeno una riga; per cambiarne una si ridefinisce `get_domain_choices()`, `get_object_choices()`, `get_severity_choices()`, `get_entity_choices()` o `get_user_choices()`.
+**Risposta dell'API**: `id, code, domain, domain_display, object_code, object_display, severity, severity_display, entity, entity_display, object_id, record_name, action, summary, message, author_kind, author_display, created_by, created_by_name, created_at, detail` (più, per una versione, `service, subsystem, type, type_display`). `detail` ha sempre `action, info, changes, data, data_display, data_labels, reasons`, senza i campi automatici, con le etichette dei campi nella lingua della richiesta; la riga salvata non cambia (nomi ed etichette: «Dettaglio di una riga», qui sotto). Una sottoclasse di `LogSerializer` che eredita la sua `Meta` ha i nomi per pagina senza altro codice. `GET logs/choices/` (stesso permesso dell'elenco) dà `{domains, objects, severities, entities, users}`, ognuno una lista di `{value, label}` ordinata per etichetta: vocabolario più valori presenti nelle righe (anche quelle vecchie), salvo le severità, solo quelle del vocabolario perché il filtro rifiuta le altre, e utenti con almeno una riga; per cambiarne una si ridefinisce `get_domain_choices()`, `get_object_choices()`, `get_severity_choices()`, `get_entity_choices()` o `get_user_choices()`.
+
+### Dettaglio di una riga (dalla 0.9.0)
+
+```json
+{
+  "action": "update",
+  "info": "Rossi 2026",
+  "changes": [
+    {"field": "folder", "label": "Cartella", "old": 3, "new": 12, "old_display": "Contratti", "new_display": "#12"},
+    {"field": "title", "label": "Titolo", "old": "a", "new": "b"}
+  ],
+  "data": null,
+  "data_display": {},
+  "data_labels": {},
+  "reasons": null
+}
+```
+
+**Nomi delle chiavi esterne** (L31). `old` e `new` restano gli id. Una modifica di un campo chiave esterna (o uno a uno) ha in più `old_display` e `new_display`; la copia di un record (`data` di una creazione o cancellazione) ha gli stessi nomi in `data_display`, `{"folder": "Contratti"}`. Il nome si legge quando il log si mostra, con una query per modello nella pagina (la stessa dei nomi dei record), e non si salva mai (L10): è quello di oggi, con le regole di «Nomi dei record» (`log_name_related` compreso). Un record che non esiste più, o senza nome, è `#12`; `null` se quel lato è vuoto o non è un id. Un campo elencato in `gdpr_sensitive_fields`, segreto o con un valore oscurato non ha mai un nome (le due chiavi mancano). Un molti-a-molti resta un elenco di id. Il frontend mostra `old_display ?? old` e `data_display[chiave] ?? data[chiave]`, come testo.
+
+**Etichette dei dettagli** (L29). Le chiavi di `data` che non sono campi del modello prendono il nome da chi scrive la riga:
+
+```python
+log_event(code, "bulk", data={"ids": [1, 2], "documents": [{"type": "A"}]},
+          data_labels={"ids": _("Activity ids"), "documents": _("Removed documents"), "documents.type": _("Type")})
+
+with bulk_operation(code, data_labels={"created": _("Invoices issued")}):
+    ...
+```
+
+`gettext_lazy` senza contesto e senza segnaposto: in `detail["data_labels"]` della riga si salva il testo inglese, tradotto alla lettura nella lingua della richiesta. Con il punto si nomina una chiave annidata (in un dizionario o negli elementi di una lista). Nella risposta `data_labels` ha una voce per ogni chiave di `data`, più quelle annidate date: vale l'etichetta data con la riga, poi, per le righe `bulk`, quelle del pacchetto per i conteggi (`created`, `updated`, `deleted`, anche sulle righe già scritte), poi il `verbose_name` del campo, infine la chiave stessa. Le righe scritte dal pacchetto (svecchiamento, rotazione della chiave, riordino, vincolo del database) hanno le loro.
+
+**Valori oscurati**: `old`, `new` e `data` contengono il testo fisso `[REDACTED]` (`from fmc_django.system.log import REDACTED`), che non si salva tradotto. Il frontend lo riconosce per uguaglianza e mostra il suo testo; può comparire anche dentro una frase (`message`, `record_name`, `summary`), al posto del solo valore.
 
 ### Passare alla 0.8.0
 
