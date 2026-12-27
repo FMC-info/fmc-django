@@ -25,6 +25,7 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.utils import timezone
+from django.utils.crypto import constant_time_compare
 from django.utils.translation import gettext_lazy as _
 from django_otp.oath import TOTP as OathTotp
 from webauthn import (
@@ -261,6 +262,7 @@ def issue_ticket(user, purpose):
         "failures": 0,
         "backend": getattr(user, "backend", None),
         "expires": time.time() + seconds,
+        "auth_hash": user.get_session_auth_hash(),
     }
     cache.set(_ticket_key(token), data, seconds)
     return token
@@ -274,6 +276,12 @@ def read_ticket(token, purpose=None):
     if data is None or (purpose is not None and data["purpose"] != purpose):
         return None
     return data
+
+
+def same_password(user, data):
+    """True while the password of the user is the one the ticket was issued with."""
+    # AU13: a change or a staff reset ends the ticket, as it ends the other sessions.
+    return constant_time_compare(data.get("auth_hash", ""), user.get_session_auth_hash())
 
 
 def consume_ticket(token):
@@ -347,7 +355,9 @@ def locked_ticket_user(token, purpose):
     user = user_model.objects.select_for_update().filter(pk=data["user_id"], is_active=True).first()
     # Riletto dopo il blocco: un'altra richiesta può averlo usato o chiuso mentre si aspettava.
     data = read_ticket(token, purpose) if user is not None else None
-    return (user, data) if data is not None else (None, None)
+    if data is None or not same_password(user, data):
+        return None, None
+    return user, data
 
 
 # --- Passkey ---

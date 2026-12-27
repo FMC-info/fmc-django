@@ -204,7 +204,7 @@ L'utente collegato con la sessione dà la sua password nel campo `current_passwo
 
 Senza, o sbagliata: `400` `{"current_password": ["..."]}` e non cambia niente. Contano nel limite `password_change` (lo stesso del cambio password) solo le password sbagliate; oltre, `429`; non parte il segnale `login_failed`. Con il ticket della prima configurazione (`ticket` nel corpo, senza sessione) la password non si chiede: è appena stata data al login. Un progetto con la sua gestione degli utenti chiede la password anche nel suo sblocco (`fmc_django.auth.serializers.check_current_password(request)`).
 
-`MFA_SETUP_TICKET_SECONDS` (default `900`) è la durata del ticket della prima configurazione, il tempo per installare un'app; il ticket del secondo passo resta di 180 secondi. Sotto 1 l'avvio si ferma con `fmc_auth.E004`.
+`MFA_SETUP_TICKET_SECONDS` (default `900`) è la durata del ticket della prima configurazione, il tempo per installare un'app; il ticket del secondo passo resta di 180 secondi. Sotto 1 l'avvio si ferma con `fmc_auth.E004`. Un ticket (dell'uno o dell'altro tipo) vale solo finché la password con cui è stato dato resta quella: dopo un cambio o un reset dello staff è rifiutato come un ticket scaduto.
 
 Le risposte con il segreto TOTP, i codici di riserva o una password provvisoria hanno `Cache-Control: no-store`.
 

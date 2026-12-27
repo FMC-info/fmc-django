@@ -6,6 +6,7 @@
 
 - **Password per cambiare la doppia chiave** (AU13): con la sessione `mfa/totp/setup/`, `mfa/passkey/register-options/`, `mfa/backup-codes/`, `DELETE mfa/totp/` e `DELETE mfa/passkeys/<pk>/` chiedono `current_password`; anche lo sblocco `mfa-reset` chiede quella dello staff. Senza o sbagliata: 400 sul campo; contano nel limite `password_change` solo le sbagliate. La prima configurazione con il ticket del login non cambia.
 - **Ticket della prima configurazione**: dura `MFA_SETUP_TICKET_SECONDS` (default 900, prima 180); quello del secondo passo resta di 180 secondi. Sotto 1: errore `fmc_auth.E004`.
+- **I ticket finiscono con la password** (AU13): se la password cambia, o lo staff la reimposta, i ticket di configurazione e di secondo passo ottenuti con quella vecchia sono rifiutati come scaduti. I ticket aperti al momento dell'aggiornamento scadono: basta rientrare.
 - **`Cache-Control: no-store`** sulle risposte con il segreto TOTP e con i codici di riserva.
 - Nuovi test di guardia: un link di recupero chiesto prima di un cambio di email non vale più; ogni vista anonima che accetta scritture ha un limite suo.
 - **Requisiti della password dal backend** (D23): `GET config/` aggiunge `password_rules`, `[{rule, value?, text}]` ricavato dai validatori attivi (`minlength`, `similarity`, `common`, `numeric`, `uppercase`, `lowercase`, `digit`, `special`; `text` per un validatore non riconosciuto). Sempre anonima, senza query né righe di log; `login_field` invariato.

@@ -12,6 +12,7 @@ from rest_framework.test import APIClient
 
 from fmc_django.auth import mfa, signals
 from fmc_django.auth.checks import check_mfa_settings
+from fmc_django.auth.mfa_views import ticket_error
 from fmc_django.auth.models import BackupCode, TotpDevice, WebAuthnCredential
 from fmc_django.auth.throttling import PasswordChangeThrottle
 
@@ -210,6 +211,73 @@ class SetupTicketLifetimeTests(MfaTestCase):
             found = [message for message in check_mfa_settings(None) if message.id == "fmc_auth.E004"]
         self.assertEqual(len(found), 1)
         self.assertIn("MFA_SETUP_TICKET_SECONDS", found[0].msg)
+
+
+class TicketEndsWithThePasswordTests(MfaTestCase):
+    """A ticket issued with the old password is refused like an expired one (AU13)."""
+
+    def change_by_the_user(self):
+        self.user.set_password("Another-long-Password-2!")
+        self.user.save()
+
+    def reset_by_the_staff(self):
+        staff = get_user_model().objects.create_user("staff@example.it", password=PASSWORD, is_staff=True)
+        api = APIClient()
+        api.force_login(staff)
+        body = {**OWN, "confirm": True}
+        self.assertEqual(api.post(f"{USERS}{self.user.pk}/reset-password/", body, format="json").status_code, 200)
+
+    def assert_refused(self, response):
+        self.assertEqual((response.status_code, response.json()), (400, {"detail": str(ticket_error())}))
+
+    def setup_requests(self, ticket):
+        return (
+            ("totp/setup/", {"ticket": ticket}),
+            ("totp/confirm/", {"ticket": ticket, "code": "123456"}),
+            ("passkey/register-options/", {"ticket": ticket}),
+            ("passkey/register/", {"ticket": ticket, "credential": {"id": "x"}}),
+        )
+
+    @override_settings(MFA_REQUIRED_USERS=True)
+    def test_the_setup_ticket_of_the_old_password_is_refused(self):
+        for change in (self.change_by_the_user, self.reset_by_the_staff):
+            with self.subTest(change=change.__name__):
+                cache.clear()
+                self.user.set_password(PASSWORD)
+                self.user.save()
+                ticket = self.sign_in().json()["ticket"]
+                secret = self.post("totp/setup/", {"ticket": ticket})
+                self.assertEqual(secret.status_code, 200)
+                change()
+                code = code_now(TotpDevice.objects.get(user=self.user).key)
+                for path, body in self.setup_requests(ticket):
+                    with self.subTest(path=path):
+                        self.assert_refused(self.post(path, body))
+                self.assert_refused(self.post("totp/confirm/", {"ticket": ticket, "code": code}))
+                self.assertFalse(TotpDevice.objects.filter(confirmed=True).exists())
+                self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_the_ticket_of_the_second_step_of_the_old_password_is_refused(self):
+        TotpDevice.objects.create(user=self.user, key="ab" * 20, confirmed=True)
+        for change in (self.change_by_the_user, self.reset_by_the_staff):
+            with self.subTest(change=change.__name__):
+                cache.clear()
+                self.user.set_password(PASSWORD)
+                self.user.save()
+                ticket = self.sign_in().json()["ticket"]
+                change()
+                body = {"ticket": ticket, "method": "totp", "code": code_now("ab" * 20)}
+                self.assert_refused(self.post("verify/", body))
+                self.assert_refused(self.post("passkey/login-options/", {"ticket": ticket}))
+                self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_without_a_change_the_tickets_are_accepted(self):
+        TotpDevice.objects.create(user=self.user, key="ab" * 20, confirmed=True)
+        ticket = self.sign_in().json()["ticket"]
+        # A save that does not touch the password keeps the ticket.
+        self.user.save()
+        body = {"ticket": ticket, "method": "totp", "code": code_now("ab" * 20)}
+        self.assertEqual(self.post("verify/", body).status_code, 204)
 
 
 class PasswordToUnlockAnotherUserTests(MfaTestCase):
