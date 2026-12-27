@@ -244,6 +244,99 @@ In `INSTALLED_APPS` `"fmc_django.system.settings"` e nelle URL, sotto il prefiss
 
 La casella delle Impostazioni (`fmc_django.system.settings.mail.app_mail()`) usa per default `fmc_django.system.settings.backends.SMTPBackend` (`FMC_APP_EMAIL_BACKEND`): un destinatario rifiutato dal server solleva `SMTPRecipientsRefused`, anche se la copia al mittente è stata accettata (Django segnala solo il rifiuto di tutti gli indirizzi). Con un rifiuto parziale l'errore arriva dopo la consegna: gli altri destinatari l'hanno già ricevuta, non rimandare a tutti; `exc.recipients` (`{indirizzo: (codice, risposta)}`) dice a chi manca. Per la mail sistemistica il progetto scrive `EMAIL_BACKEND = "fmc_django.system.settings.backends.SMTPBackend"`. L'eccezione contiene gli indirizzi: nel log e nei messaggi solo il suo tipo (L10).
 
+## Email in uscita
+
+Dalla 0.9.0. Le email di sistema (reset della password, avvisi di password, email e doppia chiave) passano da una tabella: non si perdono se il processo si riavvia o la posta è giù (D14).
+
+**Installazione**: in `INSTALLED_APPS` `"fmc_django.system.mail"`, poi `python manage.py migrate` (tabella `fmc_mail_outgoingemail`). Chi non installa l'app continua come prima: il pacchetto non spedisce email e i segnali di `auth/signals.py` non cambiano.
+
+**Cosa sta nella riga**: il tipo (`kind`) e la ricetta (`params`), mai oggetto, testo, destinatario, link o token (D38, AU05). L'email si compone **al momento dell'invio**: il gestore cerca l'utente e il suo indirizzo di allora, quindi dopo un cambio di email il vecchio indirizzo non riceve niente.
+
+```python
+from fmc_django.system.mail import SkipEmail, enqueue, register_email
+
+register_email(kind, handler)          # in AppConfig.ready(); handler(params) compone e invia
+enqueue(kind, params, expires=None)    # expires: timedelta da adesso o datetime con fuso
+```
+
+- `enqueue` scrive la riga **nella transazione corrente** e dopo il commit fa subito un primo tentativo in un thread, fuori dalla richiesta. Se la transazione si annulla non resta niente. Un `kind` non registrato è un `ValueError`.
+- Il gestore solleva un'eccezione quando l'invio fallisce (mai `fail_silently=True`), e `SkipEmail` quando non c'è più niente da inviare: la riga si cancella senza errore.
+- `params` è un dict di JSON semplice (testi, numeri, booleani, `None`, liste, dict), al massimo 2000 caratteri e 255 per valore. Sono rifiutate (`ValueError`) le chiavi il cui nome contiene `token`, `password`, `secret`, `link`, `url`, `body`, `subject` o `html`.
+- Il gestore gira fuori dalla richiesta: lingua e protocollo stanno in `params` (`translation.override`).
+- **Un gestore può girare più di una volta**: ciò che deve succedere una volta sola (una riga di log) va dopo l'invio riuscito.
+
+Esempio per le email dell'account:
+
+```python
+# apps/account/emails.py
+def password_reset(params):
+    user = reset_recipient(params["login"])          # cercato adesso: l'indirizzo di oggi
+    if user is None:
+        raise SkipEmail
+    send_reset_email(user, params["lang"], params["protocol"])   # link e token nascono qui
+    log_event(...)                                   # dopo l'invio
+
+
+def password_changed(params):
+    user = get_user_model().objects.filter(pk=params["user_id"]).first()
+    if user is None or not user.email:
+        raise SkipEmail
+    send_changed_email(user, params["lang"])
+
+
+# apps/account/apps.py, in ready()
+register_email("password_reset", emails.password_reset)
+register_email("password_changed", emails.password_changed)
+
+
+# apps/account/signals.py
+@receiver(password_reset_requested)
+def queue_password_reset(sender, lang, protocol, login=None, email=None, **kwargs):
+    # Con l'accesso per nome utente vale `login`; con l'email `email`, l'unico argomento.
+    params = {"login": login or email, "lang": lang, "protocol": protocol}
+    enqueue("password_reset", params, expires=timedelta(hours=2))
+
+
+@receiver(password_changed)
+def queue_password_changed(sender, user, lang, protocol, **kwargs):
+    enqueue("password_changed", {"user_id": user.pk, "lang": lang}, expires=timedelta(hours=24))
+```
+
+La riga del reset contiene ciò che il visitatore ha scritto (con l'accesso per email, un indirizzo): se ne va con l'invio, o viene svuotata quando si rinuncia. L'avviso di cambio email va al **vecchio** indirizzo, che non si può più ricavare dall'utente: è l'unico caso in cui un indirizzo sta in `params` (`{"user_id": 5, "old_email": ...}`).
+
+**Il comando.** `python manage.py send_outgoing_emails [--dry-run]` invia le righe dovute. Il progetto lo avvolge in un comando suo (P20: `deploy/schedule.yml` elenca solo comandi del sito):
+
+```python
+class Command(BaseCommand):
+    def add_arguments(self, parser):
+        parser.add_argument("--dry-run", action="store_true")
+
+    def handle(self, *args, **options):
+        call_command("send_outgoing_emails", dry_run=options["dry_run"], stdout=self.stdout)
+```
+
+```yaml
+  # System emails that could not leave at once (password reset, account warnings).
+  - name: send-outgoing-emails
+    command: send_emails
+    cron: "*/5 0,3-23 * * *"    # ogni 5 minuti, fuori dalla finestra dei backup
+    timeout: 30m
+```
+
+Senza il lavoro pianificato i secondi tentativi non partono.
+
+- **Tentativi**: dopo 1, 5, 15, 60 minuti, poi ogni 6 ore, fino alla scadenza della riga: `expires_at`, e comunque `EMAIL_RETRY_HOURS` ore dall'`enqueue` (setting, default `24`; il progetto lo legge dal `.env` con `cast=int`; meno di 1 è l'errore `fmc_mail.E001`). L'ultimo tentativo è anticipato a 5 minuti dalla scadenza.
+- **Rinuncia**: quando non c'è più tempo la riga prende `failed_at`, perde `params` e parte il segnale `email_delivery_failed(sender, kind, params, error)`, con `error` il solo nome del tipo di errore (L10). Parte con `send()` nella stessa transazione: da lì il progetto scrive la riga di Log (mai dati personali). Parte anche per una riga trovata scaduta dopo un invio fallito. Le righe abbandonate si cancellano dopo 30 giorni; una riga scaduta si cancella senza inviare.
+- **Riga finale**: `send_outgoing_emails: sent=1, postponed=0, failed=0, expired=0, skipped=0, deleted=0`. Con `--dry-run`: `[dry-run] send_outgoing_emails: due=1, expired=0, deleted=0`, senza toccare niente.
+- **Esito**: `0` anche con la posta giù (ogni `OSError`: SMTP, rete, tempo scaduto), così il lavoro pianificato non risulta rotto; errore per un difetto del sito (un'altra eccezione del gestore o di un ricevente del segnale, un `kind` non più registrato). Il controllo `fmc_mail.W001` (con `check --database default`, `migrate` e i test) avvisa delle righe con un `kind` che nessuno registra.
+- **Due processi** non inviano la stessa email: prima dell'invio la riga si prenota per 10 minuti (su PostgreSQL con `select_for_update(skip_locked=True)`; su SQLite con un aggiornamento condizionato).
+
+**Limiti accettati.** Se il processo muore fra l'invio riuscito e la cancellazione della riga, quell'email parte due volte. Lo stesso se un invio dura più di 10 minuti: impostare `EMAIL_TIMEOUT`. Se il processo muore durante un invio, la riga torna disponibile dopo 10 minuti.
+
+**Cosa non mettere in coda**: le email di lavoro il cui esito serve subito a schermo (invio di un documento, un avviso a un cliente dal gestionale): si spediscono nella richiesta, con `app_mail()`.
+
+**Nei test** del progetto il primo tentativo è in un thread, che non vede la transazione del test: `mock.patch("fmc_django.system.mail.delivery.spawn", lambda task: task())` con `captureOnCommitCallbacks(execute=True)`.
+
 ## Indirizzi e coordinate (Photon)
 
 In `INSTALLED_APPS` `"fmc_django.common.integrations.geocoding"` (porta il controllo dei settings e le traduzioni; senza tabelle né migrazioni). Dal `.env`: `GEOCODER_ACT` (spento di default, E05), `GEOCODER_DRIVER` (`photon`, l'unico), `GEOCODER_URL` (indirizzo http o https del servizio) e `GEOCODER_TIMEOUT` (3 secondi per la connessione e per ogni lettura). Con `GEOCODER_ACT` acceso e `GEOCODER_URL` vuoto o non http/https il controllo `fmc_geocoding.E001` è un errore: ferma `migrate`, `check`, `runserver` e i test, quindi l'avvio di un'immagine che parte con `migrate` (gunicorn da solo non lancia i controlli). `E002`: driver sconosciuto; `E003`: timeout non positivo.

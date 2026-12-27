@@ -85,6 +85,8 @@ DEFAULTS = {
     "DEFAULT_MAX_PAGE_SIZE": 500,
     # Peso massimo di un file caricato, in MB (MaxUploadSizeValidator).
     "UPLOAD_MAX_SIZE_MB": 5,
+    # D14: hours a queued system email is retried (fmc_django.system.mail), unless it expires before.
+    "EMAIL_RETRY_HOURS": 24,
 }
 
 
