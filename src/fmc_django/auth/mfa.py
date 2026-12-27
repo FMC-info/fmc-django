@@ -52,6 +52,7 @@ PASSKEY = "passkey"
 METHODS = (TOTP, PASSKEY)
 
 # Il ticket vale 3 minuti e per pochi tentativi: chi ha la password non prova i codici all'infinito.
+# Quello della prima configurazione dura MFA_SETUP_TICKET_SECONDS: c'è un'app da installare.
 TICKET_SECONDS = 180
 TICKET_MAX_FAILURES = 5
 TOO_MANY_ATTEMPTS = _("Too many attempts: try again later.")
@@ -252,15 +253,16 @@ def _ticket_key(token):
 def issue_ticket(user, purpose):
     """Random single-use ticket for the second step of the login."""
     token = secrets.token_urlsafe(32)
+    seconds = fmc_setting("MFA_SETUP_TICKET_SECONDS") if purpose == SETUP else TICKET_SECONDS
     # Il backend che ha controllato la password: login() lo vuole quando i backend sono più d'uno.
     data = {
         "user_id": user.pk,
         "purpose": purpose,
         "failures": 0,
         "backend": getattr(user, "backend", None),
-        "expires": time.time() + TICKET_SECONDS,
+        "expires": time.time() + seconds,
     }
-    cache.set(_ticket_key(token), data, TICKET_SECONDS)
+    cache.set(_ticket_key(token), data, seconds)
     return token
 
 

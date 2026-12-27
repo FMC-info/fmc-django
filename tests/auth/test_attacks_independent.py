@@ -573,7 +573,7 @@ class HierarchyAttackTests(TestCase):
             ("change email", "patch", detail(target), {"email": "attacker@example.it"}),
             ("put", "put", detail(target), put_body),
             ("reset", "post", f"{detail(target)}reset-password/", {"confirm": True, "current_password": PASSWORD}),
-            ("mfa reset", "post", f"{detail(target)}mfa-reset/", {}),
+            ("mfa reset", "post", f"{detail(target)}mfa-reset/", {"current_password": PASSWORD}),
             ("delete", "delete", detail(target), {"current_password": PASSWORD}),
         ]
 
@@ -663,7 +663,7 @@ class HierarchyAttackTests(TestCase):
         own = {"current_password": PASSWORD}
         attempts = [
             ("reset", "post", f"{detail(self.staff)}reset-password/", {"confirm": True, **own}),
-            ("mfa reset", "post", f"{detail(self.staff)}mfa-reset/", {}),
+            ("mfa reset", "post", f"{detail(self.staff)}mfa-reset/", own),
             ("delete", "delete", detail(self.staff), own),
             ("deactivate", "patch", detail(self.staff), {"is_active": False}),
             ("deactivate 0", "patch", detail(self.staff), {"is_active": 0}),
@@ -686,7 +686,7 @@ class HierarchyAttackTests(TestCase):
         own = {"current_password": PASSWORD}
         attempts = [
             ("reset", "post", f"{detail(self.root)}reset-password/", {"confirm": True, **own}),
-            ("mfa reset", "post", f"{detail(self.root)}mfa-reset/", {}),
+            ("mfa reset", "post", f"{detail(self.root)}mfa-reset/", own),
             ("delete", "delete", detail(self.root), own),
             ("deactivate", "patch", detail(self.root), {"is_active": False}),
             ("remove superuser", "patch", detail(self.root), {"is_superuser": False}),
@@ -708,7 +708,8 @@ class HierarchyAttackTests(TestCase):
         self.assertEqual(response.status_code, 200)
         other = get_user_model().objects.get(pk=self.other_root.pk)
         self.assertTrue(other.check_password(response.json()["temporary_password"]))
-        self.assertEqual(api.post(f"{detail(self.other_root)}mfa-reset/", {}, format="json").status_code, 204)
+        own = {"current_password": PASSWORD}
+        self.assertEqual(api.post(f"{detail(self.other_root)}mfa-reset/", own, format="json").status_code, 204)
         self.assertEqual(api.patch(detail(self.other_root), {"is_superuser": False}, format="json").status_code, 200)
         self.assertFalse(get_user_model().objects.get(pk=self.other_root.pk).is_superuser)
 

@@ -15,7 +15,7 @@ from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from fmc_django.auth import mfa, signals
-from fmc_django.auth.mfa_manage_views import TOO_MANY
+from fmc_django.auth.mfa_manage_views import NO_METHOD, TOO_MANY
 from fmc_django.auth.models import BackupCode, TotpDevice, WebAuthnCredential
 
 from .fake_passkey import FakePasskey
@@ -32,6 +32,8 @@ SETTINGS = {
     "SETTINGS_ENCRYPTION_KEY": Fernet.generate_key().decode(),
 }
 BASE = "/api/auth/mfa/"
+# A logged user gives the password to change the second factor; with the setup ticket it is not asked.
+OWN = {"current_password": PASSWORD}
 
 
 @override_settings(**SETTINGS)
@@ -49,7 +51,7 @@ class MfaTestCase(TestCase):
         return self.client.post(BASE + path, data or {}, format="json", **self.csrf())
 
     def delete(self, path):
-        return self.client.delete(BASE + path, **self.csrf())
+        return self.client.delete(BASE + path, OWN, format="json", **self.csrf())
 
     def sign_in(self):
         response = self.client.post(
@@ -60,7 +62,7 @@ class MfaTestCase(TestCase):
 
     def setup_totp(self, ticket=None):
         data = {"ticket": ticket} if ticket else {}
-        body = self.post("totp/setup/", data).json()
+        body = self.post("totp/setup/", data or OWN).json()
         secret = TotpDevice.objects.get(user=self.user).key
         code = current_code(TotpDevice(key=secret))
         return body, self.post("totp/confirm/", {**data, "code": code})
@@ -68,7 +70,7 @@ class MfaTestCase(TestCase):
     def register_passkey(self, key=None, ticket=None, name="Phone"):
         key = key or FakePasskey()
         data = {"ticket": ticket} if ticket else {}
-        options = self.post("passkey/register-options/", data).json()
+        options = self.post("passkey/register-options/", data or OWN).json()
         return key, options, self.post("passkey/register/", {**data, "credential": key.register(options), "name": name})
 
 
@@ -101,20 +103,20 @@ class MfaStatusAndSetupTests(MfaTestCase):
         self.assertEqual(added.calls[0]["method"], "totp")
         self.assertEqual(self.client.get(BASE).json()["registered"], ["totp"])
         # Già attivo: una nuova configurazione non lo sostituisce.
-        self.assertEqual(self.post("totp/setup/").status_code, 400)
+        self.assertEqual(self.post("totp/setup/", OWN).status_code, 400)
 
     def test_wrong_confirmation_code(self):
         self.sign_in()
-        self.post("totp/setup/")
+        self.post("totp/setup/", OWN)
         self.assertEqual(self.post("totp/confirm/", {"code": "000000"}).status_code, 400)
         self.assertEqual(mfa.registered_methods(self.user), [])
 
     def test_method_not_allowed_for_the_group(self):
         self.sign_in()
         with override_settings(MFA_METHODS_USERS="passkey"):
-            self.assertEqual(self.post("totp/setup/").status_code, 400)
+            self.assertEqual(self.post("totp/setup/", OWN).status_code, 400)
         with override_settings(MFA_PASSKEY_ACT=False):
-            self.assertEqual(self.post("passkey/register-options/").status_code, 400)
+            self.assertEqual(self.post("passkey/register-options/", OWN).status_code, 400)
 
     def test_passkey_registration_and_list(self):
         self.sign_in()
@@ -133,7 +135,7 @@ class MfaStatusAndSetupTests(MfaTestCase):
     def test_passkey_registration_from_another_site_or_reused_challenge(self):
         self.sign_in()
         key = FakePasskey()
-        options = self.post("passkey/register-options/").json()
+        options = self.post("passkey/register-options/", OWN).json()
         bad = self.post("passkey/register/", {"credential": key.register(options, origin="https://evil.example")})
         self.assertEqual(bad.status_code, 400)
         again = self.post("passkey/register/", {"credential": key.register(options)})
@@ -149,11 +151,11 @@ class MfaStatusAndSetupTests(MfaTestCase):
 
     def test_backup_codes_need_a_method_and_replace_the_old_ones(self):
         self.sign_in()
-        self.assertEqual(self.post("backup-codes/").status_code, 400)
+        self.assertEqual(self.post("backup-codes/", OWN).json()["detail"], str(NO_METHOD))
         _body, confirm = self.setup_totp()
         old = confirm.json()["backup_codes"]
         renewed = Recorder(self, signals.mfa_backup_codes_renewed)
-        new = self.post("backup-codes/").json()["backup_codes"]
+        new = self.post("backup-codes/", OWN).json()["backup_codes"]
         self.assertEqual(len(new), mfa.BACKUP_CODES)
         self.assertFalse(mfa.use_backup_code(self.user, old[0]))
         self.assertEqual(len(renewed.calls), 1)
@@ -165,13 +167,13 @@ class MfaLimitsAndFailuresTests(MfaTestCase):
         WebAuthnCredential.objects.bulk_create(
             WebAuthnCredential(user=self.user, credential_id=f"k{n}", public_key="k") for n in range(mfa.MAX_PASSKEYS)
         )
-        response = self.post("passkey/register-options/")
+        response = self.post("passkey/register-options/", OWN)
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()["detail"], str(TOO_MANY))
 
     def test_backup_codes_failing_leave_no_method(self):
         self.sign_in()
-        self.post("totp/setup/")
+        self.post("totp/setup/", OWN)
         code = current_code(TotpDevice.objects.get())
         with mock.patch.object(mfa, "new_backup_codes", side_effect=DatabaseError("boom")):
             with self.assertRaises(DatabaseError):
@@ -264,7 +266,7 @@ class MfaLogInTheSameTransactionTests(MfaTestCase):
         self.setup_totp()
         before = self.codes()
         with failing_log(signals.mfa_backup_codes_renewed), self.assertRaises(RuntimeError):
-            self.post("backup-codes/")
+            self.post("backup-codes/", OWN)
         self.assertEqual(self.codes(), before)
 
     def test_removal_is_undone_when_the_log_fails(self):
@@ -382,7 +384,7 @@ class MfaSetupByTicketTests(MfaTestCase):
     def test_user_limit_does_not_block_a_logged_user(self):
         self.wrong_on_new_setup_tickets(10)
         self.sign_in()  # senza obbligo il login con la sola password apre la sessione
-        self.post("totp/setup/")
+        self.post("totp/setup/", OWN)
         code = current_code(TotpDevice.objects.get(user=self.user))
         self.assertEqual(self.post("totp/confirm/", {"code": code}).status_code, 200)
 

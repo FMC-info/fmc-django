@@ -8,6 +8,7 @@ from django.contrib.auth import authenticate, get_user_model, login, logout
 from django.contrib.auth.tokens import default_token_generator
 from django.db import transaction
 from django.utils import timezone
+from django.utils.cache import add_never_cache_headers
 from django.utils.decorators import method_decorator
 from django.utils.translation import get_language
 from django.utils.translation import gettext_lazy as _
@@ -64,6 +65,12 @@ def refuse_the_temporary_password(user, new_password):
 def email_context(request):
     """Language and protocol of the request: the email is rendered later, without the request."""
     return {"lang": get_language(), "protocol": "https" if request.is_secure() else "http"}
+
+
+def without_cache(response):
+    """The answer carries a secret shown once: no browser or proxy keeps it."""
+    add_never_cache_headers(response)
+    return response
 
 
 class CsrfEnforcedSessionAuthentication(SessionAuthentication):

@@ -473,7 +473,7 @@ class MfaResetWhileAPromotionIsInFlightTests(TransactionTestCase):
         def reset():
             api = APIClient()
             api.force_authenticate(get_user_model().objects.get(pk=self.staff.pk))
-            return api.post(f"{detail(self.target)}mfa-reset/")
+            return api.post(f"{detail(self.target)}mfa-reset/", {"current_password": PASSWORD}, format="json")
 
         promoter, actor = Worker(promote, "promoter"), Worker(reset, "staff")
         for worker in (promoter, actor):

@@ -1,6 +1,13 @@
 # Changelog
 
 ## 0.9.0 (non rilasciata)
+
+**Rompe la compatibilità: chi usa i componenti della doppia chiave di `@fmc/ui` aggiorna `fmc-django` e `@fmc/ui` INSIEME alla 0.9.0.** Con il frontend precedente attivazione, rimozione, codici di riserva e sblocco rispondono 400.
+
+- **Password per cambiare la doppia chiave** (AU13): con la sessione `mfa/totp/setup/`, `mfa/passkey/register-options/`, `mfa/backup-codes/`, `DELETE mfa/totp/` e `DELETE mfa/passkeys/<pk>/` chiedono `current_password`; anche lo sblocco `mfa-reset` chiede quella dello staff. Senza o sbagliata: 400 sul campo; contano nel limite `password_change` solo le sbagliate. La prima configurazione con il ticket del login non cambia.
+- **Ticket della prima configurazione**: dura `MFA_SETUP_TICKET_SECONDS` (default 900, prima 180); quello del secondo passo resta di 180 secondi. Sotto 1: errore `fmc_auth.E004`.
+- **`Cache-Control: no-store`** sulle risposte con il segreto TOTP e con i codici di riserva.
+- Nuovi test di guardia: un link di recupero chiesto prima di un cambio di email non vale più; ogni vista anonima che accetta scritture ha un limite suo.
 - **Requisiti della password dal backend** (D23): `GET config/` aggiunge `password_rules`, `[{rule, value?, text}]` ricavato dai validatori attivi (`minlength`, `similarity`, `common`, `numeric`, `uppercase`, `lowercase`, `digit`, `special`; `text` per un validatore non riconosciuto). Sempre anonima, senza query né righe di log; `login_field` invariato.
 - Nuovo `fmc_django.common.passwords.password_validators(min_length=12, composition=False)` per `AUTH_PASSWORD_VALIDATORS`: i quattro validatori di Django e, con `composition=True`, i quattro di composizione del pacchetto.
 - Nuovo `fmc_django.common.validators.MinimumLengthValidator`: il messaggio «password troppo corta» esce tradotto (quello di Django 6 resta in inglese).
@@ -8,7 +15,8 @@
 - Nessuna migrazione.
 
 ### Per aggiornare
-- Niente di obbligatorio: i validatori scritti a mano continuano a valere. Per la regola nuova, `AUTH_PASSWORD_VALIDATORS = password_validators(...)` (README, «Password»).
+- Con la doppia chiave: `fmc-django` e `@fmc/ui` insieme. Un frontend o un test del progetto che chiama le richieste qui sopra aggiunge `current_password`; una gestione utenti propria chiede la password nel suo sblocco.
+- Per il resto niente di obbligatorio: i validatori scritti a mano continuano a valere. Per la regola nuova, `AUTH_PASSWORD_VALIDATORS = password_validators(...)` (README, «Password»).
 - Un test del progetto che confronta per intero la risposta di `config/` ne trova una chiave in più.
 
 ## 0.8.4 (2026-12-26)

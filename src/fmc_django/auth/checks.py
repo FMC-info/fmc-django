@@ -69,6 +69,14 @@ def check_mfa_settings(app_configs, **kwargs):
                     id="fmc_auth.E004",
                 )
             )
+    if fmc_setting("MFA_SETUP_TICKET_SECONDS") < 1:
+        errors.append(
+            Error(
+                "MFA_SETUP_TICKET_SECONDS must be at least 1.",
+                hint="Below 1 the ticket is born expired: who must set up a second factor cannot enter.",
+                id="fmc_auth.E004",
+            )
+        )
     if fmc_setting("MFA_TOTP_ACT") and not _key_set():
         errors.append(
             Error(

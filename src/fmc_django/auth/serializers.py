@@ -101,6 +101,11 @@ class CurrentPasswordSerializer(serializers.Serializer):
         return value
 
 
+def check_current_password(request):
+    """400 on `current_password` without the password of who acts: a stolen session is not enough."""
+    CurrentPasswordSerializer(data=request.data, context={"request": request}).is_valid(raise_exception=True)
+
+
 class SetPasswordSerializer(CurrentPasswordSerializer):
     """Password change of the logged user: current password + new one."""
 

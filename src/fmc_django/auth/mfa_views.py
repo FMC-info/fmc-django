@@ -1,8 +1,9 @@
 """Viste della doppia chiave (AU02, AU03): secondo passo del login con il ticket di `LoginView`.
 
 Il ticket arriva dalla risposta del login quando la password è giusta e serve un secondo fattore;
-vale 3 minuti, una volta sola e per pochi errori (`mfa.TICKET_*`). La sessione si apre solo qui,
-dopo il codice da app, un codice di riserva o la passkey.
+vale 3 minuti (`MFA_SETUP_TICKET_SECONDS` se serve a configurare il primo metodo), una volta sola e
+per pochi errori (`mfa.TICKET_*`). La sessione del secondo passo si apre solo qui, dopo il codice da
+app, un codice di riserva o la passkey.
 """
 
 from django.contrib.auth import get_user_model, login

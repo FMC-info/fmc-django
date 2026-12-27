@@ -312,6 +312,9 @@ class LockedRowTestCase(TestCase):
     def delete(self, prefix, user):
         return self.api.delete(self.url(prefix, user), {"current_password": PASSWORD}, format="json")
 
+    def unlock(self, prefix, user):
+        return self.api.post(self.url(prefix, user, "mfa-reset/"), {"current_password": PASSWORD}, format="json")
+
     def groups_of(self, user, count):
         user.groups.add(*[Group.objects.create(name=f"group-{user.pk}-{number}") for number in range(count)])
 
@@ -342,7 +345,7 @@ class LockWithAnAggregateTests(LockedRowTestCase):
         target = make_user("target")
         self.groups_of(target, 1)
         BackupCode.objects.create(user=target, code_hash="a" * 64)
-        response = self.api.post(self.url("counted", target, "mfa-reset/"))
+        response = self.unlock("counted", target)
         self.assertEqual(response.status_code, 204, getattr(response, "content", b""))
         self.assertFalse(BackupCode.objects.filter(user=target).exists())
 
@@ -369,7 +372,7 @@ class LockWithAnAggregateTests(LockedRowTestCase):
                     elif operation == "delete":
                         self.delete("counted", target)
                     else:
-                        self.api.post(self.url("counted", target, "mfa-reset/"))
+                        self.unlock("counted", target)
                 self.assertTrue(calls, "the row is not locked")
                 self.assertEqual(grouped, [], "the lock is taken on the queryset of the project, with GROUP BY")
 
@@ -391,7 +394,7 @@ class LockOnAUserOutOfTheQuerysetTests(LockedRowTestCase):
     def test_the_second_factor_of_a_user_deactivated_after_the_read_stays(self):
         target = make_user("target")
         BackupCode.objects.create(user=target, code_hash="a" * 64)
-        response = self.api.post(self.url("deactivated", target, "mfa-reset/"))
+        response = self.unlock("deactivated", target)
         self.assertEqual(response.status_code, 404, getattr(response, "content", b""))
         self.assertTrue(BackupCode.objects.filter(user=target).exists())
 
@@ -404,7 +407,7 @@ class LockOnAUserOutOfTheQuerysetTests(LockedRowTestCase):
                 elif operation == "delete":
                     response = self.delete("deleted", target)
                 else:
-                    response = self.api.post(self.url("deleted", target, "mfa-reset/"))
+                    response = self.unlock("deleted", target)
                 self.assertEqual(response.status_code, 404, getattr(response, "content", b""))
 
 

@@ -7,6 +7,11 @@ Indice:
   collegato, oppure chi ha il ticket di configurazione del login (obbligo senza metodi). Con il
   ticket la conferma del primo metodo apre la sessione, come il secondo passo.
 
+L'utente collegato dà in `current_password` la sua password (AU13): per rifare i codici, per togliere un
+metodo e al primo passo di un metodo nuovo (`totp/setup/`, `passkey/register-options/`). Il secondo passo
+non la richiede: vuole il codice del segreto o la sfida che solo il primo passo ha dato. Con il ticket non
+si chiede: la password è appena stata data al login.
+
 Lo sblocco da parte dello staff è l'azione `mfa-reset` di `users.UserManageViewSetBase` (o, in un
 progetto con la sua gestione utenti, `mfa.remove_all()` e il segnale `mfa_reset` nella stessa transazione). Il log lo scrive il progetto dai segnali: per
 questo i segnali di una modifica partono dentro la sua transazione (L01), e se il log fallisce la
@@ -27,8 +32,9 @@ from fmc_django.common.views import APIView
 from . import mfa, signals
 from .mfa_views import CODE_ERROR, expired, ticket_user, too_many
 from .models import TotpDevice, WebAuthnCredential
-from .throttling import MfaVerifyThrottle
-from .views import CsrfEnforcedSessionAuthentication
+from .serializers import check_current_password
+from .throttling import MfaVerifyThrottle, PasswordChangeThrottle, WrongPasswordsOnlyMixin
+from .views import CsrfEnforcedSessionAuthentication, without_cache
 
 NOT_ALLOWED = _("This method is not available for your account.")
 ALREADY_ACTIVE = _("The authenticator app is already active: remove it first.")
@@ -55,13 +61,25 @@ class PasskeyRegisterSerializer(OptionalTicketSerializer):
     name = serializers.CharField(max_length=100, required=False, allow_blank=True, default="")
 
 
-class _SetupView(APIView):
+class _PasswordView(WrongPasswordsOnlyMixin, APIView):
+    """A view where the user of the session gives their password before touching the second factor."""
+
+    asks_password = True
+
+    def password_throttles(self):
+        # D22: added to the limits of the view; only the wrong passwords keep their slot.
+        throttles = super().password_throttles()
+        return [*throttles, PasswordChangeThrottle()] if self.asks_password else throttles
+
+
+class _SetupView(_PasswordView):
     """Logged user, or the setup ticket of the login when nobody is logged in."""
 
     authentication_classes = [CsrfEnforcedSessionAuthentication]
     permission_classes = [AllowAny]
     throttle_classes = [MfaVerifyThrottle]
     serializer_class = OptionalTicketSerializer
+    asks_password = False  # D22: only the first step of a method asks it, so only there is the limit
     ticket_data = None  # dati del ticket letti da locked(), per il backend di login()
 
     def values(self, request):
@@ -90,7 +108,7 @@ class _SetupView(APIView):
         if ticket is not None:
             login(request, user, backend=self.ticket_data["backend"])
             signals.login_succeeded.send(type(self), request=request, user=user, method=method)
-        return Response({"backup_codes": backup_codes}, status=codes_status)
+        return without_cache(Response({"backup_codes": backup_codes}, status=codes_status))
 
     def locked(self, request, values):
         """Like who(), with the ticket user's row locked (call inside transaction.atomic())."""
@@ -115,18 +133,22 @@ class _SetupView(APIView):
 
 
 class TotpSetupView(_SetupView):
-    """POST [ticket]: new secret, shown as a QR code (`uri`) and as text (`secret`)."""
+    """POST current_password or ticket: new secret, shown as a QR code (`uri`) and as text (`secret`)."""
+
+    asks_password = True
 
     def post(self, request):
-        user, _ticket = self.who(request, self.values(request))
+        user, ticket = self.who(request, self.values(request))
         if user is None:
             return expired()
+        if ticket is None:
+            check_current_password(request)
         if mfa.TOTP not in mfa.allowed_methods(user):
             return bad(NOT_ALLOWED)
         device = mfa.start_totp(user)
         if device is None:
             return bad(ALREADY_ACTIVE)
-        return Response({"secret": mfa.totp_secret(device), "uri": mfa.totp_uri(device)})
+        return without_cache(Response({"secret": mfa.totp_secret(device), "uri": mfa.totp_uri(device)}))
 
 
 class TotpConfirmView(_SetupView):
@@ -155,13 +177,18 @@ class TotpConfirmView(_SetupView):
 
 
 class PasskeyRegisterOptionsView(_SetupView):
-    """POST [ticket]: options for navigator.credentials.create()."""
+    """POST current_password or ticket: options for navigator.credentials.create()."""
+
+    asks_password = True
 
     def post(self, request):
         values = self.values(request)
         user, ticket = self.who(request, values)
         if user is None:
             return expired()
+        # Asked here, before the device creates the key: a typo at the last step would leave it orphan.
+        if ticket is None:
+            check_current_password(request)
         if mfa.PASSKEY not in mfa.allowed_methods(user):
             return bad(NOT_ALLOWED)
         if WebAuthnCredential.objects.filter(user=user).count() >= mfa.MAX_PASSKEYS:
@@ -217,12 +244,14 @@ class MfaStatusView(APIView):
         )
 
 
-class BackupCodesView(APIView):
-    """POST: new backup codes, shown once; the old ones stop working."""
+class BackupCodesView(_PasswordView):
+    """POST current_password: new backup codes, shown once; the old ones stop working."""
 
     permission_classes = [IsClient]
 
     def post(self, request):
+        # D39: the slow hash of the password runs before the row is locked.
+        check_current_password(request)
         # Bloccata come nella rimozione: niente codici nuovi mentre si toglie l'ultimo metodo.
         with transaction.atomic():
             get_user_model().objects.select_for_update().filter(pk=request.user.pk).first()
@@ -230,15 +259,16 @@ class BackupCodesView(APIView):
                 return bad(NO_METHOD)
             codes = mfa.new_backup_codes(request.user)
             signals.mfa_backup_codes_renewed.send(type(self), request=request, user=request.user)
-        return Response({"backup_codes": codes})
+        return without_cache(Response({"backup_codes": codes}))
 
 
-class _RemoveView(APIView):
+class _RemoveView(_PasswordView):
     permission_classes = [IsClient]
     method = None
 
     def remove(self, request, queryset):
         user = request.user
+        check_current_password(request)
         # Riga dell'utente bloccata (D39): due rimozioni insieme non tolgono anche l'ultimo metodo.
         with transaction.atomic():
             get_user_model().objects.select_for_update().filter(pk=user.pk).first()
@@ -252,7 +282,7 @@ class _RemoveView(APIView):
 
 
 class TotpDeleteView(_RemoveView):
-    """DELETE: remove the authenticator app."""
+    """DELETE current_password: remove the authenticator app."""
 
     method = mfa.TOTP
 
@@ -261,7 +291,7 @@ class TotpDeleteView(_RemoveView):
 
 
 class PasskeyDeleteView(_RemoveView):
-    """DELETE: remove one of the user's passkeys."""
+    """DELETE current_password: remove one of the user's passkeys."""
 
     method = mfa.PASSKEY
 
