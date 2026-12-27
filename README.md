@@ -313,6 +313,19 @@ La doppia chiave è spenta finché il `.env` non accende `MFA_TOTP_ACT` (serve a
 
 **Metodi spenti o non ammessi** (AU02, voluto). Un metodo spento dal `.env` (`MFA_TOTP_ACT`, `MFA_PASSKEY_ACT`) o non ammesso per il gruppo dell'utente (`MFA_METHODS_*`) **conta come assente**: i suoi dati restano in tabella e tornano validi se si riaccende. Chi resta senza metodi ammessi, se il suo gruppo ha la doppia chiave obbligatoria e resta un metodo ammesso, al prossimo accesso ne configura uno con il ticket (quindi con la sola password, come alla prima configurazione); altrimenti entra con la sola password. Il controllo `fmc_auth.W002` (tag `database`, quindi con `check --database default` o all'avvio dei test e di `migrate`) segnala quanti utenti hanno solo metodi spenti.
 
+**Stato e rimozione** (dalla 0.9.0). `GET mfa/` (utente collegato) risponde:
+
+| Campo | Cosa dice |
+|---|---|
+| `required` | la doppia chiave è obbligatoria per il gruppo (e almeno un metodo è ammesso) |
+| `allowed` | metodi ammessi e accesi (`totp`, `passkey`) |
+| `registered` | quelli fra `allowed` che l'utente ha configurato |
+| `passkeys` | tutte le passkey salvate, anche a metodo spento: `{id, name, created_at, last_used_at}` |
+| `backup_codes_left` | codici di riserva non usati |
+| `stored` | ciò che è salvato a prescindere da interruttori e gruppo: `{"totp": true, "passkeys": 2}` (codice da app confermato, numero di passkey) |
+
+Di un metodo spento o non ammesso non si aggiunge niente, ma ciò che è salvato **si toglie sempre** (`DELETE mfa/totp/`, `DELETE mfa/passkeys/<pk>/`, con `current_password`): non contando come metodo, la sua rimozione non lascia mai l'utente scoperto. Il rifiuto dell'ultimo metodo, con la doppia chiave obbligatoria, vale solo per i metodi ammessi e accesi.
+
 ## Impostazioni
 
 In `INSTALLED_APPS` `"fmc_django.system.settings"` e nelle URL, sotto il prefisso di gestione, `path("api/manage/system/", include("fmc_django.system.settings.urls"))`: `GET` e `PATCH` di `settings/`, solo staff. La riga è una sola e ogni modifica entra nel log.

@@ -90,6 +90,7 @@ class MfaStatusAndSetupTests(MfaTestCase):
                 "registered": [],
                 "passkeys": [],
                 "backup_codes_left": 0,
+                "stored": {"totp": False, "passkeys": 0},
             },
         )
 
@@ -225,6 +226,140 @@ class MfaRemovalTests(MfaTestCase):
         self.sign_in()
         self.assertEqual(self.delete(f"passkeys/{row.pk}/").status_code, 404)
         self.assertTrue(WebAuthnCredential.objects.filter(pk=row.pk).exists())
+
+
+TOTP_OFF = {"MFA_TOTP_ACT": False}
+PASSKEY_OFF = {"MFA_PASSKEY_ACT": False}
+
+
+class MfaStoredAndSwitchedOffTests(MfaTestCase):
+    """AU02: a method off is not offered, but the user sees what is stored and can remove it."""
+
+    def status(self):
+        return self.client.get(BASE).json()
+
+    def store(self, totp=False, passkeys=0):
+        if totp:
+            TotpDevice.objects.create(user=self.user, key="00" * 20, confirmed=True)
+        for n in range(passkeys):
+            WebAuthnCredential.objects.create(user=self.user, credential_id=f"k{n}", public_key="k")
+
+    def delete_passkey(self):
+        return self.delete(f"passkeys/{WebAuthnCredential.objects.filter(user=self.user).first().pk}/")
+
+    def test_stored_in_every_combination(self):
+        self.sign_in()
+        for totp, passkeys in ((False, 0), (True, 0), (False, 2), (True, 1)):
+            TotpDevice.objects.all().delete()
+            WebAuthnCredential.objects.all().delete()
+            self.store(totp, passkeys)
+            for totp_on, passkey_on in ((True, True), (False, True), (True, False), (False, False)):
+                with self.subTest(totp=totp, passkeys=passkeys, totp_on=totp_on, passkey_on=passkey_on):
+                    with override_settings(MFA_TOTP_ACT=totp_on, MFA_PASSKEY_ACT=passkey_on):
+                        body = self.status()
+                    self.assertEqual(body["stored"], {"totp": totp, "passkeys": passkeys})
+                    self.assertEqual(len(body["passkeys"]), passkeys)
+                    usable = {"totp": totp and totp_on, "passkey": passkeys and passkey_on}
+                    self.assertEqual(body["registered"], [method for method, found in usable.items() if found])
+
+    def test_stored_of_a_method_not_allowed_for_the_group(self):
+        self.sign_in()
+        self.store(totp=True)
+        with override_settings(MFA_METHODS_USERS="passkey"):
+            body = self.status()
+        self.assertEqual((body["allowed"], body["registered"]), (["passkey"], []))
+        self.assertEqual(body["stored"], {"totp": True, "passkeys": 0})
+
+    def test_stored_ignores_unconfirmed_and_other_users(self):
+        other = get_user_model().objects.create_user("o@example.it", password=PASSWORD)
+        TotpDevice.objects.create(user=other, key="00" * 20, confirmed=True)
+        WebAuthnCredential.objects.create(user=other, credential_id="o", public_key="k")
+        self.sign_in()
+        self.post("totp/setup/", OWN)
+        for switches in ({}, TOTP_OFF):
+            with self.subTest(switches=switches), override_settings(**switches):
+                self.assertEqual(self.status()["stored"], {"totp": False, "passkeys": 0})
+
+    def test_what_a_method_off_holds_is_removed_even_when_the_second_factor_is_required(self):
+        # Required, the other method allowed and not set up: before 0.9.0 this answered "last method".
+        for required in (False, True):
+            for switches, stored, path in (
+                (TOTP_OFF, {"totp": True}, "totp/"),
+                (PASSKEY_OFF, {"passkeys": 1}, None),
+                ({"MFA_METHODS_USERS": "passkey"}, {"totp": True}, "totp/"),
+            ):
+                with self.subTest(required=required, switches=switches):
+                    cache.clear()
+                    TotpDevice.objects.all().delete()
+                    WebAuthnCredential.objects.all().delete()
+                    self.client.logout()
+                    self.client.get("/api/auth/csrf/")
+                    self.sign_in()
+                    self.store(**stored)
+                    mfa.new_backup_codes(self.user)
+                    removed = Recorder(self, signals.mfa_method_removed)
+                    with override_settings(MFA_REQUIRED_USERS=required, **switches):
+                        response = self.delete(path) if path else self.delete_passkey()
+                        self.assertEqual(response.status_code, 204)
+                        self.assertEqual(self.status()["stored"], {"totp": False, "passkeys": 0})
+                    self.assertEqual(len(removed.calls), 1)
+                    self.assertFalse(BackupCode.objects.exists())
+
+    def test_app_is_removed_after_the_site_drops_the_encryption_key(self):
+        self.sign_in()
+        self.store(totp=True)
+        with override_settings(MFA_TOTP_ACT=False, SETTINGS_ENCRYPTION_KEY=""):
+            self.assertTrue(self.status()["stored"]["totp"])
+            self.assertEqual(self.delete("totp/").status_code, 204)
+        self.assertFalse(TotpDevice.objects.exists())
+
+    def test_removal_of_a_method_off_asks_the_password(self):
+        self.sign_in()
+        self.store(totp=True, passkeys=1)
+        passkey = WebAuthnCredential.objects.get()
+        with override_settings(MFA_TOTP_ACT=False, MFA_PASSKEY_ACT=False):
+            for path in ("totp/", f"passkeys/{passkey.pk}/"):
+                for data in ({}, {"current_password": "wrong-password-1"}):
+                    with self.subTest(path=path, data=data):
+                        response = self.client.delete(BASE + path, data, format="json", **self.csrf())
+                        self.assertEqual(response.status_code, 400)
+                        self.assertIn("current_password", response.json())
+            self.assertEqual(self.status()["stored"], {"totp": True, "passkeys": 1})
+
+    def test_a_method_off_cannot_be_added(self):
+        self.sign_in()
+        with override_settings(MFA_TOTP_ACT=False, MFA_PASSKEY_ACT=False):
+            self.assertEqual(self.post("totp/setup/", OWN).status_code, 400)
+            self.assertEqual(self.post("passkey/register-options/", OWN).status_code, 400)
+        # The first step was taken while the method was on: the second is refused all the same.
+        self.post("totp/setup/", OWN)
+        code = current_code(TotpDevice.objects.get())
+        key = FakePasskey()
+        options = self.post("passkey/register-options/", OWN).json()
+        with override_settings(MFA_TOTP_ACT=False, MFA_PASSKEY_ACT=False):
+            self.assertEqual(self.post("totp/confirm/", {"code": code}).status_code, 400)
+            answer = {"credential": key.register(options)}
+            self.assertEqual(self.post("passkey/register/", answer).status_code, 400)
+            self.assertEqual(self.status()["stored"], {"totp": False, "passkeys": 0})
+
+    @override_settings(MFA_REQUIRED_USERS=True)
+    def test_the_last_method_on_stays_while_the_one_off_goes(self):
+        for switches, kept, removed in ((TOTP_OFF, "passkey", "totp"), (PASSKEY_OFF, "totp", "passkey")):
+            with self.subTest(switches=switches):
+                cache.clear()
+                TotpDevice.objects.all().delete()
+                WebAuthnCredential.objects.all().delete()
+                self.client.logout()
+                self.client.get("/api/auth/csrf/")
+                with override_settings(MFA_REQUIRED_USERS=False):
+                    self.sign_in()
+                self.store(totp=True, passkeys=1)
+                calls = {"totp": lambda: self.delete("totp/"), "passkey": self.delete_passkey}
+                with override_settings(**switches):
+                    self.assertEqual(calls[kept]().status_code, 400)
+                    self.assertEqual(calls[removed]().status_code, 204)
+                    self.assertEqual(calls[kept]().status_code, 400)
+                    self.assertEqual(self.status()["registered"], [kept])
 
 
 @contextmanager

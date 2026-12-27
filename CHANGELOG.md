@@ -8,7 +8,7 @@ Requisiti della password dal backend, email di sistema che non si perdono, nomi 
 - **Lo sblocco `mfa-reset` vuole la password dello staff** in `current_password` (senza, o sbagliata: 400 sul campo). Una gestione utenti propria la chiede nel suo sblocco.
 - Cos'altro nota un sito su 0.8.x:
   - un ticket della doppia chiave è rifiutato come scaduto dopo un cambio o un reset della password e, per la prima configurazione, quando esiste già un metodo; i ticket aperti al momento dell'aggiornamento scadono (basta rientrare);
-  - `GET config/` ha la chiave nuova `password_rules`, e `detail` dell'API dei log la chiave nuova `data_display`: un test che confronta per intero quei dizionari va aggiornato;
+  - `GET config/` ha la chiave nuova `password_rules`, `GET mfa/` la chiave nuova `stored` e `detail` dell'API dei log la chiave nuova `data_display`: un test che confronta per intero quei dizionari va aggiornato;
   - controlli di sistema nuovi: `fmc_auth.E008` (un validatore di `AUTH_PASSWORD_VALIDATORS` che non si crea o non ha `validate` o `get_help_text` ferma `check` e `migrate`, invece di un 500 su `config/`), `fmc_auth.W006` (avviso: un validatore legge un database non ancora pronto) e, solo con l'app delle email in uscita, `fmc_mail.E001`, `fmc_mail.W001` e `fmc_mail.W002`.
 
 ### Correzioni di sicurezza
@@ -27,6 +27,8 @@ In più:
 - Nuovo `fmc_django.common.validators.MinimumLengthValidator`: il messaggio «password troppo corta» esce tradotto (quello di Django 6 resta in inglese).
 - **Password provvisoria**: la lunghezza segue il minimo dei validatori attivi (19 caratteri fino a un minimo di 19, poi a gruppi di 5 in più); prima, con un minimo oltre 19, non si generava. Si genera anche con un validatore del progetto il cui `min_length` è `None` o non è un numero intero.
 - **Ticket della prima configurazione**: dura `MFA_SETUP_TICKET_SECONDS` (default 900, prima 180); quello del secondo passo resta di 180 secondi. Sotto 1: errore `fmc_auth.E004`.
+- **Metodi spenti** (AU02): `GET mfa/` ha il campo nuovo `stored` (`{"totp": bool, "passkeys": numero}`), ciò che l'utente ha salvato anche per un metodo spento o non ammesso per il gruppo; gli altri campi non cambiano.
+- **Ciò che è salvato per un metodo spento si toglie sempre**, con la password. Prima, con la doppia chiave obbligatoria e senza un altro metodo registrato, la rimozione rispondeva 400 («ultimo metodo»).
 
 ### Email in uscita
 - App nuova e facoltativa `fmc_django.system.mail` (D14, label `fmc_mail`). `register_email(kind, handler)` ed `enqueue(kind, params, expires=None)` scrivono nella transazione la ricetta dell'email, mai il testo, il link o il token, e fanno un primo tentativo dopo il commit.

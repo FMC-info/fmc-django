@@ -123,7 +123,8 @@ def login_step(user):
 
 def can_remove(user, method):
     """False when the method is the last allowed one of a user who must have one (AU03)."""
-    if not is_required(user):
+    # AU02: a method off or not allowed counts as absent, so removing what is stored never leaves the user uncovered.
+    if method not in allowed_methods(user) or not is_required(user):
         return True
     others = [m for m in registered_methods(user) if m != method]
     if method == PASSKEY and WebAuthnCredential.objects.filter(user=user).count() > 1:

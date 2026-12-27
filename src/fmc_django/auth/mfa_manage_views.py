@@ -225,7 +225,7 @@ class PasskeyRegisterView(_SetupView):
 
 
 class MfaStatusView(APIView):
-    """GET: rules of the account, methods set up, passkeys and backup codes left."""
+    """GET: rules of the account, methods set up, passkeys, backup codes left and what is stored."""
 
     permission_classes = [IsClient]
 
@@ -242,6 +242,11 @@ class MfaStatusView(APIView):
                     for p in passkeys
                 ],
                 "backup_codes_left": mfa.backup_codes_left(user),
+                # AU02: whatever the switches and the group say, so the user can remove it.
+                "stored": {
+                    "totp": TotpDevice.objects.filter(user=user, confirmed=True).exists(),
+                    "passkeys": len(passkeys),
+                },
             }
         )
 
