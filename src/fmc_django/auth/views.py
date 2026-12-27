@@ -145,13 +145,15 @@ class LoginView(FailedLoginsOnlyMixin, SequentialThrottlesMixin, APIView):
         step = mfa.login_step(user)
         if step is not None:
             methods = mfa.registered_methods(user) if step == mfa.VERIFY else mfa.allowed_methods(user)
-            return Response(
-                {
-                    "mfa_required": True,
-                    "setup_required": step == mfa.SETUP,
-                    "methods": methods,
-                    "ticket": mfa.issue_ticket(user, step),
-                }
+            return without_cache(
+                Response(
+                    {
+                        "mfa_required": True,
+                        "setup_required": step == mfa.SETUP,
+                        "methods": methods,
+                        "ticket": mfa.issue_ticket(user, step),
+                    }
+                )
             )
         # login() ruota la chiave di sessione e il token CSRF (anti session fixation).
         login(request, user)

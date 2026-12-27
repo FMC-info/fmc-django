@@ -8,6 +8,7 @@ serve: il codice da app la chiave di cifratura (D38), la passkey dominio e indir
 `fmc_auth.E005`: una vista DRF dell'URLconf non ha il blocco del cambio obbligato (basi di `common.views`).
 `fmc_auth.E006`, `fmc_auth.E007`: in produzione `DEBUG` acceso o email d'errore in HTML (variabili locali visibili).
 `fmc_auth.E008`: un validatore di `AUTH_PASSWORD_VALIDATORS` non si crea o non si descrive (`config/` darebbe 500).
+`fmc_auth.W006`: un validatore legge il database e non lo trova pronto: non si può controllare.
 """
 
 import functools
@@ -16,6 +17,7 @@ from django.conf import settings
 from django.contrib.auth import password_validation
 from django.core.checks import Error, Tags, Warning, register
 from django.core.exceptions import ImproperlyConfigured
+from django.db import DatabaseError
 from django.urls import get_resolver
 from django.utils.log import AdminEmailHandler
 from django.utils.module_loading import import_string
@@ -32,11 +34,24 @@ def check_password_validators(app_configs, **kwargs):
     """E008: a validator that cannot be built or described breaks `config/`, read by the login page."""
     errors = []
     for entry in settings.AUTH_PASSWORD_VALIDATORS:
+        name = entry.get("NAME") if isinstance(entry, dict) else entry
         try:
             # One at a time, to name the broken one.
-            password_rules(password_validation.get_password_validators([entry]))
+            built = password_validation.get_password_validators([entry])
+            if not all(callable(getattr(validator, "validate", None)) for validator in built):
+                raise TypeError("validate() is missing")
+            password_rules(built)
+        except DatabaseError as failure:
+            # D23: a project validator may read a table that `migrate` has still to create: never an error.
+            errors.append(
+                Warning(
+                    f"The password validator {name!r} could not be checked: the database is not ready "
+                    f"({type(failure).__name__}).",
+                    hint="Run migrate, then check again.",
+                    id="fmc_auth.W006",
+                )
+            )
         except Exception as failure:
-            name = entry.get("NAME") if isinstance(entry, dict) else entry
             errors.append(
                 Error(
                     f"The password validator {name!r} of AUTH_PASSWORD_VALIDATORS cannot be used "

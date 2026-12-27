@@ -195,7 +195,8 @@ class SetupTicketLifetimeTests(MfaTestCase):
         ticket = self.sign_in().json()["ticket"]
         with later(mfa.TICKET_SECONDS + 1):
             body = {"ticket": ticket, "method": "totp", "code": code_now("ab" * 20)}
-            self.assertEqual(self.post("verify/", body).status_code, 400)
+            response = self.post("verify/", body)
+        self.assertEqual((response.status_code, response.json()), (400, {"detail": str(ticket_error())}))
         self.assertNotIn("_auth_user_id", self.client.session)
 
     def test_a_setup_ticket_is_not_a_second_step(self):
@@ -278,6 +279,68 @@ class TicketEndsWithThePasswordTests(MfaTestCase):
         self.user.save()
         body = {"ticket": ticket, "method": "totp", "code": code_now("ab" * 20)}
         self.assertEqual(self.post("verify/", body).status_code, 204)
+
+
+@override_settings(MFA_REQUIRED_USERS=True)
+class SetupTicketAfterAFirstMethodTests(MfaTestCase):
+    """Who knows only the password keeps a setup ticket: it opens nothing once a method exists (AU02)."""
+
+    def assert_refused(self, response):
+        self.assertEqual((response.status_code, response.json()), (400, {"detail": str(ticket_error())}))
+
+    def two_tickets(self):
+        """(owner's ticket, other ticket), the other one with its first steps already taken."""
+        owner = self.sign_in().json()["ticket"]
+        other = self.sign_in().json()["ticket"]
+        return owner, other
+
+    def assert_every_setup_route_refused(self, other, secret, passkey_answer):
+        before = (self.client.session.get("_auth_user_id"), self.methods())
+        code = code_now(secret) if secret else "123456"
+        for path, body in (
+            ("totp/setup/", {}),
+            ("totp/confirm/", {"code": code}),
+            ("passkey/register-options/", {}),
+            ("passkey/register/", {"credential": passkey_answer}),
+        ):
+            with self.subTest(path=path):
+                self.assert_refused(self.post(path, {**body, "ticket": other}))
+        self.assertEqual((self.client.session.get("_auth_user_id"), self.methods()), before)
+
+    def methods(self):
+        return (
+            list(TotpDevice.objects.filter(confirmed=True).values_list("key", flat=True)),
+            list(WebAuthnCredential.objects.values_list("credential_id", flat=True)),
+            BackupCode.objects.count(),
+        )
+
+    def test_after_an_app_the_other_ticket_adds_no_passkey(self):
+        owner, other = self.two_tickets()
+        # The other ticket has a valid challenge before the owner finishes.
+        options = self.post("passkey/register-options/", {"ticket": other}).json()
+        self.assertEqual(self.setup_totp(owner)[1].status_code, 200)
+        self.client.logout()
+        self.client.get("/api/auth/csrf/")
+        self.assert_every_setup_route_refused(other, None, FakePasskey().register(options))
+        self.assertFalse(WebAuthnCredential.objects.exists())
+        self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_after_a_passkey_the_other_ticket_adds_no_app(self):
+        owner, other = self.two_tickets()
+        # The other ticket has a secret not yet confirmed before the owner finishes.
+        self.assertEqual(self.post("totp/setup/", {"ticket": other}).status_code, 200)
+        secret = TotpDevice.objects.get().key
+        self.assertEqual(self.register_passkey(ticket=owner)[2].status_code, 201)
+        self.client.logout()
+        self.client.get("/api/auth/csrf/")
+        self.assert_every_setup_route_refused(other, secret, {"id": "x"})
+        self.assertFalse(TotpDevice.objects.filter(confirmed=True).exists())
+        self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_the_login_answer_with_a_ticket_is_not_kept(self):
+        response = self.sign_in()
+        self.assertIn("ticket", response.json())
+        self.assertIn("no-store", response["Cache-Control"])
 
 
 class PasswordToUnlockAnotherUserTests(MfaTestCase):

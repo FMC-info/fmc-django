@@ -180,7 +180,8 @@ Cosa deve fare un progetto, in quest'ordine:
    | `fmc_auth.W003` (avviso) | il middleware manca o sta prima di `AuthenticationMiddleware`: le pagine non DRF, e le viste DRF che rispondono prima del controllo delle basi, restano aperte a chi ha la password provvisoria |
    | `fmc_auth.W004` (avviso) | il backend del pacchetto manca o non è il primo: una password provvisoria scaduta apre ancora la sessione |
    | `fmc_auth.W005` (avviso) | come W003, con un'autenticazione DRF di default diversa dalla sessione |
-   | `fmc_auth.E008` (errore, dalla 0.9.0) | un validatore di `AUTH_PASSWORD_VALIDATORS` non si crea (`NAME` o `OPTIONS` sbagliati) o non ha `get_help_text`: `GET config/`, letta dalla pagina di accesso, risponderebbe 500 |
+   | `fmc_auth.E008` (errore, dalla 0.9.0) | un validatore di `AUTH_PASSWORD_VALIDATORS` non si crea (`NAME` o `OPTIONS` sbagliati) o non ha `validate` o `get_help_text`: `GET config/`, letta dalla pagina di accesso, risponderebbe 500, e il cambio password fallirebbe |
+   | `fmc_auth.W006` (avviso, dalla 0.9.0) | un validatore legge il database e non lo trova pronto (per esempio vuoto, prima di `migrate`): non si può controllare, e l'avvio non si ferma |
 
 6. **Solo per passare all'accesso con il nome utente**: prima della migrazione si cercano nel database i nomi che differiscono solo per le maiuscole (`SELECT lower(username), count(*) FROM <tabella degli utenti> GROUP BY 1 HAVING count(*) > 1`) e si correggono uno per uno: il vincolo li rifiuterebbe.
 
@@ -202,9 +203,26 @@ L'utente collegato con la sessione dà la sua password nel campo `current_passwo
 | `POST mfa/backup-codes/` | sì |
 | `POST <utenti>/<pk>/mfa-reset/` (sblocco dello staff) | sì, la password dello staff che agisce |
 
-Senza, o sbagliata: `400` `{"current_password": ["..."]}` e non cambia niente. Contano nel limite `password_change` (lo stesso del cambio password) solo le password sbagliate; oltre, `429`; non parte il segnale `login_failed`. Con il ticket della prima configurazione (`ticket` nel corpo, senza sessione) la password non si chiede: è appena stata data al login. Un progetto con la sua gestione degli utenti chiede la password anche nel suo sblocco (`fmc_django.auth.serializers.check_current_password(request)`).
+Senza, o sbagliata: `400` `{"current_password": ["..."]}` e non cambia niente. Contano nel limite `password_change` (lo stesso del cambio password) solo le password sbagliate; oltre, `429`; non parte il segnale `login_failed`. Con il ticket della prima configurazione (`ticket` nel corpo, senza sessione) la password non si chiede: è appena stata data al login. Un progetto con la sua gestione degli utenti chiede la password anche nel suo sblocco.
 
-`MFA_SETUP_TICKET_SECONDS` (default `900`) è la durata del ticket della prima configurazione, il tempo per installare un'app; il ticket del secondo passo resta di 180 secondi. Sotto 1 l'avvio si ferma con `fmc_auth.E004`. Un ticket (dell'uno o dell'altro tipo) vale solo finché la password con cui è stato dato resta quella: dopo un cambio o un reset dello staff è rifiutato come un ticket scaduto.
+`check_current_password(request)` controlla la password ma **non limita i tentativi**: la vista aggiunge anche `WrongPasswordsOnlyMixin`, per primo, e `PasswordChangeThrottle` (D22), altrimenti chi ha rubato una sessione prova password all'infinito.
+
+```python
+from fmc_django.auth.serializers import check_current_password
+from fmc_django.auth.throttling import PasswordChangeThrottle, WrongPasswordsOnlyMixin
+from fmc_django.common.views import APIView
+
+
+class UnlockSecondFactorView(WrongPasswordsOnlyMixin, APIView):
+    permission_classes = [IsStaff]
+    throttle_classes = [PasswordChangeThrottle]  # conta solo le password sbagliate
+
+    def post(self, request, pk):
+        check_current_password(request)  # 400 su current_password
+        ...
+```
+
+`MFA_SETUP_TICKET_SECONDS` (default `900`) è la durata del ticket della prima configurazione, il tempo per installare un'app; il ticket del secondo passo resta di 180 secondi. Sotto 1 l'avvio si ferma con `fmc_auth.E004`. Un ticket (dell'uno o dell'altro tipo) vale solo finché la password con cui è stato dato resta quella: dopo un cambio o un reset dello staff è rifiutato come un ticket scaduto. Il ticket della prima configurazione vale anche solo finché l'utente non ha metodi: appena un metodo è confermato, ogni altro ticket è rifiutato allo stesso modo (chi ha solo la password non ne aggiunge un secondo). La risposta del login che contiene il ticket ha `Cache-Control: no-store`.
 
 Le risposte con il segreto TOTP, i codici di riserva o una password provvisoria hanno `Cache-Control: no-store`.
 

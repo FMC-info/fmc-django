@@ -111,8 +111,10 @@ class _SetupView(_PasswordView):
         return without_cache(Response({"backup_codes": backup_codes}, status=codes_status))
 
     def locked(self, request, values):
-        """Like who(), with the ticket user's row locked (call inside transaction.atomic())."""
+        """Like who(), with the user's row locked (call inside transaction.atomic())."""
         if request.user.is_authenticated:
+            # D39: the same lock of the ticket path, so a method added here is seen by a setup ticket used meanwhile.
+            get_user_model().objects.select_for_update().filter(pk=request.user.pk).first()
             return request.user, None
         ticket = values.get("ticket")
         user, self.ticket_data = mfa.locked_ticket_user(ticket, mfa.SETUP)

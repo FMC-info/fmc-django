@@ -7,10 +7,12 @@
 - **Password per cambiare la doppia chiave** (AU13): con la sessione `mfa/totp/setup/`, `mfa/passkey/register-options/`, `mfa/backup-codes/`, `DELETE mfa/totp/` e `DELETE mfa/passkeys/<pk>/` chiedono `current_password`; anche lo sblocco `mfa-reset` chiede quella dello staff. Senza o sbagliata: 400 sul campo; contano nel limite `password_change` solo le sbagliate. La prima configurazione con il ticket del login non cambia.
 - **Ticket della prima configurazione**: dura `MFA_SETUP_TICKET_SECONDS` (default 900, prima 180); quello del secondo passo resta di 180 secondi. Sotto 1: errore `fmc_auth.E004`.
 - **I ticket finiscono con la password** (AU13): se la password cambia, o lo staff la reimposta, i ticket di configurazione e di secondo passo ottenuti con quella vecchia sono rifiutati come scaduti. I ticket aperti al momento dell'aggiornamento scadono: basta rientrare.
+- **Il ticket della prima configurazione finisce con il primo metodo** (AU02): prima, un secondo ticket ottenuto con la sola password aggiungeva un altro metodo, senza password, e apriva la sessione. Ora, appena l'utente ha un metodo confermato, ogni richiesta con quel ticket è rifiutata come scaduta; anche la conferma da utente collegato blocca la riga dell'utente (D39).
+- La risposta del login che contiene il ticket ha `Cache-Control: no-store`.
 - **`Cache-Control: no-store`** sulle risposte con il segreto TOTP e con i codici di riserva.
 - Nuovi test di guardia: un link di recupero chiesto prima di un cambio di email non vale più; ogni vista anonima che accetta scritture ha un limite suo.
 - **Requisiti della password dal backend** (D23): `GET config/` aggiunge `password_rules`, `[{rule, value?, text}]` ricavato dai validatori attivi (`minlength`, `similarity`, `common`, `numeric`, `uppercase`, `lowercase`, `digit`, `special`; `text` per un validatore non riconosciuto). Sempre anonima, senza query né righe di log; `login_field` invariato.
-- Controllo di sistema `fmc_auth.E008`: un validatore di `AUTH_PASSWORD_VALIDATORS` che non si crea o non ha `get_help_text` ferma `check` e `migrate`, invece di un 500 su `config/`.
+- Controllo di sistema `fmc_auth.E008`: un validatore di `AUTH_PASSWORD_VALIDATORS` che non si crea o non ha `validate` o `get_help_text` ferma `check` e `migrate`, invece di un 500 su `config/`. Un validatore che legge un database non ancora pronto dà solo l'avviso `fmc_auth.W006`.
 - La password provvisoria si genera anche con un validatore del progetto il cui `min_length` è `None` o non è un numero intero.
 - Nuovo `fmc_django.common.passwords.password_validators(min_length=12, composition=False)` per `AUTH_PASSWORD_VALIDATORS`: i quattro validatori di Django e, con `composition=True`, i quattro di composizione del pacchetto.
 - Nuovo `fmc_django.common.validators.MinimumLengthValidator`: il messaggio «password troppo corta» esce tradotto (quello di Django 6 resta in inglese).
@@ -18,7 +20,7 @@
 - Nessuna migrazione.
 
 ### Per aggiornare
-- Con la doppia chiave: `fmc-django` e `@fmc/ui` insieme. Un frontend o un test del progetto che chiama le richieste qui sopra aggiunge `current_password`; una gestione utenti propria chiede la password nel suo sblocco.
+- Con la doppia chiave: `fmc-django` e `@fmc/ui` insieme. Un frontend o un test del progetto che chiama le richieste qui sopra aggiunge `current_password`; una gestione utenti propria chiede la password nel suo sblocco, con `check_current_password` **e** il limite dei tentativi (`WrongPasswordsOnlyMixin` e `PasswordChangeThrottle`, D22): la funzione da sola non lo mette (README, «Doppia chiave»).
 - Per il resto niente di obbligatorio: i validatori scritti a mano continuano a valere. Per la regola nuova, `AUTH_PASSWORD_VALIDATORS = password_validators(...)` (README, «Password»).
 - Un test del progetto che confronta per intero la risposta di `config/` ne trova una chiave in più.
 

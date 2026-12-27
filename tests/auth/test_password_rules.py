@@ -4,6 +4,7 @@ from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
+from django.db import OperationalError
 from django.test import TestCase, modify_settings, override_settings
 from django.utils import translation
 from rest_framework.test import APIClient
@@ -147,6 +148,20 @@ class OddLengthValidator(ProjectValidator):
         self.min_length = min_length
 
 
+class UncheckableValidator:
+    """It describes itself but cannot check a password: no `validate`."""
+
+    def get_help_text(self):
+        return "Your password is never checked."
+
+
+class DatabaseReadingValidator(ProjectValidator):
+    """Its help text reads a table, which an empty database does not have yet."""
+
+    def get_help_text(self):
+        raise OperationalError("no such table: project_policy")
+
+
 class PasswordValidatorsCheckTests(TestCase):
     def errors(self, *entries):
         with override_settings(AUTH_PASSWORD_VALIDATORS=list(entries)):
@@ -169,6 +184,19 @@ class PasswordValidatorsCheckTests(TestCase):
                 self.assertEqual([error.id for error in found], ["fmc_auth.E008"])
                 self.assertIn(entry["NAME"], found[0].msg)
         self.assertEqual(len(self.errors(*broken.values())), 3)
+
+    def test_a_validator_without_validate_is_an_error(self):
+        entry = {"NAME": f"{__name__}.UncheckableValidator"}
+        found = self.errors(*password_validators(), entry)
+        self.assertEqual([error.id for error in found], ["fmc_auth.E008"])
+        self.assertIn(entry["NAME"], found[0].msg)
+
+    def test_a_database_not_ready_is_a_warning_and_does_not_stop_migrate(self):
+        entry = {"NAME": f"{__name__}.DatabaseReadingValidator"}
+        found = self.errors(*password_validators(), entry)
+        self.assertEqual([(message.id, message.is_serious()) for message in found], [("fmc_auth.W006", False)])
+        self.assertIn(entry["NAME"], found[0].msg)
+        self.assertNotIn("project_policy", found[0].msg)
 
 
 class TemporaryPasswordLengthTests(TestCase):

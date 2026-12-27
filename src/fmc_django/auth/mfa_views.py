@@ -42,12 +42,12 @@ class MfaVerifySerializer(TicketSerializer):
 
 
 def ticket_user(ticket, purpose):
-    """Active user of a valid ticket, or None: expired, used, deactivated or password changed meanwhile."""
+    """Active user of a valid ticket, or None: expired, used, or no longer holding (`mfa.ticket_holds`)."""
     data = mfa.read_ticket(ticket, purpose)
     if data is None:
         return None
     user = get_user_model().objects.filter(pk=data["user_id"], is_active=True).first()
-    return user if user is not None and mfa.same_password(user, data) else None
+    return user if user is not None and mfa.ticket_holds(user, data) else None
 
 
 def expired():

@@ -278,10 +278,13 @@ def read_ticket(token, purpose=None):
     return data
 
 
-def same_password(user, data):
-    """True while the password of the user is the one the ticket was issued with."""
-    # AU13: a change or a staff reset ends the ticket, as it ends the other sessions.
-    return constant_time_compare(data.get("auth_hash", ""), user.get_session_auth_hash())
+def ticket_holds(user, data):
+    """True while the reason of the ticket stands: same password and, for the setup, still no method."""
+    # AU13: a password change or a staff reset ends the ticket, as it ends the other sessions.
+    if not constant_time_compare(data.get("auth_hash", ""), user.get_session_auth_hash()):
+        return False
+    # AU02: once a method exists, a setup ticket would add a second one and sign in with the password alone.
+    return data["purpose"] != SETUP or not registered_methods(user)
 
 
 def consume_ticket(token):
@@ -355,7 +358,7 @@ def locked_ticket_user(token, purpose):
     user = user_model.objects.select_for_update().filter(pk=data["user_id"], is_active=True).first()
     # Riletto dopo il blocco: un'altra richiesta può averlo usato o chiuso mentre si aspettava.
     data = read_ticket(token, purpose) if user is not None else None
-    if data is None or not same_password(user, data):
+    if data is None or not ticket_holds(user, data):
         return None, None
     return user, data
 
