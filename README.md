@@ -7,7 +7,7 @@ Codice comune dei progetti Django di FMC-info (regole K03-K09 di fmc-standards).
 Dalla release, a versione fissata (K04), in `requirements.txt`:
 
 ```
-fmc-django[exports,images] @ https://github.com/FMC-info/fmc-django/releases/download/v0.8.4/fmc_django-0.8.4-py3-none-any.whl
+fmc-django[exports,images] @ https://github.com/FMC-info/fmc-django/releases/download/v0.9.0/fmc_django-0.9.0-py3-none-any.whl
 ```
 
 Gli extra sono facoltativi: `exports` (openpyxl e reportlab) per gli elenchi in xlsx e PDF, `images` (pillow) per `AspectRatioValidator`. Senza extra: `fmc-django @ <stesso indirizzo>`.
@@ -15,6 +15,54 @@ Gli extra sono facoltativi: `exports` (openpyxl e reportlab) per gli elenchi in 
 Senza `--hash`: una sola riga con l'hash obbliga pip a volerlo su tutte le dipendenze. Una release pubblicata non si sostituisce mai: una correzione è una versione nuova.
 
 In sviluppo, dalla cartella accanto al progetto (K08): `pip install -e ../fmc-django`. Prima del commit il progetto torna alla riga della release.
+
+## Passare alla 0.9.0
+
+Per un sito su 0.8.4, in quest'ordine. Il pacchetto non chiede migrazioni ai modelli del progetto.
+
+1. **Requisiti insieme**: la riga della release `v0.9.0` in `requirements.txt` e, nello stesso lavoro, `@fmc/ui` 0.9.0. Con la doppia chiave i due pacchetti si aggiornano **insieme**: con un frontend precedente attivazione, rimozione, codici di riserva e sblocco rispondono 400.
+2. **Doppia chiave** (dettagli in «Doppia chiave: password richiesta e tempi»):
+   - un frontend proprio, o un test del progetto, che chiama quelle richieste da utente collegato, `mfa-reset` compreso, aggiunge `current_password`;
+   - una gestione utenti propria chiede la password nel suo sblocco, con `check_current_password` **e** il limite dei tentativi (`WrongPasswordsOnlyMixin` e `PasswordChangeThrottle`).
+3. **Password** (facoltativo, D23): nei settings, al posto dell'elenco scritto a mano,
+
+   ```python
+   from fmc_django.common.passwords import password_validators
+
+   AUTH_PASSWORD_VALIDATORS = password_validators(
+       min_length=config("PASSWORD_MIN_LENGTH", default=12, cast=int),
+       composition=config("PASSWORD_COMPOSITION_ACT", default=False, cast=bool),
+   )
+   ```
+
+   Si tolgono dall'elenco i quattro validatori di Django (compreso il suo `MinimumLengthValidator`) e i quattro di composizione del pacchetto, che tornano solo con `composition=True`: chi li vuole tenere lo accende. Un validatore proprio del progetto si aggiunge in coda (`password_validators(...) + [{"NAME": "..."}]`). Un elenco di requisiti scritto nel frontend si può leggere da `password_rules` di `GET config/`.
+4. **Email di sistema in coda** (facoltativo; esempio completo in «Email in uscita»):
+   - `"fmc_django.system.mail"` in `INSTALLED_APPS`, poi `python manage.py migrate`;
+   - nei settings `EMAIL_TIMEOUT = 30` (per esempio) e, se serve dal `.env`, `EMAIL_RETRY_HOURS`;
+   - in `AppConfig.ready()` un gestore per ogni tipo, con `register_email()`;
+   - nei ricevitori dei segnali di `fmc_django.auth.signals` `enqueue()` al posto dell'invio di prima (thread o `on_commit` del progetto, che si tolgono);
+   - un ricevitore di `email_delivery_failed` che scrive la riga di Log;
+   - un comando del sito che lancia `send_outgoing_emails`, e la sua riga in `deploy/schedule.yml`.
+5. **Log**: nelle chiamate a `log_event()` e `bulk_operation()` le chiavi di `data` che non sono campi del modello prendono il nome con `data_labels`. Il frontend mostra `old_display ?? old` e `data_display[chiave] ?? data[chiave]`; un test che confronta per intero `detail` aggiunge `data_display`.
+6. **Impostazioni nuove** (con default: si scrivono, con la riga in `.env.example`, solo se il sito le legge dal `.env`, con `cast=int`):
+
+   | Setting | Default | Cosa dice |
+   |---|---|---|
+   | `MFA_SETUP_TICKET_SECONDS` | `900` | secondi del ticket della prima configurazione della doppia chiave |
+   | `EMAIL_RETRY_HOURS` | `24` | ore per cui un'email in coda si riprova |
+
+7. `python manage.py check` e `python manage.py check --database default`:
+
+   | Controllo | Cosa dice |
+   |---|---|
+   | `fmc_auth.E008` (errore) | un validatore di `AUTH_PASSWORD_VALIDATORS` non si crea o non ha `validate` o `get_help_text` |
+   | `fmc_auth.W006` (avviso) | un validatore legge il database e non lo trova pronto: non si può controllare |
+   | `fmc_auth.E004` (errore) | ora anche `MFA_SETUP_TICKET_SECONDS` sotto 1 |
+   | `fmc_mail.E001` (errore) | `EMAIL_RETRY_HOURS` non è un intero di almeno 1 |
+   | `fmc_mail.W001` (avviso, con il database) | righe in coda di un tipo che nessuno registra |
+   | `fmc_mail.W002` (avviso) | `EMAIL_TIMEOUT` vuoto o non fra 1 e 599 secondi |
+
+   I controlli `fmc_mail.*` ci sono solo con l'app delle email installata.
 
 ## Log di audit
 

@@ -1,34 +1,44 @@
 # Changelog
 
-## 0.9.0 (non rilasciata)
+## 0.9.0 (2026-12-27)
+Requisiti della password dal backend, email di sistema che non si perdono, nomi ed etichette nel Log, e la password richiesta per cambiare la doppia chiave. **Contiene due correzioni di sicurezza** sui ticket della doppia chiave. I passi in ordine per un sito su 0.8.4 sono nel `README.md`, «Passare alla 0.9.0».
 
-**Rompe la compatibilità: chi usa i componenti della doppia chiave di `@fmc/ui` aggiorna `fmc-django` e `@fmc/ui` INSIEME alla 0.9.0.** Con il frontend precedente attivazione, rimozione, codici di riserva e sblocco rispondono 400.
+### Rompe la compatibilità
+- **Chi usa i componenti della doppia chiave di `@fmc/ui` aggiorna `fmc-django` e `@fmc/ui` INSIEME alla 0.9.0**. Le richieste dell'utente collegato ora vogliono `current_password`: `POST mfa/totp/setup/`, `POST mfa/passkey/register-options/`, `POST mfa/backup-codes/`, `DELETE mfa/totp/`, `DELETE mfa/passkeys/<pk>/`. Con il frontend precedente rispondono 400. La prima configurazione con il ticket del login non cambia.
+- **Lo sblocco `mfa-reset` vuole la password dello staff** in `current_password` (senza, o sbagliata: 400 sul campo). Una gestione utenti propria la chiede nel suo sblocco.
+- Cos'altro nota un sito su 0.8.x:
+  - un ticket della doppia chiave è rifiutato come scaduto dopo un cambio o un reset della password e, per la prima configurazione, quando esiste già un metodo; i ticket aperti al momento dell'aggiornamento scadono (basta rientrare);
+  - `GET config/` ha la chiave nuova `password_rules`, e `detail` dell'API dei log la chiave nuova `data_display`: un test che confronta per intero quei dizionari va aggiornato;
+  - controlli di sistema nuovi: `fmc_auth.E008` (un validatore di `AUTH_PASSWORD_VALIDATORS` che non si crea o non ha `validate` o `get_help_text` ferma `check` e `migrate`, invece di un 500 su `config/`), `fmc_auth.W006` (avviso: un validatore legge un database non ancora pronto) e, solo con l'app delle email in uscita, `fmc_mail.E001`, `fmc_mail.W001` e `fmc_mail.W002`.
 
-- **Email in uscita** (D14): app nuova e facoltativa `fmc_django.system.mail` (label `fmc_mail`). `register_email(kind, handler)` ed `enqueue(kind, params, expires=None)` scrivono la ricetta dell'email nella transazione, mai il testo, il link o il token, e fanno un primo tentativo dopo il commit; il comando `send_outgoing_emails [--dry-run]` riprova con attese crescenti fino a `EMAIL_RETRY_HOURS` (default 24); quando rinuncia parte il segnale `email_delivery_failed`, anche per un'email scaduta che nessuno aveva tentato (`error="Expired"`). Un file che manca o non si legge è un difetto del sito (il comando esce con errore e lo nomina); il controllo `fmc_mail.W002` avvisa se `EMAIL_TIMEOUT` è vuoto o troppo lungo. Chi non installa l'app continua come prima (README, «Email in uscita»).
-- **Password per cambiare la doppia chiave** (AU13): con la sessione `mfa/totp/setup/`, `mfa/passkey/register-options/`, `mfa/backup-codes/`, `DELETE mfa/totp/` e `DELETE mfa/passkeys/<pk>/` chiedono `current_password`; anche lo sblocco `mfa-reset` chiede quella dello staff. Senza o sbagliata: 400 sul campo; contano nel limite `password_change` solo le sbagliate. La prima configurazione con il ticket del login non cambia.
-- **Ticket della prima configurazione**: dura `MFA_SETUP_TICKET_SECONDS` (default 900, prima 180); quello del secondo passo resta di 180 secondi. Sotto 1: errore `fmc_auth.E004`.
-- **I ticket finiscono con la password** (AU13): se la password cambia, o lo staff la reimposta, i ticket di configurazione e di secondo passo ottenuti con quella vecchia sono rifiutati come scaduti. I ticket aperti al momento dell'aggiornamento scadono: basta rientrare.
-- **Il ticket della prima configurazione finisce con il primo metodo** (AU02): prima, un secondo ticket ottenuto con la sola password aggiungeva un altro metodo, senza password, e apriva la sessione. Ora, appena l'utente ha un metodo confermato, ogni richiesta con quel ticket è rifiutata come scaduta; anche la conferma da utente collegato blocca la riga dell'utente (D39).
-- La risposta del login che contiene il ticket ha `Cache-Control: no-store`.
-- **`Cache-Control: no-store`** sulle risposte con il segreto TOTP e con i codici di riserva.
-- Nuovi test di guardia: un link di recupero chiesto prima di un cambio di email non vale più; ogni vista anonima che accetta scritture ha un limite suo.
-- **Requisiti della password dal backend** (D23): `GET config/` aggiunge `password_rules`, `[{rule, value?, text}]` ricavato dai validatori attivi (`minlength`, `similarity`, `common`, `numeric`, `uppercase`, `lowercase`, `digit`, `special`; `text` per un validatore non riconosciuto). Sempre anonima, senza query né righe di log; `login_field` invariato.
-- Controllo di sistema `fmc_auth.E008`: un validatore di `AUTH_PASSWORD_VALIDATORS` che non si crea o non ha `validate` o `get_help_text` ferma `check` e `migrate`, invece di un 500 su `config/`. Un validatore che legge un database non ancora pronto dà solo l'avviso `fmc_auth.W006`.
-- La password provvisoria si genera anche con un validatore del progetto il cui `min_length` è `None` o non è un numero intero.
+### Correzioni di sicurezza
+Due difetti dei ticket della doppia chiave, **presenti anche nelle 0.8.x**:
+- **Un ticket restava valido dopo un cambio di password** (AU13): chi l'aveva ottenuto con la password vecchia poteva ancora completare l'accesso, anche dopo un reset dello staff. Ora i ticket di configurazione e di secondo passo finiscono con la password.
+- **Un secondo ticket aggiungeva un altro metodo** (AU02): un ticket di prima configurazione ottenuto con la sola password, e usato dopo che l'utente aveva già un metodo, ne aggiungeva un altro senza password e apriva la sessione. Ora, appena l'utente ha un metodo confermato, ogni richiesta con quel ticket è rifiutata; anche la conferma da utente collegato blocca la riga dell'utente (D39).
+
+In più:
+- **Password per cambiare la doppia chiave** (AU13): una sessione rubata o lasciata aperta non basta più per aggiungere o togliere un metodo, rifare i codici di riserva o sbloccare un utente. Nel limite `password_change` contano solo le password sbagliate.
+- `Cache-Control: no-store` sulle risposte con il ticket del login, con il segreto TOTP e con i codici di riserva.
+- Test di guardia: un link di recupero chiesto prima di un cambio di email non vale più; ogni vista anonima che accetta scritture ha un limite suo.
+
+### Password e doppia chiave
+- **Requisiti della password dal backend** (D23): `password_rules` di `GET config/` è `[{rule, value?, text}]`, ricavato dai validatori attivi (`minlength`, `similarity`, `common`, `numeric`, `uppercase`, `lowercase`, `digit`, `special`; `text` per un validatore non riconosciuto). La vista resta anonima, senza query né righe di log; `login_field` invariato.
 - Nuovo `fmc_django.common.passwords.password_validators(min_length=12, composition=False)` per `AUTH_PASSWORD_VALIDATORS`: i quattro validatori di Django e, con `composition=True`, i quattro di composizione del pacchetto.
 - Nuovo `fmc_django.common.validators.MinimumLengthValidator`: il messaggio «password troppo corta» esce tradotto (quello di Django 6 resta in inglese).
-- **Password provvisoria**: la lunghezza segue il minimo dei validatori attivi (19 caratteri fino a un minimo di 19, poi a gruppi di 5 in più). Prima, con un minimo oltre 19, non si generava.
-- **Nomi delle chiavi esterne nel log** (L31): nell'API dei log una modifica di una chiave esterna ha `old_display` e `new_display`, e `detail` ha `data_display` per la copia di un record creato o cancellato. Il nome si legge alla visualizzazione, con una query per modello nella pagina, e non si salva (L10); un record sparito è `#id`; i campi personali o segreti non hanno nome. `old`, `new` e `data` non cambiano.
+- **Password provvisoria**: la lunghezza segue il minimo dei validatori attivi (19 caratteri fino a un minimo di 19, poi a gruppi di 5 in più); prima, con un minimo oltre 19, non si generava. Si genera anche con un validatore del progetto il cui `min_length` è `None` o non è un numero intero.
+- **Ticket della prima configurazione**: dura `MFA_SETUP_TICKET_SECONDS` (default 900, prima 180); quello del secondo passo resta di 180 secondi. Sotto 1: errore `fmc_auth.E004`.
+
+### Email in uscita
+- App nuova e facoltativa `fmc_django.system.mail` (D14, label `fmc_mail`). `register_email(kind, handler)` ed `enqueue(kind, params, expires=None)` scrivono nella transazione la ricetta dell'email, mai il testo, il link o il token, e fanno un primo tentativo dopo il commit.
+- Il comando `send_outgoing_emails [--dry-run]` riprova con attese crescenti fino a `EMAIL_RETRY_HOURS` (default 24); quando rinuncia parte il segnale `email_delivery_failed`, anche per un'email scaduta che nessuno aveva tentato (`error="Expired"`). Un file che manca o non si legge è un difetto del sito (il comando esce con errore e lo nomina); la posta o la rete giù no.
+- `fmc_mail.W002` avvisa se `EMAIL_TIMEOUT` è vuoto o troppo lungo.
+- Una sola migrazione, `fmc_mail.0001_initial`, per chi installa l'app: una tabella nuova senza chiavi esterne. Chi non la installa continua come prima (README, «Email in uscita»).
+
+### Log
+- **Nomi delle chiavi esterne** (L31): nell'API dei log una modifica di una chiave esterna ha `old_display` e `new_display`, e `detail` ha `data_display` per la copia di un record creato o cancellato. Il nome si legge alla visualizzazione, con una query per modello nella pagina, e non si salva (L10); un record sparito è `#id`; i campi personali o segreti non hanno nome. `old`, `new` e `data` non cambiano.
 - **Etichette dei dettagli** (L29): `log_event(..., data_labels=)` e `bulk_operation(..., data_labels=)` nominano le chiavi di `data`, anche annidate (`documents.type`); si salva il testo inglese, si traduce alla lettura. I conteggi delle operazioni di massa (`created`, `updated`, `deleted`) e le righe scritte dal pacchetto hanno la loro etichetta, tradotta in italiano.
 - `REDACTED` si importa da `fmc_django.system.log`: il testo salvato al posto di un valore oscurato non cambia.
-- Una sola migrazione, `fmc_mail.0001_initial`, e solo per chi installa l'app delle email in uscita: una tabella nuova senza chiavi esterne.
-
-### Per aggiornare
-- Log: `detail` della risposta ha sempre la chiave nuova `data_display`; un test del progetto che confronta per intero quel dizionario la aggiunge. Una sottoclasse di `LogSerializer` che scrive le etichette dopo `super().get_detail()` continua a funzionare; si può sostituire passando `data_labels` dove la riga si scrive (le righe già scritte restano senza).
-- Con le email in uscita: `"fmc_django.system.mail"` in `INSTALLED_APPS`, `python manage.py migrate`, `EMAIL_TIMEOUT` nei settings (per esempio `30`), un comando del sito che lancia `send_outgoing_emails` in `deploy/schedule.yml`.
-- Con la doppia chiave: `fmc-django` e `@fmc/ui` insieme. Un frontend o un test del progetto che chiama le richieste qui sopra aggiunge `current_password`; una gestione utenti propria chiede la password nel suo sblocco, con `check_current_password` **e** il limite dei tentativi (`WrongPasswordsOnlyMixin` e `PasswordChangeThrottle`, D22): la funzione da sola non lo mette (README, «Doppia chiave»).
-- Per il resto niente di obbligatorio: i validatori scritti a mano continuano a valere. Per la regola nuova, `AUTH_PASSWORD_VALIDATORS = password_validators(...)` (README, «Password»).
-- Un test del progetto che confronta per intero la risposta di `config/` ne trova una chiave in più.
+- Una sottoclasse di `LogSerializer` che scrive le etichette dopo `super().get_detail()` continua a funzionare; si può sostituire passando `data_labels` dove la riga si scrive (le righe già scritte restano senza).
 
 ## 0.8.4 (2026-12-26)
 - **Durate del log dalle Impostazioni** (L21): tre campi facoltativi, `log_retention_days` (minimo 30 giorni), `log_error_retention_days` e `log_system_retention_days` (minimo 90), fino a 36500. `cleanup_old_logs` usa il valore delle Impostazioni e, quando il campo è vuoto (o la riga o la tabella non ci sono), il setting di prima. Un errore di lettura del database ferma il comando senza cancellare niente. Nuova funzione `fmc_django.system.log.retention.log_retention_days()` con le tre durate in vigore (`None` per le righe di sistema conservate per sempre).
