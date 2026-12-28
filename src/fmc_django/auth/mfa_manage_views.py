@@ -49,16 +49,16 @@ def bad(message):
 
 
 class OptionalTicketSerializer(serializers.Serializer):
-    ticket = serializers.CharField(max_length=100, required=False)
+    ticket = serializers.CharField(label=_("Sign-in ticket"), max_length=100, required=False)
 
 
 class TotpConfirmSerializer(OptionalTicketSerializer):
-    code = serializers.CharField(max_length=32)
+    code = serializers.CharField(label=_("App code"), max_length=32)
 
 
 class PasskeyRegisterSerializer(OptionalTicketSerializer):
-    credential = serializers.JSONField()
-    name = serializers.CharField(max_length=100, required=False, allow_blank=True, default="")
+    credential = serializers.JSONField(label=_("Passkey"))
+    name = serializers.CharField(label=_("Passkey name"), max_length=100, required=False, allow_blank=True, default="")
 
 
 class _PasswordView(WrongPasswordsOnlyMixin, APIView):

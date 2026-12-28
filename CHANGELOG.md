@@ -47,6 +47,7 @@ In più:
 - Una sola migrazione, `fmc_mail.0001_initial`, per chi installa l'app: una tabella nuova senza chiavi esterne. Chi non la installa continua come prima (README, «Email in uscita»).
 
 ### Log
+- **Campi delle richieste di accesso, password e doppia chiave** (L29): il Log li nomina con un'etichetta tradotta («Password attuale», «Nuova password») invece del nome del campo in inglese; le chiavi degli errori nel JSON non cambiano e le righe già scritte restano come sono.
 - **Nomi delle chiavi esterne** (L31): nell'API dei log una modifica di una chiave esterna ha `old_display` e `new_display`, e `detail` ha `data_display` per la copia di un record creato o cancellato. Il nome si legge alla visualizzazione, con una query per modello nella pagina, e non si salva (L10); un record sparito è `#id`; i campi personali o segreti non hanno nome. `old`, `new` e `data` non cambiano.
 - **Etichette dei dettagli** (L29): `log_event(..., data_labels=)` e `bulk_operation(..., data_labels=)` nominano le chiavi di `data`, anche annidate (`documents.type`); si salva il testo inglese, si traduce alla lettura. I conteggi delle operazioni di massa (`created`, `updated`, `deleted`) e le righe scritte dal pacchetto hanno la loro etichetta, tradotta in italiano.
 - `REDACTED` si importa da `fmc_django.system.log`: il testo salvato al posto di un valore oscurato non cambia.

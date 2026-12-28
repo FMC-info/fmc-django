@@ -32,13 +32,13 @@ def ticket_error():
 
 
 class TicketSerializer(serializers.Serializer):
-    ticket = serializers.CharField(max_length=100)
+    ticket = serializers.CharField(label=_("Sign-in ticket"), max_length=100)
 
 
 class MfaVerifySerializer(TicketSerializer):
-    method = serializers.ChoiceField(choices=[mfa.TOTP, BACKUP, mfa.PASSKEY])
-    code = serializers.CharField(max_length=32, required=False, allow_blank=True, default="")
-    credential = serializers.JSONField(required=False)
+    method = serializers.ChoiceField(label=_("Method"), choices=[mfa.TOTP, BACKUP, mfa.PASSKEY])
+    code = serializers.CharField(label=_("Code"), max_length=32, required=False, allow_blank=True, default="")
+    credential = serializers.JSONField(label=_("Passkey"), required=False)
 
 
 def ticket_user(ticket, purpose):

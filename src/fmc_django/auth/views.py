@@ -13,7 +13,7 @@ from django.utils.decorators import method_decorator
 from django.utils.translation import get_language
 from django.utils.translation import gettext_lazy as _
 from django.views.decorators.csrf import ensure_csrf_cookie
-from rest_framework import serializers, status
+from rest_framework import status
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -29,6 +29,7 @@ from .password_rules import password_rules
 from .serializers import (
     ResetPasswordConfirmSerializer,
     SetPasswordSerializer,
+    field_refusal,
     login_serializer_class,
     reset_password_serializer_class,
 )
@@ -59,7 +60,8 @@ def refuse_the_temporary_password(user, new_password):
     Only with the change required: otherwise the same password is accepted, as it always was.
     """
     if passwords.requires_password_change(user) and user.check_password(new_password):
-        raise serializers.ValidationError({"new_password": [_("Choose a password different from the temporary one.")]})
+        message = _("Choose a password different from the temporary one.")
+        raise field_refusal(SetPasswordSerializer(), "new_password", message)
 
 
 def email_context(request):
@@ -203,7 +205,7 @@ class SetPasswordView(WrongPasswordsOnlyMixin, APIView):
             ):
                 count_wrong_password(request)
                 # Sollevata e non restituita: il gestore delle eccezioni la scrive nel log (D20).
-                raise serializers.ValidationError({"current_password": [_("Invalid password.")]})
+                raise field_refusal(serializer, "current_password", _("Invalid password."))
             refuse_the_temporary_password(user, serializer.validated_data["new_password"])
             user.set_password(serializer.validated_data["new_password"])
             user.save()
@@ -256,7 +258,7 @@ class ResetPasswordConfirmView(APIView):
             user = get_user_model().objects.select_for_update().filter(pk=serializer.validated_data["user"].pk).first()
             # Utente eliminato nel frattempo o link già usato: lo stesso errore del link non valido.
             if user is None or not default_token_generator.check_token(user, serializer.validated_data["token"]):
-                raise serializers.ValidationError({"token": [_("Invalid or expired link.")]})
+                raise field_refusal(serializer, "token", _("Invalid or expired link."))
             refuse_the_temporary_password(user, serializer.validated_data["new_password"])
             user.set_password(serializer.validated_data["new_password"])
             # Anche last_login entra nel token: il link diventa inutilizzabile una seconda volta.
