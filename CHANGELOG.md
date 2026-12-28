@@ -4,6 +4,16 @@
 Requisiti della password dal backend, email di sistema che non si perdono, nomi ed etichette nel Log, e la password richiesta per cambiare la doppia chiave. **Contiene due correzioni di sicurezza** sui ticket della doppia chiave. I passi in ordine per un sito su 0.8.4 sono nel `README.md`, «Passare alla 0.9.0».
 
 ### Rompe la compatibilità
+- **La partita IVA ha nomi e codici in inglese, senza alias**: i vecchi non esistono più.
+
+  | Prima | Dalla 0.9.0 |
+  |---|---|
+  | `validate_partita_iva` | `validate_italian_vat_number` |
+  | `partita_iva_check_digit` (funzione) | `italian_vat_check_digit` |
+  | codice di errore `invalid_partita_iva` | `invalid_vat_number` |
+  | codice di errore `partita_iva_check_digit` | `vat_number_check_digit` |
+
+  I nomi sono in `fmc_django.common.validators`. **Una migrazione di un sito che importa il nome vecchio** (`validators=[...]` di un campo) **va sistemata prima di adottare la 0.9.0**: con il pacchetto nuovo non si carica, e con lei `migrate` e i test. Cambiano anche i due messaggi sorgente in inglese («Italian VAT number»); il testo italiano è lo stesso. Le righe del Log già scritte tengono il codice vecchio.
 - **Chi usa i componenti della doppia chiave o il pannello Utenti di `@fmc/ui` aggiorna `fmc-django` e `@fmc/ui` INSIEME alla 0.9.0**. Le richieste dell'utente collegato ora vogliono `current_password`: `POST mfa/totp/setup/`, `POST mfa/passkey/register-options/`, `POST mfa/backup-codes/`, `DELETE mfa/totp/`, `DELETE mfa/passkeys/<pk>/`. Con il frontend precedente rispondono 400. La prima configurazione con il ticket del login non cambia.
 - **Lo sblocco `mfa-reset` vuole la password dello staff** in `current_password` (senza, o sbagliata: 400 sul campo). Una gestione utenti propria la chiede nel suo sblocco; il pannello Utenti di `@fmc/ui` fino alla 0.8.5 mostra il pulsante di sblocco anche a doppia chiave spenta e manda la richiesta senza password: risponde 400 finché il frontend non passa alla 0.9.0.
 - Cos'altro nota un sito su 0.8.x:

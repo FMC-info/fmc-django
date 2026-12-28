@@ -20,6 +20,17 @@ In sviluppo, dalla cartella accanto al progetto (K08): `pip install -e ../fmc-dj
 
 Per un sito su 0.8.4, in quest'ordine. Il pacchetto non chiede migrazioni ai modelli del progetto.
 
+0. **Partita IVA, prima di installare la 0.9.0**: i nomi e i codici vecchi non esistono più. Si cercano nel codice, nelle migrazioni, nel frontend e nei test del sito (`partita_iva`) e si cambiano:
+
+   | Prima | Dalla 0.9.0 |
+   |---|---|
+   | `validate_partita_iva` | `validate_italian_vat_number` |
+   | `partita_iva_check_digit` (funzione) | `italian_vat_check_digit` |
+   | codice `invalid_partita_iva` | `invalid_vat_number` |
+   | codice `partita_iva_check_digit` | `vat_number_check_digit` |
+
+   Una migrazione che importa il nome vecchio va sistemata **prima** di adottare la 0.9.0: con il pacchetto nuovo non si carica.
+
 1. **Requisiti insieme**: la riga della release `v0.9.0` in `requirements.txt` e, nello stesso lavoro, `@fmc/ui` 0.9.0. Con la doppia chiave o con il pannello Utenti di `@fmc/ui` i due pacchetti si aggiornano **insieme**: con un frontend precedente attivazione, rimozione, codici di riserva e sblocco (il pulsante del pannello Utenti, anche a doppia chiave spenta) rispondono 400.
 2. **Doppia chiave** (dettagli in «Doppia chiave: password richiesta e tempi»):
    - un frontend proprio, o un test del progetto, che chiama quelle richieste da utente collegato, `mfa-reset` compreso, aggiunge `current_password`;
@@ -516,7 +527,7 @@ FMC_LOG_APP_DOMAINS = {"apps.registry": "REG", "apps.accounting": "ACC"}   # pre
 
 ## Validatori, province, importi e date
 
-- `fmc_django.common.validators`: `MaxUploadSizeValidator` (`UPLOAD_MAX_SIZE_MB`, default 5), `AspectRatioValidator(width, height, tolerance=0.01)` (extra `images`), `FileTypeValidator(["pdf", "png", "jpeg", "webp"])` (D59: primi byte del contenuto, con estensione e tipo dichiarato coerenti; HTML e SVG non si possono ammettere; un PDF con byte prima di `%PDF-` è rifiutato; un file già salvato non si ricontrolla; i metadati ne ricavano `accept`); password (D23) `SpecialCharactersPasswordValidator`, `UppercasePasswordValidator`, `LowercasePasswordValidator`, `NumericPasswordValidator`; italiani (D49) `validate_partita_iva` (11 cifre con la cifra di controllo, `IT` facoltativo), `validate_vat` (13 caratteri con le due lettere dello stato), `validate_sdi`, `validate_italian_phone` (`+39` e 10 cifre), `validate_phone_international`, `validate_postal_code`, `validate_italian_province`, `validate_province_code`, `validate_country_code`; inoltre `validate_digits_only`, `validate_latitude`, `validate_longitude`, `validate_date_not_future` (data locale), `validate_google_maps_embed_url`.
+- `fmc_django.common.validators`: `MaxUploadSizeValidator` (`UPLOAD_MAX_SIZE_MB`, default 5), `AspectRatioValidator(width, height, tolerance=0.01)` (extra `images`), `FileTypeValidator(["pdf", "png", "jpeg", "webp"])` (D59: primi byte del contenuto, con estensione e tipo dichiarato coerenti; HTML e SVG non si possono ammettere; un PDF con byte prima di `%PDF-` è rifiutato; un file già salvato non si ricontrolla; i metadati ne ricavano `accept`); password (D23) `SpecialCharactersPasswordValidator`, `UppercasePasswordValidator`, `LowercasePasswordValidator`, `NumericPasswordValidator`; italiani (D49) `validate_italian_vat_number` (partita IVA: 11 cifre con la cifra di controllo, `IT` facoltativo; codici `invalid_vat_number` e `vat_number_check_digit`), `validate_vat` (13 caratteri con le due lettere dello stato), `validate_sdi`, `validate_italian_phone` (`+39` e 10 cifre), `validate_phone_international`, `validate_postal_code`, `validate_italian_province`, `validate_province_code`, `validate_country_code`; inoltre `validate_digits_only`, `validate_latitude`, `validate_longitude`, `validate_date_not_future` (data locale), `validate_google_maps_embed_url`.
 - `fmc_django.common.provinces`: `PROVINCES` ((sigla, nome) delle 107 province storiche), `PROVINCE_CHOICES`, `PROVINCE_CODES`, `province_name(code)`, `province_code(name)` (senza accenti, maiuscole e spazi doppi).
 - `fmc_django.common.formats`: `quantize(value)` (centesimo, mezzo centesimo verso l'alto, `None` è zero), `format_amount(value, symbol=True)` (`1.234,50 €`), `format_date(value)` (`dd/mm/yyyy`, ora locale per le date con fuso), `end_of_month(day)`.
 - `fmc_django.common.text.fold_text(value)`: chiave di confronto senza accenti, maiuscole e spazi doppi.
