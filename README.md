@@ -20,7 +20,7 @@ In sviluppo, dalla cartella accanto al progetto (K08): `pip install -e ../fmc-dj
 
 Per un sito su 0.8.4, in quest'ordine. Il pacchetto non chiede migrazioni ai modelli del progetto.
 
-1. **Requisiti insieme**: la riga della release `v0.9.0` in `requirements.txt` e, nello stesso lavoro, `@fmc/ui` 0.9.0. Con la doppia chiave i due pacchetti si aggiornano **insieme**: con un frontend precedente attivazione, rimozione, codici di riserva e sblocco rispondono 400.
+1. **Requisiti insieme**: la riga della release `v0.9.0` in `requirements.txt` e, nello stesso lavoro, `@fmc/ui` 0.9.0. Con la doppia chiave o con il pannello Utenti di `@fmc/ui` i due pacchetti si aggiornano **insieme**: con un frontend precedente attivazione, rimozione, codici di riserva e sblocco (il pulsante del pannello Utenti, anche a doppia chiave spenta) rispondono 400.
 2. **Doppia chiave** (dettagli in «Doppia chiave: password richiesta e tempi»):
    - un frontend proprio, o un test del progetto, che chiama quelle richieste da utente collegato, `mfa-reset` compreso, aggiunge `current_password`;
    - una gestione utenti propria chiede la password nel suo sblocco, con `check_current_password` **e** il limite dei tentativi (`WrongPasswordsOnlyMixin` e `PasswordChangeThrottle`).
@@ -43,7 +43,7 @@ Per un sito su 0.8.4, in quest'ordine. Il pacchetto non chiede migrazioni ai mod
    - nei ricevitori dei segnali di `fmc_django.auth.signals` `enqueue()` al posto dell'invio di prima (thread o `on_commit` del progetto, che si tolgono);
    - un ricevitore di `email_delivery_failed` che scrive la riga di Log;
    - un comando del sito che lancia `send_outgoing_emails`, e la sua riga in `deploy/schedule.yml`.
-5. **Log**: nelle chiamate a `log_event()` e `bulk_operation()` le chiavi di `data` che non sono campi del modello prendono il nome con `data_labels`. Il frontend mostra `old_display ?? old` e `data_display[chiave] ?? data[chiave]`; un test che confronta per intero `detail` aggiunge `data_display`.
+5. **Log**: nelle chiamate a `log_event()` e `bulk_operation()` le chiavi di `data` che non sono campi del modello prendono il nome con `data_labels`. Il frontend mostra `old_display ?? old` e `data_display[chiave] ?? data[chiave]`; un test che confronta per intero `detail` aggiunge `data_display` e `data_labels`.
 6. **Impostazioni nuove** (con default: si scrivono, con la riga in `.env.example`, solo se il sito le legge dal `.env`, con `cast=int`):
 
    | Setting | Default | Cosa dice |
@@ -272,7 +272,7 @@ Gestione degli utenti dello staff (AU13): un viewset che eredita `fmc_django.aut
 
 ### Doppia chiave: password richiesta e tempi (dalla 0.9.0)
 
-**Chi usa i componenti della doppia chiave di `@fmc/ui` aggiorna `fmc-django` e `@fmc/ui` insieme alla 0.9.0**: con un frontend precedente attivazione, rimozione, codici di riserva e sblocco rispondono 400.
+**Chi usa i componenti della doppia chiave o il pannello Utenti di `@fmc/ui` aggiorna `fmc-django` e `@fmc/ui` insieme alla 0.9.0**: con un frontend precedente attivazione, rimozione, codici di riserva e sblocco rispondono 400.
 
 L'utente collegato con la sessione dà la sua password nel campo `current_password` del corpo (anche delle `DELETE`, in JSON):
 
@@ -305,7 +305,7 @@ class UnlockSecondFactorView(WrongPasswordsOnlyMixin, APIView):
         ...
 ```
 
-`MFA_SETUP_TICKET_SECONDS` (default `900`) è la durata del ticket della prima configurazione, il tempo per installare un'app; il ticket del secondo passo resta di 180 secondi. Sotto 1 l'avvio si ferma con `fmc_auth.E004`. Un ticket (dell'uno o dell'altro tipo) vale solo finché la password con cui è stato dato resta quella: dopo un cambio o un reset dello staff è rifiutato come un ticket scaduto. Il ticket della prima configurazione vale anche solo finché l'utente non ha metodi: appena un metodo è confermato, ogni altro ticket è rifiutato allo stesso modo (chi ha solo la password non ne aggiunge un secondo). La risposta del login che contiene il ticket ha `Cache-Control: no-store`.
+`MFA_SETUP_TICKET_SECONDS` (default `900`) è la durata del ticket della prima configurazione, il tempo per installare un'app; il ticket del secondo passo resta di 180 secondi. Sotto 1 l'avvio si ferma con `fmc_auth.E004`. Un ticket (dell'uno o dell'altro tipo) vale solo finché la password con cui è stato dato resta quella: dopo un cambio o un reset dello staff è rifiutato come un ticket scaduto. Il ticket della prima configurazione vale anche solo finché l'utente non ha metodi accesi e ammessi: appena uno è confermato, ogni altro ticket è rifiutato allo stesso modo (chi ha solo la password non ne aggiunge un secondo). La risposta del login che contiene il ticket ha `Cache-Control: no-store`.
 
 Le risposte con il segreto TOTP, i codici di riserva o una password provvisoria hanno `Cache-Control: no-store`.
 
