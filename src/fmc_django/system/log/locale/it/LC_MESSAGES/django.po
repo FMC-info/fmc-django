@@ -324,10 +324,10 @@ msgstr "Il numero di telefono deve avere il formato: +391234567890."
 msgid "Enter a valid postal code: five digits (e.g. 20121)."
 msgstr "Inserisci un CAP valido: cinque cifre (ad esempio 20121)."
 
-msgid "Enter a valid partita IVA: 11 digits, optionally preceded by IT."
+msgid "Enter a valid Italian VAT number: 11 digits, optionally preceded by IT."
 msgstr "Inserisci una partita IVA valida: 11 cifre, con IT facoltativo davanti."
 
-msgid "The check digit of the partita IVA is wrong."
+msgid "The check digit of the Italian VAT number is wrong."
 msgstr "La cifra di controllo della partita IVA non è corretta."
 
 msgid "Enter a valid Italian province code (e.g. MI)."

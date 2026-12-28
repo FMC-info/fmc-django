@@ -1,6 +1,6 @@
 """Validators shared by the projects: uploads, passwords, codes and Italian data.
 
-The Italian ones (`validate_italian_phone`, `validate_postal_code`, `validate_partita_iva`,
+The Italian ones (`validate_italian_phone`, `validate_postal_code`, `validate_italian_vat_number`,
 `validate_italian_province`, `validate_date_not_future`) raise with an explicit `code`. The generic ones
 (`validate_vat`, `validate_sdi`...) keep the behaviour the projects already have.
 """
@@ -339,7 +339,7 @@ def validate_phone_international(value):
 
 _ITALIAN_PHONE = re.compile(r"\+39 ?[0-9]{10}")
 _POSTAL_CODE = re.compile(r"[0-9]{5}")
-_PARTITA_IVA = re.compile(r"(?:IT)?([0-9]{11})", re.IGNORECASE)
+_ITALIAN_VAT_NUMBER = re.compile(r"(?:IT)?([0-9]{11})", re.IGNORECASE)
 
 
 def validate_italian_phone(value):
@@ -356,12 +356,12 @@ def validate_postal_code(value):
         raise ValidationError(_("Enter a valid postal code: five digits (e.g. 20121)."), code="invalid_postal_code")
 
 
-def partita_iva_check_digit(first_ten: str) -> int:
-    """The check digit of a partita IVA from its first ten digits (Luhn on the odd and even places)."""
+def italian_vat_check_digit(first_ten: str) -> int:
+    """The check digit of an Italian VAT number from its first ten digits (Luhn on the odd and even places)."""
     total = 0
     for index, char in enumerate(first_ten):
         digit = int(char)
-        if index % 2:  # posizioni pari contando da 1: il doppio, meno 9 se supera 9
+        if index % 2:  # D49: even places counting from 1 are doubled, minus 9 above 9
             digit = digit * 2
             if digit > 9:
                 digit -= 9
@@ -369,20 +369,20 @@ def partita_iva_check_digit(first_ten: str) -> int:
     return (10 - total % 10) % 10
 
 
-def validate_partita_iva(value):
-    """An Italian partita IVA: 11 digits 0-9 with the right check digit, optionally preceded by `IT`.
+def validate_italian_vat_number(value):
+    """An Italian VAT number: 11 digits 0-9 with the right check digit, optionally preceded by `IT`.
 
     Unlike `validate_vat`, which only checks the shape of a VAT code of any state, this one checks the
     Italian rule, so a typing mistake is caught.
     """
-    match = _PARTITA_IVA.fullmatch(value)
+    match = _ITALIAN_VAT_NUMBER.fullmatch(value)
     if match is None:
         raise ValidationError(
-            _("Enter a valid partita IVA: 11 digits, optionally preceded by IT."), code="invalid_partita_iva"
+            _("Enter a valid Italian VAT number: 11 digits, optionally preceded by IT."), code="invalid_vat_number"
         )
     digits = match.group(1)
-    if partita_iva_check_digit(digits[:10]) != int(digits[10]):
-        raise ValidationError(_("The check digit of the partita IVA is wrong."), code="partita_iva_check_digit")
+    if italian_vat_check_digit(digits[:10]) != int(digits[10]):
+        raise ValidationError(_("The check digit of the Italian VAT number is wrong."), code="vat_number_check_digit")
 
 
 def validate_italian_province(value):
