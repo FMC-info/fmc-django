@@ -335,3 +335,39 @@ msgstr "Solo un superuser può eliminare un superuser."
 
 msgid "You cannot reset your own second factor."
 msgstr "Non puoi sbloccare la tua doppia chiave."
+
+msgid "Password"
+msgstr "Password"
+
+msgid "Current password"
+msgstr "Password attuale"
+
+msgid "New password"
+msgstr "Nuova password"
+
+msgid "User of the link"
+msgstr "Utente del link"
+
+msgid "Link code"
+msgstr "Codice del link"
+
+msgid "Sign-in ticket"
+msgstr "Ticket di accesso"
+
+msgid "Verification method"
+msgstr "Metodo di verifica"
+
+msgid "Verification code"
+msgstr "Codice di verifica"
+
+msgid "App code"
+msgstr "Codice dell’app"
+
+msgid "Passkey"
+msgstr "Passkey"
+
+msgid "Passkey name"
+msgstr "Nome della passkey"
+
+msgid "Confirmation of the temporary password"
+msgstr "Conferma della password provvisoria"

@@ -11,17 +11,21 @@ expiry of the wait is the proof that it was stopped (a wait that expires is neve
 import threading
 from unittest import mock
 
+from cryptography.fernet import Fernet
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import update_last_login
+from django.core.cache import cache
 from django.db import DatabaseError, connection, transaction
-from django.test import TransactionTestCase, skipUnlessDBFeature
+from django.test import TransactionTestCase, override_settings, skipUnlessDBFeature
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.test import APIClient
 
-from fmc_django.auth import passwords, signals, users
-from fmc_django.auth.models import BackupCode, PasswordChangeRequired
+from fmc_django.auth import mfa, passwords, signals, users
+from fmc_django.auth.models import BackupCode, PasswordChangeRequired, TotpDevice, WebAuthnCredential
 from tests.models import Document
 
+from .fake_passkey import FakePasskey
+from .test_mfa import current_code
 from .test_temporary_password import PASSWORD, make_user
 
 URL = "/api/manage/accounts/users/"
@@ -194,7 +198,7 @@ class MfaResetWhileAPromotionIsInFlightTests(TransactionTestCase):
         def unlock():
             api = APIClient()
             api.force_authenticate(get_user_model().objects.get(pk=self.staff.pk))
-            return api.post(f"{URL}{self.target.pk}/mfa-reset/", {}, format="json")
+            return api.post(f"{URL}{self.target.pk}/mfa-reset/", {"current_password": PASSWORD}, format="json")
 
         promoter, unlocker = Worker(promote, "promoter"), Worker(unlock, "unlocker")
         launch(promoter, unlocker)
@@ -258,6 +262,56 @@ class EmailChangeInFlightTests(TransactionTestCase):
         response = self.patch_during({"is_superuser": True, "is_staff": True}, body)
         self.assertEqual(response.status_code, 403)
         self.assertEqual(self.target.email, "old@example.it")
+
+
+@skipUnlessDBFeature("has_select_for_update")
+@override_settings(
+    MFA_TOTP_ACT=True,
+    MFA_PASSKEY_ACT=True,
+    MFA_PASSKEY_RP_ID="example.it",
+    MFA_PASSKEY_ORIGINS="https://example.it",
+    MFA_REQUIRED_USERS=True,
+    SETTINGS_ENCRYPTION_KEY=Fernet.generate_key().decode(),
+)
+class TwoSetupTicketsUsedTogetherTests(TransactionTestCase):
+    """Two setup tickets of one user confirmed at the same time, an app and a passkey: only one adds a method."""
+
+    def test_only_one_of_the_two_sets_up_a_method(self):
+        cache.clear()
+        user = make_user("target")
+        tickets = [mfa.issue_ticket(user, mfa.SETUP) for _ in range(2)]
+        device = mfa.start_totp(user)
+        options = mfa.passkey_register_options(user, mfa.register_ident(user, tickets[1]))
+        answer = FakePasskey().register(options)
+        meeting = threading.Barrier(2)
+        real = mfa.new_backup_codes
+
+        def meet_then_create(target):
+            # Without the lock the two requests meet here, both past the check; with it one waits on the row.
+            try:
+                meeting.wait(timeout=WAIT)
+            except threading.BrokenBarrierError:
+                pass
+            return real(target)
+
+        def send(path, body):
+            return lambda: APIClient().post(f"/api/auth/mfa/{path}", body, format="json")
+
+        workers = [
+            Worker(send("totp/confirm/", {"ticket": tickets[0], "code": current_code(device)}), "app"),
+            Worker(send("passkey/register/", {"ticket": tickets[1], "credential": answer}), "passkey"),
+        ]
+        with mock.patch.object(mfa, "new_backup_codes", side_effect=meet_then_create):
+            launch(*workers)
+            for worker in workers:
+                worker.release()
+            finish(self, *workers)
+
+        self.assertEqual([worker.error for worker in workers], [None, None])
+        statuses = sorted(worker.result.status_code for worker in workers)
+        self.assertIn(statuses, ([200, 400], [201, 400]))
+        methods = TotpDevice.objects.filter(confirmed=True).count() + WebAuthnCredential.objects.count()
+        self.assertEqual(methods, 1)
 
 
 def create_document(target):

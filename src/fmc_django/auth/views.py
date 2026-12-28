@@ -8,11 +8,12 @@ from django.contrib.auth import authenticate, get_user_model, login, logout
 from django.contrib.auth.tokens import default_token_generator
 from django.db import transaction
 from django.utils import timezone
+from django.utils.cache import add_never_cache_headers
 from django.utils.decorators import method_decorator
 from django.utils.translation import get_language
 from django.utils.translation import gettext_lazy as _
 from django.views.decorators.csrf import ensure_csrf_cookie
-from rest_framework import serializers, status
+from rest_framework import status
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -24,9 +25,11 @@ from fmc_django.system.log.context import log_context
 
 from . import mfa, passwords, signals
 from .login_field import email_login, login_field, signal_arguments
+from .password_rules import password_rules
 from .serializers import (
     ResetPasswordConfirmSerializer,
     SetPasswordSerializer,
+    field_refusal,
     login_serializer_class,
     reset_password_serializer_class,
 )
@@ -57,12 +60,19 @@ def refuse_the_temporary_password(user, new_password):
     Only with the change required: otherwise the same password is accepted, as it always was.
     """
     if passwords.requires_password_change(user) and user.check_password(new_password):
-        raise serializers.ValidationError({"new_password": [_("Choose a password different from the temporary one.")]})
+        message = _("Choose a password different from the temporary one.")
+        raise field_refusal(SetPasswordSerializer(), "new_password", message)
 
 
 def email_context(request):
     """Language and protocol of the request: the email is rendered later, without the request."""
     return {"lang": get_language(), "protocol": "https" if request.is_secure() else "http"}
+
+
+def without_cache(response):
+    """The answer carries a secret shown once: no browser or proxy keeps it."""
+    add_never_cache_headers(response)
+    return response
 
 
 class CsrfEnforcedSessionAuthentication(SessionAuthentication):
@@ -89,18 +99,18 @@ class CsrfCookieView(APIView):
 
 
 class LoginConfigView(APIView):
-    """GET: the login field of the project, `{"login_field": "email" | "username" | ...}`.
+    """GET: `{"login_field": "email" | "username", "password_rules": [{"rule", "value"?, "text"}, ...]}`.
 
-    Public and read-only. The frontend reads it to show «Email» or «Username» on the login page and,
-    for a user who must change a temporary password, to open the page of the change instead of going
-    back to the login (the middleware lets this route through).
+    Public and read-only. The frontend reads it to show «Email» or «Username» on the login page, the
+    requirements of a new password (D23) and, for a user who must change a temporary password, to open
+    the page of the change instead of going back to the login (the middleware lets this route through).
     """
 
     authentication_classes = []
     permission_classes = [PublicReadOnly]
 
     def get(self, request):
-        return Response({"login_field": login_field()})
+        return Response({"login_field": login_field(), "password_rules": password_rules()})
 
 
 class LoginView(FailedLoginsOnlyMixin, SequentialThrottlesMixin, APIView):
@@ -137,13 +147,15 @@ class LoginView(FailedLoginsOnlyMixin, SequentialThrottlesMixin, APIView):
         step = mfa.login_step(user)
         if step is not None:
             methods = mfa.registered_methods(user) if step == mfa.VERIFY else mfa.allowed_methods(user)
-            return Response(
-                {
-                    "mfa_required": True,
-                    "setup_required": step == mfa.SETUP,
-                    "methods": methods,
-                    "ticket": mfa.issue_ticket(user, step),
-                }
+            return without_cache(
+                Response(
+                    {
+                        "mfa_required": True,
+                        "setup_required": step == mfa.SETUP,
+                        "methods": methods,
+                        "ticket": mfa.issue_ticket(user, step),
+                    }
+                )
             )
         # login() ruota la chiave di sessione e il token CSRF (anti session fixation).
         login(request, user)
@@ -193,7 +205,7 @@ class SetPasswordView(WrongPasswordsOnlyMixin, APIView):
             ):
                 count_wrong_password(request)
                 # Sollevata e non restituita: il gestore delle eccezioni la scrive nel log (D20).
-                raise serializers.ValidationError({"current_password": [_("Invalid password.")]})
+                raise field_refusal(serializer, "current_password", _("Invalid password."))
             refuse_the_temporary_password(user, serializer.validated_data["new_password"])
             user.set_password(serializer.validated_data["new_password"])
             user.save()
@@ -246,7 +258,7 @@ class ResetPasswordConfirmView(APIView):
             user = get_user_model().objects.select_for_update().filter(pk=serializer.validated_data["user"].pk).first()
             # Utente eliminato nel frattempo o link già usato: lo stesso errore del link non valido.
             if user is None or not default_token_generator.check_token(user, serializer.validated_data["token"]):
-                raise serializers.ValidationError({"token": [_("Invalid or expired link.")]})
+                raise field_refusal(serializer, "token", _("Invalid or expired link."))
             refuse_the_temporary_password(user, serializer.validated_data["new_password"])
             user.set_password(serializer.validated_data["new_password"])
             # Anche last_login entra nel token: il link diventa inutilizzabile una seconda volta.

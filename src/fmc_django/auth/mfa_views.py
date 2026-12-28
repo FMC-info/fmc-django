@@ -1,8 +1,9 @@
 """Viste della doppia chiave (AU02, AU03): secondo passo del login con il ticket di `LoginView`.
 
 Il ticket arriva dalla risposta del login quando la password è giusta e serve un secondo fattore;
-vale 3 minuti, una volta sola e per pochi errori (`mfa.TICKET_*`). La sessione si apre solo qui,
-dopo il codice da app, un codice di riserva o la passkey.
+vale 3 minuti (`MFA_SETUP_TICKET_SECONDS` se serve a configurare il primo metodo), una volta sola e
+per pochi errori (`mfa.TICKET_*`). La sessione del secondo passo si apre solo qui, dopo il codice da
+app, un codice di riserva o la passkey.
 """
 
 from django.contrib.auth import get_user_model, login
@@ -31,21 +32,24 @@ def ticket_error():
 
 
 class TicketSerializer(serializers.Serializer):
-    ticket = serializers.CharField(max_length=100)
+    ticket = serializers.CharField(label=_("Sign-in ticket"), max_length=100)
 
 
 class MfaVerifySerializer(TicketSerializer):
-    method = serializers.ChoiceField(choices=[mfa.TOTP, BACKUP, mfa.PASSKEY])
-    code = serializers.CharField(max_length=32, required=False, allow_blank=True, default="")
-    credential = serializers.JSONField(required=False)
+    method = serializers.ChoiceField(label=_("Verification method"), choices=[mfa.TOTP, BACKUP, mfa.PASSKEY])
+    code = serializers.CharField(
+        label=_("Verification code"), max_length=32, required=False, allow_blank=True, default=""
+    )
+    credential = serializers.JSONField(label=_("Passkey"), required=False)
 
 
 def ticket_user(ticket, purpose):
-    """Active user of a valid ticket, or None: expired, used, or account deactivated meanwhile."""
+    """Active user of a valid ticket, or None: expired, used, or no longer holding (`mfa.ticket_holds`)."""
     data = mfa.read_ticket(ticket, purpose)
     if data is None:
         return None
-    return get_user_model().objects.filter(pk=data["user_id"], is_active=True).first()
+    user = get_user_model().objects.filter(pk=data["user_id"], is_active=True).first()
+    return user if user is not None and mfa.ticket_holds(user, data) else None
 
 
 def expired():

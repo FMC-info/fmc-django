@@ -265,6 +265,18 @@ def build_summary(
     return summary
 
 
+def _labels_to_save(data_labels, data) -> dict:
+    """The English texts of `data_labels` for the keys of `data` (`a.b` belongs to `a`)."""
+    if not isinstance(data_labels, dict):
+        raise TypeError("data_labels must be a dict")
+    keys = {str(key) for key in data or ()}
+    return {
+        str(key): redact_text(source_text(label))
+        for key, label in data_labels.items()
+        if label and (str(key) in keys or str(key).split(".", 1)[0] in keys)
+    }
+
+
 def log_event(
     code: LogCode,
     action: str,
@@ -278,6 +290,7 @@ def log_event(
     data: dict | None = None,
     params: dict | None = None,
     reasons: list | None = None,
+    data_labels: dict | None = None,
 ) -> None:
     """
     Write one row. `code` is a LogCode of the project's registry or from reserved(); `action` one of
@@ -294,6 +307,11 @@ def log_event(
 
     `reasons` are why a request was refused (L32), saved in `detail["reasons"]` with one line each in the
     summary; common.reasons builds them without values or personal data, here they only pass the secret filter.
+
+    `data_labels` names the keys of `data` on the log page: {key: gettext_lazy("...")}, with `a.b` for a key
+    nested in `a` (in a dict or in the items of a list). The English text is saved in `detail["data_labels"]`
+    and translated when the row is read, so use gettext_lazy without a context and without placeholders.
+    TypeError when it is not a dict.
     """
     code.validate()
     if action not in actions():
@@ -318,9 +336,12 @@ def log_event(
     info = redact_text(str(info) if info else "")
     changes = [_redact_change(_jsonify(change)) for change in changes] if changes else None
     data = redact_secrets(_jsonify(data)) if data else None
+    data_labels = _labels_to_save(data_labels, data) if data_labels else None
     reasons = redact_secrets(_jsonify(reasons)) if reasons else None
     detail = {"action": action, "info": info, "changes": changes, "data": data}
     # Le chiavi nuove entrano solo quando servono: le righe senza frase restano identiche a prima.
+    if data_labels:
+        detail["data_labels"] = data_labels
     if reasons:
         detail["reasons"] = reasons
     if code.message:
@@ -489,7 +510,15 @@ def m2m_receiver(domain: str):
 
 
 @contextmanager
-def bulk_operation(code: LogCode, *, entity: str = "", object_id=None, info: str = "", params: dict | None = None):
+def bulk_operation(
+    code: LogCode,
+    *,
+    entity: str = "",
+    object_id=None,
+    info: str = "",
+    params: dict | None = None,
+    data_labels: dict | None = None,
+):
     """
     Bulk operation (L16): inside the block the rows of single records (numbers 01-03) are counted,
     not written; at the end, only if the block ended without errors, one row with action `bulk`
@@ -502,6 +531,9 @@ def bulk_operation(code: LogCode, *, entity: str = "", object_id=None, info: str
     `%(record)s` with `entity` and `object_id` (the record the operation is about, L31), the counts `created`,
     `updated` and `deleted`, and `params`, a dict read at the end: the block may fill it.
     No names or other personal data in `info` and `params`, only counts and ids (L10).
+
+    The counts are labelled by the page ("Created records"...); `data_labels`, as in log_event(), gives
+    them the words of the operation ({"created": _("Invoices issued")}).
     """
     code.validate()
     if _bulk.get() is not None:
@@ -523,4 +555,5 @@ def bulk_operation(code: LogCode, *, entity: str = "", object_id=None, info: str
         info=f"{info}: {text}" if info else text,
         data=totals,
         params={**totals, **(params or {})} if code.message else None,
+        data_labels=data_labels,
     )

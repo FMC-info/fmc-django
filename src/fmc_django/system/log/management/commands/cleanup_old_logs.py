@@ -33,6 +33,19 @@ MESSAGE = _("Old log rows deleted: %(info)s information, %(warnings_and_errors)s
 SYSTEM_MESSAGE = _(
     "Old log rows deleted: %(info)s information, %(warnings_and_errors)s warnings and errors, %(system)s system rows"
 )
+_INFO_ROWS = _("Information rows")
+_WARNING_ROWS = _("Warnings and errors")
+_SYSTEM_ROWS = _("System rows")
+# L29: the keys of `data` in the summary row, with the three durations nested in `days`.
+DATA_LABELS = {
+    "info": _INFO_ROWS,
+    "warnings_and_errors": _WARNING_ROWS,
+    "system": _SYSTEM_ROWS,
+    "days": _("Retention in days"),
+    "days.log_retention_days": _INFO_ROWS,
+    "days.log_error_retention_days": _WARNING_ROWS,
+    "days.log_system_retention_days": _SYSTEM_ROWS,
+}
 
 
 class Command(BaseCommand):
@@ -81,6 +94,7 @@ class Command(BaseCommand):
                     info=self._text(counts),
                     data={**counts, "days": days},
                     params=counts,
+                    data_labels=DATA_LABELS,
                 )
 
     @staticmethod

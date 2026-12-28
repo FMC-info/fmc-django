@@ -657,11 +657,11 @@ class MfaResetTests(UsersApiTestCase):
     def test_the_staff_unlocks_with_the_hierarchy(self):
         BackupCode.objects.create(user=self.plain, code_hash="1" * 64)
         recorder = Recorder(self, signals.mfa_reset)
-        self.assertEqual(self.as_user(self.staff).post(self.url(self.plain)).status_code, 204)
+        self.assertEqual(self.as_user(self.staff).post(self.url(self.plain), OWN, format="json").status_code, 204)
         self.assertFalse(BackupCode.objects.filter(user=self.plain).exists())
         self.assertEqual((recorder.calls[0]["actor"], recorder.calls[0]["user"]), (self.staff, self.plain))
-        self.assertEqual(self.as_user(self.staff).post(self.url(self.root)).status_code, 403)
-        self.assertEqual(self.as_user(self.staff).post(self.url(self.staff)).status_code, 403)
+        self.assertEqual(self.as_user(self.staff).post(self.url(self.root), OWN, format="json").status_code, 403)
+        self.assertEqual(self.as_user(self.staff).post(self.url(self.staff), OWN, format="json").status_code, 403)
 
 
 class TracesTests(TestCase):

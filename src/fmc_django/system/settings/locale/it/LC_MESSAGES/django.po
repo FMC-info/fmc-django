@@ -16,6 +16,12 @@ msgstr ""
 "La chiave di cifratura del sito non è configurata: i segreti non si possono "
 "salvare."
 
+msgid "Secrets re-encrypted"
+msgstr "Segreti ricifrati"
+
+msgid "Unreadable secrets"
+msgstr "Segreti illeggibili"
+
 msgid "Enter one valid email address per line."
 msgstr "Inserisci un indirizzo email valido per riga."
 

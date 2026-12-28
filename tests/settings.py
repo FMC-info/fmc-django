@@ -9,6 +9,8 @@ L'utente è quello con l'accesso per email (`AbstractEmailUser`); la CI rifà tu
 
 import os
 
+from fmc_django.common.passwords import password_validators
+
 SECRET_KEY = "test-only-not-a-secret"
 DEBUG = False
 USE_TZ = True
@@ -36,6 +38,7 @@ INSTALLED_APPS = [
     "fmc_django.system.log",
     "fmc_django.auth",
     "fmc_django.system.settings",
+    "fmc_django.system.mail",
     "fmc_django.common.integrations.geocoding",
     "tests",
     "tests.email_app",
@@ -43,6 +46,8 @@ INSTALLED_APPS = [
     "tests.reasons_app",
 ]
 ROOT_URLCONF = "tests.urls"
+# fmc_mail.W002: the queue of the emails wants a timeout.
+EMAIL_TIMEOUT = 30
 # Object codes of the models of tests/models.py (L33); the package tables have their own.
 FMC_LOG_OBJECTS = {
     "tests.Folder": "FD",
@@ -85,16 +90,7 @@ MIDDLEWARE = [
 ]
 AUTHENTICATION_BACKENDS = ["fmc_django.auth.backends.ModelBackend"]
 CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
-# D23: the validators of the projects; without them 0.7.0 and 0.7.1 never gave a temporary password.
-AUTH_PASSWORD_VALIDATORS = [
-    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
-    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator", "OPTIONS": {"min_length": 12}},
-    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
-    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
-    {"NAME": "fmc_django.common.validators.SpecialCharactersPasswordValidator"},
-    {"NAME": "fmc_django.common.validators.UppercasePasswordValidator"},
-    {"NAME": "fmc_django.common.validators.LowercasePasswordValidator"},
-    {"NAME": "fmc_django.common.validators.NumericPasswordValidator"},
-]
+# D23, K12: the recommended validators; the tests of the composition turn it on with override_settings.
+AUTH_PASSWORD_VALIDATORS = password_validators()
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"

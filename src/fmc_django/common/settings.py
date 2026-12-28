@@ -54,6 +54,8 @@ DEFAULTS = {
     # fino alla fine della finestra (fissa dal primo errore, in secondi).
     "MFA_USER_MAX_FAILURES": 10,
     "MFA_USER_FAILURE_SECONDS": 3600,
+    # Seconds of the ticket of the first setup at login; the one of the second step stays at 180.
+    "MFA_SETUP_TICKET_SECONDS": 900,
     # Nome mostrato nell'app del codice (issuer dell'URI otpauth://).
     "MFA_TOTP_ISSUER": "",
     # Nomi di rotta del progetto in più, con ogni metodo, che chi ha la password provvisoria può chiamare prima
@@ -83,6 +85,8 @@ DEFAULTS = {
     "DEFAULT_MAX_PAGE_SIZE": 500,
     # Peso massimo di un file caricato, in MB (MaxUploadSizeValidator).
     "UPLOAD_MAX_SIZE_MB": 5,
+    # D14: hours a queued system email is retried (fmc_django.system.mail), unless it expires before.
+    "EMAIL_RETRY_HOURS": 24,
 }
 
 

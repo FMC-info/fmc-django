@@ -11,7 +11,7 @@ from django.test import TestCase, skipUnlessDBFeature
 
 from fmc_django.auth.models import AbstractEmailUser, AbstractUsernameUser
 
-PACKAGE_APPS = ("fmc_auth", "fmc_log", "fmc_settings")
+PACKAGE_APPS = ("fmc_auth", "fmc_log", "fmc_mail", "fmc_settings")
 # The users of the tests add nothing to the two bases: what they miss, every project misses.
 USER_APPS = ("email_app", "username_app")
 

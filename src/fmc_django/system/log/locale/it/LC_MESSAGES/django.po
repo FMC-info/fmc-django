@@ -324,10 +324,10 @@ msgstr "Il numero di telefono deve avere il formato: +391234567890."
 msgid "Enter a valid postal code: five digits (e.g. 20121)."
 msgstr "Inserisci un CAP valido: cinque cifre (ad esempio 20121)."
 
-msgid "Enter a valid partita IVA: 11 digits, optionally preceded by IT."
+msgid "Enter a valid Italian VAT number: 11 digits, optionally preceded by IT."
 msgstr "Inserisci una partita IVA valida: 11 cifre, con IT facoltativo davanti."
 
-msgid "The check digit of the partita IVA is wrong."
+msgid "The check digit of the Italian VAT number is wrong."
 msgstr "La cifra di controllo della partita IVA non è corretta."
 
 msgid "Enter a valid Italian province code (e.g. MI)."
@@ -342,3 +342,34 @@ msgstr "Nessun dato per i filtri scelti."
 
 msgid "Sheet"
 msgstr "Foglio"
+
+# Etichette delle chiavi del dettaglio di una riga (data_labels e conteggi delle operazioni di massa).
+msgid "Created records"
+msgstr "Record creati"
+
+msgid "Updated records"
+msgstr "Record modificati"
+
+msgid "Deleted records"
+msgstr "Record eliminati"
+
+msgid "Information rows"
+msgstr "Righe di informazione"
+
+msgid "Warnings and errors"
+msgstr "Avvisi ed errori"
+
+msgid "System rows"
+msgstr "Righe di sistema"
+
+msgid "Retention in days"
+msgstr "Giorni di conservazione"
+
+msgid "Previous order"
+msgstr "Ordine precedente"
+
+msgid "New order"
+msgstr "Nuovo ordine"
+
+msgid "Database constraint"
+msgstr "Vincolo del database"

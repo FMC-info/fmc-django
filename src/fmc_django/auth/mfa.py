@@ -25,6 +25,7 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.utils import timezone
+from django.utils.crypto import constant_time_compare
 from django.utils.translation import gettext_lazy as _
 from django_otp.oath import TOTP as OathTotp
 from webauthn import (
@@ -52,6 +53,7 @@ PASSKEY = "passkey"
 METHODS = (TOTP, PASSKEY)
 
 # Il ticket vale 3 minuti e per pochi tentativi: chi ha la password non prova i codici all'infinito.
+# Quello della prima configurazione dura MFA_SETUP_TICKET_SECONDS: c'è un'app da installare.
 TICKET_SECONDS = 180
 TICKET_MAX_FAILURES = 5
 TOO_MANY_ATTEMPTS = _("Too many attempts: try again later.")
@@ -121,7 +123,8 @@ def login_step(user):
 
 def can_remove(user, method):
     """False when the method is the last allowed one of a user who must have one (AU03)."""
-    if not is_required(user):
+    # AU02: a method off or not allowed counts as absent, so removing what is stored never leaves the user uncovered.
+    if method not in allowed_methods(user) or not is_required(user):
         return True
     others = [m for m in registered_methods(user) if m != method]
     if method == PASSKEY and WebAuthnCredential.objects.filter(user=user).count() > 1:
@@ -252,15 +255,17 @@ def _ticket_key(token):
 def issue_ticket(user, purpose):
     """Random single-use ticket for the second step of the login."""
     token = secrets.token_urlsafe(32)
+    seconds = fmc_setting("MFA_SETUP_TICKET_SECONDS") if purpose == SETUP else TICKET_SECONDS
     # Il backend che ha controllato la password: login() lo vuole quando i backend sono più d'uno.
     data = {
         "user_id": user.pk,
         "purpose": purpose,
         "failures": 0,
         "backend": getattr(user, "backend", None),
-        "expires": time.time() + TICKET_SECONDS,
+        "expires": time.time() + seconds,
+        "auth_hash": user.get_session_auth_hash(),
     }
-    cache.set(_ticket_key(token), data, TICKET_SECONDS)
+    cache.set(_ticket_key(token), data, seconds)
     return token
 
 
@@ -272,6 +277,15 @@ def read_ticket(token, purpose=None):
     if data is None or (purpose is not None and data["purpose"] != purpose):
         return None
     return data
+
+
+def ticket_holds(user, data):
+    """True while the reason of the ticket stands: same password and, for the setup, still no method."""
+    # AU13: a password change or a staff reset ends the ticket, as it ends the other sessions.
+    if not constant_time_compare(data.get("auth_hash", ""), user.get_session_auth_hash()):
+        return False
+    # AU02: once a method exists, a setup ticket would add a second one and sign in with the password alone.
+    return data["purpose"] != SETUP or not registered_methods(user)
 
 
 def consume_ticket(token):
@@ -345,7 +359,9 @@ def locked_ticket_user(token, purpose):
     user = user_model.objects.select_for_update().filter(pk=data["user_id"], is_active=True).first()
     # Riletto dopo il blocco: un'altra richiesta può averlo usato o chiuso mentre si aspettava.
     data = read_ticket(token, purpose) if user is not None else None
-    return (user, data) if data is not None else (None, None)
+    if data is None or not ticket_holds(user, data):
+        return None, None
+    return user, data
 
 
 # --- Passkey ---

@@ -1,7 +1,9 @@
 """Validators of common.validators: uploads, passwords, generic codes and the Italian ones."""
 
+import re
 from datetime import UTC, date, datetime, timedelta
 from io import BytesIO
+from pathlib import Path
 from unittest.mock import patch
 
 from django.core.exceptions import ValidationError
@@ -11,6 +13,7 @@ from django.utils import timezone, translation
 from PIL import Image
 from reportlab.pdfgen.canvas import Canvas
 
+from fmc_django.common import validators
 from fmc_django.common.validators import (
     GOOGLE_MAPS_EMBED_PREFIX,
     AspectRatioValidator,
@@ -20,16 +23,16 @@ from fmc_django.common.validators import (
     NumericPasswordValidator,
     SpecialCharactersPasswordValidator,
     UppercasePasswordValidator,
-    partita_iva_check_digit,
+    italian_vat_check_digit,
     validate_country_code,
     validate_date_not_future,
     validate_digits_only,
     validate_google_maps_embed_url,
     validate_italian_phone,
     validate_italian_province,
+    validate_italian_vat_number,
     validate_latitude,
     validate_longitude,
-    validate_partita_iva,
     validate_phone_international,
     validate_postal_code,
     validate_province_code,
@@ -259,7 +262,7 @@ class PasswordValidatorTests(SimpleTestCase):
             (LowercasePasswordValidator, "UPPERCASE1", "lowercase", "minuscoli", "password_no_enough_lowercase"),
             (NumericPasswordValidator, "NoDigitsHere", "numbers", "numeri", "password_no_enough_numeric"),
         )
-        for cls, bad, word, parola, expected_code in cases:
+        for cls, bad, word, italian_word, expected_code in cases:
             with self.subTest(validator=cls.__name__):
                 validator = cls(min_count=2)
                 text, code = self.message(validator, bad)
@@ -269,7 +272,7 @@ class PasswordValidatorTests(SimpleTestCase):
                 self.assertEqual(code, expected_code)
                 self.assertIn("almeno 2", self.message(validator, bad, "it")[0])
                 with translation.override("it"):
-                    self.assertIn(parola, str(validator.get_help_text()))
+                    self.assertIn(italian_word, str(validator.get_help_text()))
 
     def test_singular_and_plural_in_both_languages(self):
         english = "The password must contain at least "
@@ -279,12 +282,12 @@ class PasswordValidatorTests(SimpleTestCase):
             (LowercasePasswordValidator, "", "lowercase character", "carattere minuscolo", "caratteri minuscoli"),
             (NumericPasswordValidator, "", "number", "numero", "numeri"),
         )
-        for cls, bad, noun, singolare, plurale in cases:
+        for cls, bad, noun, italian_singular, italian_plural in cases:
             expected = (
                 (1, "en", f"{english}1 {noun}."),
                 (2, "en", f"{english}2 {noun}s."),
-                (1, "it", f"{italian}1 {singolare}."),
-                (2, "it", f"{italian}2 {plurale}."),
+                (1, "it", f"{italian}1 {italian_singular}."),
+                (2, "it", f"{italian}2 {italian_plural}."),
             )
             for count, language, text in expected:
                 with self.subTest(validator=cls.__name__, count=count, language=language):
@@ -415,21 +418,26 @@ class PostalCodeTests(ValidatorTestCase):
                 self.assertRefused(validate_postal_code, value, "invalid_postal_code")
 
 
-class PartitaIvaTests(ValidatorTestCase):
+class ItalianVatNumberTests(ValidatorTestCase):
     def test_the_check_digit_of_known_numbers(self):
-        self.assertEqual(partita_iva_check_digit("1234567890"), 3)
-        self.assertEqual(partita_iva_check_digit("0123456789"), 7)
+        self.assertEqual(italian_vat_check_digit("1234567890"), 3)
+        self.assertEqual(italian_vat_check_digit("0123456789"), 7)
 
     def test_valid_numbers_with_or_without_the_prefix(self):
         self.assertAccepted(
-            validate_partita_iva, "12345678903", "IT12345678903", "it12345678903", "01234567897", "IT01234567897"
+            validate_italian_vat_number,
+            "12345678903",
+            "IT12345678903",
+            "it12345678903",
+            "01234567897",
+            "IT01234567897",
         )
 
     def test_exactly_one_check_digit_is_right(self):
         accepted = []
         for digit in range(10):
             try:
-                validate_partita_iva(f"1234567890{digit}")
+                validate_italian_vat_number(f"1234567890{digit}")
             except ValidationError:
                 continue
             accepted.append(digit)
@@ -438,7 +446,7 @@ class PartitaIvaTests(ValidatorTestCase):
     def test_a_wrong_check_digit_has_its_code(self):
         for value in ("12345678900", "IT12345678901", "01234567890"):
             with self.subTest(value=value):
-                self.assertRefused(validate_partita_iva, value, "partita_iva_check_digit")
+                self.assertRefused(validate_italian_vat_number, value, "vat_number_check_digit")
 
     def test_a_wrong_shape_has_its_code(self):
         for value in (
@@ -454,11 +462,44 @@ class PartitaIvaTests(ValidatorTestCase):
             "1234567890A",
         ):
             with self.subTest(value=value):
-                self.assertRefused(validate_partita_iva, value, "invalid_partita_iva")
+                self.assertRefused(validate_italian_vat_number, value, "invalid_vat_number")
 
     def test_a_swapped_pair_of_digits_is_caught(self):
-        # Lo scopo del controllo: lo scambio di due cifre vicine (in posizioni diverse) non passa.
-        self.assertRefused(validate_partita_iva, "21345678903", "partita_iva_check_digit")
+        self.assertRefused(validate_italian_vat_number, "21345678903", "vat_number_check_digit")
+
+    def test_the_messages_are_translated(self):
+        for value, english, italian in (
+            (
+                "123",
+                "Enter a valid Italian VAT number: 11 digits, optionally preceded by IT.",
+                "Inserisci una partita IVA valida: 11 cifre, con IT facoltativo davanti.",
+            ),
+            (
+                "12345678900",
+                "The check digit of the Italian VAT number is wrong.",
+                "La cifra di controllo della partita IVA non è corretta.",
+            ),
+        ):
+            for language, message in (("en", english), ("it", italian)):
+                with self.subTest(value=value, language=language), translation.override(language):
+                    with self.assertRaises(ValidationError) as raised:
+                        validate_italian_vat_number(value)
+                    self.assertEqual(raised.exception.messages, [message])
+
+
+class RemovedItalianNamesTests(SimpleTestCase):
+    def test_the_old_names_cannot_be_imported(self):
+        for name in ("validate_partita_iva", "partita_iva_check_digit"):
+            with self.subTest(name=name):
+                self.assertFalse(hasattr(validators, name))
+
+    def test_the_old_names_and_codes_are_nowhere_in_the_package(self):
+        package = Path(validators.__file__).parents[1]
+        # The Italian translation «partita IVA», with a space, is not a name.
+        old = re.compile(rb"partita_?iva_|_partita_?iva|partitaiva", re.IGNORECASE)
+        files = [path for path in package.rglob("*") if path.suffix in (".py", ".po", ".mo")]
+        self.assertIn(Path(validators.__file__), files)
+        self.assertEqual([path.name for path in files if old.search(path.read_bytes())], [])
 
 
 class ItalianProvinceTests(ValidatorTestCase):

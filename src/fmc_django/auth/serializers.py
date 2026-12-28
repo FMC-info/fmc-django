@@ -7,6 +7,7 @@ con l'email `LoginSerializer` e `ResetPasswordSerializer`, con il campo `email`;
 """
 
 import unicodedata
+from types import SimpleNamespace
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
@@ -14,19 +15,26 @@ from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils.encoding import force_str
 from django.utils.http import urlsafe_base64_decode
+from django.utils.text import capfirst
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
+from rest_framework.utils.serializer_helpers import ReturnDict
 
 from .login_field import email_login, login_field
 from .throttling import count_wrong_password
 
 
+def field_refusal(serializer, field, message):
+    """400 on `field` raised by a view: carrying the serializer, so that the log names the field by its label."""
+    return serializers.ValidationError(ReturnDict({field: [message]}, serializer=serializer))
+
+
 class LoginSerializer(serializers.Serializer):
     """Credentials of the session login (USERNAME_FIELD = email)."""
 
-    email = serializers.EmailField()
+    email = serializers.EmailField(label=_("Email"))
     # Password mai restituita e mai ritagliata (gli spazi fanno parte della password).
-    password = serializers.CharField(write_only=True, trim_whitespace=False)
+    password = serializers.CharField(label=_("Password"), write_only=True, trim_whitespace=False)
 
 
 class LoginNameField(serializers.CharField):
@@ -40,14 +48,23 @@ class LoginNameField(serializers.CharField):
 
 
 def _login_name_field():
-    max_length = get_user_model()._meta.get_field(login_field()).max_length
-    return LoginNameField(max_length=max_length)
+    field = get_user_model()._meta.get_field(login_field())
+    return LoginNameField(label=capfirst(field.verbose_name), max_length=field.max_length)
+
+
+class _UserModelMeta:
+    """`Meta` of the serializers of the login name, built when read: its model is the user model."""
+
+    def __get__(self, serializer, owner):
+        # L29: the log ignores the label of a field built in get_fields() and reads the one of the model.
+        return SimpleNamespace(model=get_user_model())
 
 
 class LoginNameSerializer(serializers.Serializer):
     """Credentials when the login field is not the email: the field is named as USERNAME_FIELD."""
 
-    password = serializers.CharField(write_only=True, trim_whitespace=False)
+    Meta = _UserModelMeta()
+    password = serializers.CharField(label=_("Password"), write_only=True, trim_whitespace=False)
 
     def get_fields(self):
         return {login_field(): _login_name_field(), **super().get_fields()}
@@ -91,7 +108,7 @@ def check_new_password(value, user):
 class CurrentPasswordSerializer(serializers.Serializer):
     """The password of who makes the request, asked before an action a stolen session must not do."""
 
-    current_password = serializers.CharField(write_only=True, trim_whitespace=False)
+    current_password = serializers.CharField(label=_("Current password"), write_only=True, trim_whitespace=False)
 
     def validate_current_password(self, value):
         request = self.context["request"]
@@ -101,10 +118,16 @@ class CurrentPasswordSerializer(serializers.Serializer):
         return value
 
 
+def check_current_password(request):
+    """400 on `current_password` without the password of who acts: a stolen session is not enough."""
+    # D22: no limit here: the view also needs WrongPasswordsOnlyMixin and PasswordChangeThrottle (README).
+    CurrentPasswordSerializer(data=request.data, context={"request": request}).is_valid(raise_exception=True)
+
+
 class SetPasswordSerializer(CurrentPasswordSerializer):
     """Password change of the logged user: current password + new one."""
 
-    new_password = serializers.CharField(write_only=True, trim_whitespace=False)
+    new_password = serializers.CharField(label=_("New password"), write_only=True, trim_whitespace=False)
 
     def validate_new_password(self, value):
         return check_new_password(value, self.context["request"].user)
@@ -113,11 +136,13 @@ class SetPasswordSerializer(CurrentPasswordSerializer):
 class ResetPasswordSerializer(serializers.Serializer):
     """Request of the reset link: only the email."""
 
-    email = serializers.EmailField(max_length=254)
+    email = serializers.EmailField(label=_("Email"), max_length=254)
 
 
 class ResetPasswordNameSerializer(serializers.Serializer):
     """Request of the reset link when the login field is not the email: only the username."""
+
+    Meta = _UserModelMeta()
 
     def get_fields(self):
         return {login_field(): _login_name_field(), **super().get_fields()}
@@ -131,9 +156,9 @@ def reset_password_serializer_class():
 class ResetPasswordConfirmSerializer(serializers.Serializer):
     """New password from the link received by email (uid + token)."""
 
-    uid = serializers.CharField()
-    token = serializers.CharField()
-    new_password = serializers.CharField(write_only=True, trim_whitespace=False)
+    uid = serializers.CharField(label=_("User of the link"))
+    token = serializers.CharField(label=_("Link code"))
+    new_password = serializers.CharField(label=_("New password"), write_only=True, trim_whitespace=False)
 
     def validate(self, attrs):
         # uid o token non validi: stesso errore sotto `token` ("link non valido o scaduto"),

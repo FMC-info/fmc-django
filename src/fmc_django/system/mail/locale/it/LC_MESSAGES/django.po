@@ -1,0 +1,45 @@
+# Traduzione italiana di fmc_django.system.mail.
+msgid ""
+msgstr ""
+"Project-Id-Version: fmc-django\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-27 20:54+0100\n"
+"Language: it\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "Outgoing email"
+msgstr "Email in uscita"
+
+msgid "type"
+msgstr "tipo"
+
+msgid "parameters"
+msgstr "parametri"
+
+msgid "attempts"
+msgstr "tentativi"
+
+msgid "next attempt"
+msgstr "prossimo tentativo"
+
+msgid "expires at"
+msgstr "scade il"
+
+msgid "failed at"
+msgstr "abbandonata il"
+
+msgid "last error"
+msgstr "ultimo errore"
+
+# As in the other catalogues of the package: Django merges them.
+msgid "created at"
+msgstr "creato il"
+
+msgid "outgoing email"
+msgstr "email in uscita"
+
+msgid "outgoing emails"
+msgstr "email in uscita"

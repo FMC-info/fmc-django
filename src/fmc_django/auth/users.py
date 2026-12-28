@@ -17,19 +17,18 @@ Cosa fa la base:
   propone di disattivarlo;
 - `reset-password`: password provvisoria (409 `confirm_required` per chi ha l'email, finché non arriva
   `confirm: true`; poi l'avviso a quell'email, senza la password, dal segnale `password_changed`);
-- eliminazione e `reset-password` chiedono in `current_password` la password di chi agisce (400 sul campo),
-  con il limite per utente del cambio password (`password_change`), che conta solo le password sbagliate;
+- eliminazione, `reset-password` e `mfa-reset` chiedono in `current_password` la password di chi agisce (400
+  sul campo), con il limite per utente del cambio password (`password_change`), che conta solo le sbagliate;
 - la modifica (PUT e PATCH) la chiede, con lo stesso limite, solo quando cambia l'email di un altro utente
   (messa, sostituita o tolta; le maiuscole non contano); a modifica fatta parte il segnale `email_changed`,
   con cui il progetto avvisa il vecchio indirizzo;
-- `mfa-reset`: sblocco della doppia chiave.
+- `mfa-reset`: sblocco della doppia chiave (con la password, sopra).
 Il log lo scrive il progetto: le modifiche dal suo tracciamento del modello, il reset e lo sblocco dai
 segnali `temporary_password_issued` e `mfa_reset`, nella stessa transazione.
 """
 
 from django.db import transaction
 from django.shortcuts import get_object_or_404
-from django.utils.cache import add_never_cache_headers
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers, status
 from rest_framework.decorators import action
@@ -45,9 +44,9 @@ from .hierarchy import can_grant_superuser, can_manage, is_self
 from .login_field import login_field
 from .models import BackupCode, PasswordChangeRequired, TotpDevice, WebAuthnCredential, normalize_email
 from .passwords import issue_temporary_password, set_temporary_password
-from .serializers import CurrentPasswordSerializer
+from .serializers import check_current_password
 from .throttling import PasswordChangeThrottle, WrongPasswordsOnlyMixin
-from .views import email_context
+from .views import email_context, without_cache
 
 # Righe che non sono tracce: doppia chiave e cambio obbligato si cancellano con l'utente.
 PACKAGE_MODELS = (TotpDevice, BackupCode, WebAuthnCredential, PasswordChangeRequired)
@@ -89,7 +88,7 @@ class UserHasTraces(APIException):
 
 
 class ConfirmSerializer(serializers.Serializer):
-    confirm = serializers.BooleanField(default=False)
+    confirm = serializers.BooleanField(label=_("Confirmation of the temporary password"), default=False)
 
 
 class UserManageSerializerBase(serializers.ModelSerializer):
@@ -190,12 +189,6 @@ class UserManageSerializerBase(serializers.ModelSerializer):
             raise serializers.ValidationError(errors)
 
 
-def without_cache(response):
-    """The answer carries a temporary password: no browser or proxy keeps it."""
-    add_never_cache_headers(response)
-    return response
-
-
 class UserManageViewSetBase(WrongPasswordsOnlyMixin, ManageViewSet):
     """`users/` of the staff: list, read, create, change, deactivate, delete without traces, reset, unlock.
 
@@ -282,13 +275,13 @@ class UserManageViewSetBase(WrongPasswordsOnlyMixin, ManageViewSet):
 
     def password_throttles(self):
         # D22: the actions that ask the password count its wrong guesses like the password change, per staff member.
-        if self.action in ("destroy", "reset_password"):
+        if self.action in ("destroy", "reset_password", "mfa_reset"):
             return [*super().password_throttles(), PasswordChangeThrottle()]
         return super().password_throttles()
 
     def check_own_password(self, request):
         """400 on `current_password` without the password of the staff who acts: a stolen session is not enough."""
-        CurrentPasswordSerializer(data=request.data, context={"request": request}).is_valid(raise_exception=True)
+        check_current_password(request)
 
     def destroy(self, request, *args, **kwargs):
         target = self.get_object()
@@ -330,6 +323,7 @@ class UserManageViewSetBase(WrongPasswordsOnlyMixin, ManageViewSet):
     def mfa_reset(self, request, *args, **kwargs):
         """Staff unlock (AU02): remove app, passkeys and backup codes of a user who lost them."""
         found = self.get_object()
+        self.check_own_password(request)
         # Gerarchia sulla riga bloccata (D39), poi sblocco e riga del log insieme (L01): se il log
         # fallisce, i metodi restano; un utente promosso nel frattempo non si sblocca.
         with transaction.atomic():
