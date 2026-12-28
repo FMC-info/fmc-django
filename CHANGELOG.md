@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.9.0 (2026-12-27)
+## 0.9.0 (2026-12-28)
 Requisiti della password dal backend, email di sistema che non si perdono, nomi ed etichette nel Log, e la password richiesta per cambiare la doppia chiave. **Contiene due correzioni di sicurezza** sui ticket della doppia chiave. I passi in ordine per un sito su 0.8.4 sono nel `README.md`, «Passare alla 0.9.0».
 
 ### Rompe la compatibilità
