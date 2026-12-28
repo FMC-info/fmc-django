@@ -1,7 +1,9 @@
 """The log names a refused field by its translated label (L29), and every serializer of the package has one."""
 
+import gettext
 import importlib
 import pkgutil
+from pathlib import Path
 from unittest import mock
 
 from django.conf import settings
@@ -30,6 +32,23 @@ SET_PASSWORD = "/api/auth/users/set_password/"
 RESET = "/api/auth/users/reset_password/"
 CONFIRM = "/api/auth/users/reset_password_confirm/"
 LOGIN_LABEL = "Email" if EMAIL_LOGIN else "Nome utente"
+# Every label of the serializers of the package; "Username" is the one of the user model, translated by Django.
+ITALIAN = {
+    "Email": "Email",
+    "Password": "Password",
+    "Username": "Nome utente",
+    "Current password": "Password attuale",
+    "New password": "Nuova password",
+    "User of the link": "Utente del link",
+    "Link code": "Codice del link",
+    "Sign-in ticket": "Ticket di accesso",
+    "Verification method": "Metodo di verifica",
+    "Verification code": "Codice di verifica",
+    "App code": "Codice dell’app",
+    "Passkey": "Passkey",
+    "Passkey name": "Nome della passkey",
+    "Confirmation of the temporary password": "Conferma della password provvisoria",
+}
 
 
 @override_settings(REST_FRAMEWORK=HANDLER, FMC_LOG_DOMAINS=DOMAINS)
@@ -94,12 +113,11 @@ class RefusedFieldLabelTests(TestCase):
         self.assert_refused(RESET, {}, {LOGIN: LOGIN_LABEL})
 
     def test_the_fields_of_the_second_step(self):
-        self.assert_refused("/api/auth/mfa/verify/", {}, {"ticket": "Ticket di accesso", "method": "Metodo"})
+        expected = {"ticket": "Ticket di accesso", "method": "Metodo di verifica"}
+        self.assert_refused("/api/auth/mfa/verify/", {}, expected)
 
 
 class SerializerLabelTests(SimpleTestCase):
-    SAME_IN_ITALIAN = {"Email", "Password", "Passkey"}
-
     def serializer_classes(self):
         found = set()
         for info in pkgutil.walk_packages(fmc_django.auth.__path__, "fmc_django.auth."):
@@ -118,9 +136,12 @@ class SerializerLabelTests(SimpleTestCase):
     def test_every_field_has_a_translated_label(self):
         classes = self.serializer_classes()
         self.assertGreaterEqual(len(classes), 14)
+        seen = set()
         for cls in classes:
             # The base of the users has no model: its own fields only, the others take the label of the model.
-            fields = cls._declared_fields if issubclass(cls, serializers.ModelSerializer) else cls().fields
+            model_serializer = issubclass(cls, serializers.ModelSerializer)
+            serializer = None if model_serializer else cls()
+            fields = cls._declared_fields if model_serializer else serializer.fields
             for name, field in fields.items():
                 with self.subTest(serializer=cls.__name__, field=name):
                     # The label given in the code, not the one DRF makes from the name when the field is bound.
@@ -129,6 +150,21 @@ class SerializerLabelTests(SimpleTestCase):
                     with translation.override("en"):
                         english = str(label)
                     with translation.override("it"):
-                        italian = str(label)
-                    if english not in self.SAME_IN_ITALIAN:
-                        self.assertNotEqual(italian, english)
+                        self.assertEqual(str(label), ITALIAN[english])
+                    seen.add(english)
+                    # L29: the log ignores the label of a field built in get_fields(): it needs the model of Meta.
+                    if not model_serializer and name not in cls._declared_fields:
+                        model = getattr(getattr(serializer, "Meta", None), "model", None)
+                        self.assertIsNotNone(model)
+                        self.assertTrue(model._meta.get_field(name).verbose_name)
+        self.assertEqual(seen, set(ITALIAN) - ({"Username"} if EMAIL_LOGIN else set()))
+
+    def test_the_compiled_catalog_of_the_package_has_the_labels(self):
+        # Read alone: merged with the others, Django's own catalogs would answer for the words they share.
+        path = Path(fmc_django.auth.__file__).parent / "locale" / "it" / "LC_MESSAGES" / "django.mo"
+        with path.open("rb") as file:
+            catalog = gettext.GNUTranslations(file)
+        for english, italian in ITALIAN.items():
+            if english != "Username":
+                with self.subTest(label=english):
+                    self.assertEqual(catalog.gettext(english), italian)

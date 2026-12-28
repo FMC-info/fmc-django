@@ -88,7 +88,7 @@ class UserHasTraces(APIException):
 
 
 class ConfirmSerializer(serializers.Serializer):
-    confirm = serializers.BooleanField(label=_("Confirm"), default=False)
+    confirm = serializers.BooleanField(label=_("Confirmation of the temporary password"), default=False)
 
 
 class UserManageSerializerBase(serializers.ModelSerializer):

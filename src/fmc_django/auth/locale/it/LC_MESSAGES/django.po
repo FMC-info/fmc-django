@@ -336,7 +336,6 @@ msgstr "Solo un superuser può eliminare un superuser."
 msgid "You cannot reset your own second factor."
 msgstr "Non puoi sbloccare la tua doppia chiave."
 
-# Etichette dei campi dei serializer, le stesse parole delle pagine di @fmc/ui ("Email" è più sopra).
 msgid "Password"
 msgstr "Password"
 
@@ -355,11 +354,11 @@ msgstr "Codice del link"
 msgid "Sign-in ticket"
 msgstr "Ticket di accesso"
 
-msgid "Method"
-msgstr "Metodo"
+msgid "Verification method"
+msgstr "Metodo di verifica"
 
-msgid "Code"
-msgstr "Codice"
+msgid "Verification code"
+msgstr "Codice di verifica"
 
 msgid "App code"
 msgstr "Codice dell’app"
@@ -370,5 +369,5 @@ msgstr "Passkey"
 msgid "Passkey name"
 msgstr "Nome della passkey"
 
-msgid "Confirm"
-msgstr "Conferma"
+msgid "Confirmation of the temporary password"
+msgstr "Conferma della password provvisoria"

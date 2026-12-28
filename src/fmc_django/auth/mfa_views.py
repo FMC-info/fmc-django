@@ -36,8 +36,10 @@ class TicketSerializer(serializers.Serializer):
 
 
 class MfaVerifySerializer(TicketSerializer):
-    method = serializers.ChoiceField(label=_("Method"), choices=[mfa.TOTP, BACKUP, mfa.PASSKEY])
-    code = serializers.CharField(label=_("Code"), max_length=32, required=False, allow_blank=True, default="")
+    method = serializers.ChoiceField(label=_("Verification method"), choices=[mfa.TOTP, BACKUP, mfa.PASSKEY])
+    code = serializers.CharField(
+        label=_("Verification code"), max_length=32, required=False, allow_blank=True, default=""
+    )
     credential = serializers.JSONField(label=_("Passkey"), required=False)
 
 
